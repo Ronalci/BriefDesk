@@ -633,88 +633,171 @@ export function createIdentityModule({ db }) {
       ? db.prepare(`SELECT * FROM person ORDER BY is_self DESC, created_at ASC`).all()
       : db.prepare(`SELECT * FROM person WHERE merged_into IS NULL ORDER BY is_self DESC, created_at ASC`).all();
 
-    const mapped = peopleRows.map((p) => {
-      const targetId = p.merged_into ? resolvePersonId(p.id) : p.id;
-      const identities = db.prepare(
-        `SELECT i.*, il.status AS link_status, il.method AS link_method, il.version AS link_version
+    const peopleById = new Map(peopleRows.map((p) => [p.id, p]));
+    function resolveMergedTarget(personId) {
+      let current = personId;
+      const visited = new Set();
+      while (current && !visited.has(current)) {
+        visited.add(current);
+        const node = peopleById.get(current);
+        if (!node) return null;
+        if (!node.merged_into) return node.id;
+        current = node.merged_into;
+      }
+      return current;
+    }
+
+    const preparedPeople = peopleRows.map((p) => ({
+      p,
+      targetId: p.merged_into ? resolveMergedTarget(p.id) : p.id,
+    }));
+
+    const identitiesByPerson = new Map();
+    const identityRows = db.prepare(
+      `SELECT il.person_id AS target_person_id, i.*, il.status AS link_status,
+              il.method AS link_method, il.version AS link_version
+       FROM identity_link il
+       JOIN person p ON p.id = il.person_id
+       JOIN identity i ON i.id = il.identity_id
+       WHERE p.merged_into IS NULL AND il.status IN ('auto', 'confirmed')
+       ORDER BY il.person_id, i.channel, i.native_id`,
+    ).all();
+    for (const row of identityRows) {
+      const targetId = row.target_person_id;
+      delete row.target_person_id;
+      if (!identitiesByPerson.has(targetId)) identitiesByPerson.set(targetId, []);
+      identitiesByPerson.get(targetId).push(row);
+    }
+
+    const statsByPerson = new Map();
+    const statRows = db.prepare(
+      `SELECT il.person_id AS target_person_id, COUNT(sv.id) AS active_count,
+              MAX(sv.occurred_at) AS last_at
+       FROM identity_link il
+       JOIN person p ON p.id = il.person_id
+       JOIN source_version sv ON sv.sender_identity_id = il.identity_id
+       WHERE p.merged_into IS NULL AND il.status IN ('auto', 'confirmed') AND sv.retracted = 0
+       GROUP BY il.person_id`,
+    ).all();
+    for (const row of statRows) statsByPerson.set(row.target_person_id, row);
+
+    const ranked = preparedPeople.map(({ p, targetId }) => {
+      const identities = identitiesByPerson.get(targetId) || [];
+      const sourceStats = statsByPerson.get(targetId) || { active_count: 0, last_at: null };
+      const identMsgSum = identities.reduce((sum, identity) => sum + (identity.message_count || 0), 0);
+      return {
+        p,
+        targetId,
+        identities,
+        sourceStats,
+        messageCount: Math.max(sourceStats.active_count || 0, identMsgSum),
+      };
+    });
+
+    const prioRank = { high: 0, normal: 1, low: 2 };
+    ranked.sort((a, b) => {
+      const aSelf = Boolean(a.p.is_self);
+      const bSelf = Boolean(b.p.is_self);
+      if (aSelf !== bSelf) return aSelf ? -1 : 1;
+      const pa = prioRank[a.p.priority] ?? 1;
+      const pb = prioRank[b.p.priority] ?? 1;
+      if (pa !== pb) return pa - pb;
+      if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount;
+      return String(a.p.created_at || '').localeCompare(String(b.p.created_at || ''));
+    });
+
+    const selected = ranked.slice(0, safeLimit);
+    const selectedPersonIds = selected.map(({ p }) => p.id);
+    const selectedTargetIds = [...new Set(selected.map(({ targetId }) => targetId).filter(Boolean))];
+    const sourceProjectsByPerson = new Map();
+    const workItemProjectsByPerson = new Map();
+    const workItemsByPerson = new Map();
+    const pendingSuggestionsByPerson = new Map();
+
+    if (selectedTargetIds.length > 0) {
+      const projectRows = db.prepare(
+        `SELECT DISTINCT il.person_id AS target_person_id, pr.id, pr.name
          FROM identity_link il
-         JOIN identity i ON i.id = il.identity_id
-         WHERE il.person_id = ? AND il.status IN ('auto', 'confirmed')
-         ORDER BY i.channel, i.native_id`,
-      ).all(targetId);
+         JOIN source_version sv ON sv.sender_identity_id = il.identity_id
+         JOIN project pr ON pr.id = sv.project_id
+         WHERE il.person_id IN (${selectedTargetIds.map(() => '?').join(',')})
+           AND il.status IN ('auto', 'confirmed') AND sv.retracted = 0
+         ORDER BY il.person_id, pr.id, pr.name`,
+      ).all(...selectedTargetIds);
+      for (const row of projectRows) {
+        const targetId = row.target_person_id;
+        delete row.target_person_id;
+        if (!sourceProjectsByPerson.has(targetId)) {
+          sourceProjectsByPerson.set(targetId, []);
+        }
+        sourceProjectsByPerson.get(targetId).push(row);
+      }
+    }
 
-      const identIds = identities.map((i) => i.id);
-      const sourceMsgStats = identIds.length
-        ? db.prepare(
-            `SELECT COUNT(*) AS active_count, MAX(occurred_at) AS last_at
-             FROM source_version
-             WHERE sender_identity_id IN (${identIds.map(() => '?').join(',')}) AND retracted = 0`,
-          ).get(...identIds)
-        : { active_count: 0, last_at: null };
-
-      const projects = identIds.length
-        ? db.prepare(
-            `SELECT DISTINCT pr.id, pr.name
-             FROM source_version sv
-             JOIN project pr ON pr.id = sv.project_id
-             WHERE sv.sender_identity_id IN (${identIds.map(() => '?').join(',')}) AND sv.retracted = 0`,
-          ).all(...identIds)
-        : [];
-
-      const wiProjects = db.prepare(
-        `SELECT DISTINCT pr.id, pr.name
+    if (selectedPersonIds.length > 0) {
+      const placeholders = selectedPersonIds.map(() => '?').join(',');
+      const wiProjectRows = db.prepare(
+        `SELECT DISTINCT wi.person_id, pr.id, pr.name
          FROM work_item wi
          JOIN project pr ON pr.id = wi.project_id
-         WHERE wi.person_id = ?`,
-      ).all(p.id);
-      const projectMap = new Map([...projects, ...wiProjects].map((pr) => [pr.id, pr]));
+         WHERE wi.person_id IN (${placeholders})
+         ORDER BY wi.person_id, pr.id, pr.name`,
+      ).all(...selectedPersonIds);
+      for (const row of wiProjectRows) {
+        const personId = row.person_id;
+        delete row.person_id;
+        if (!workItemProjectsByPerson.has(personId)) {
+          workItemProjectsByPerson.set(personId, []);
+        }
+        workItemProjectsByPerson.get(personId).push(row);
+      }
 
-      const workItems = db.prepare(
-        `SELECT id, publish_key, project_id, status, title, updated_at
+      const workItemRows = db.prepare(
+        `SELECT id, person_id, publish_key, project_id, status, title, updated_at
          FROM work_item
-         WHERE person_id = ?
+         WHERE person_id IN (${placeholders})
          ORDER BY updated_at DESC`,
-      ).all(p.id);
+      ).all(...selectedPersonIds);
+      for (const row of workItemRows) {
+        const personId = row.person_id;
+        delete row.person_id;
+        if (!workItemsByPerson.has(personId)) workItemsByPerson.set(personId, []);
+        workItemsByPerson.get(personId).push(row);
+      }
 
+      const suggestionRows = db.prepare(
+        `SELECT person_id, COUNT(*) AS c
+         FROM identity_link
+         WHERE person_id IN (${placeholders}) AND status = 'suggested'
+         GROUP BY person_id`,
+      ).all(...selectedPersonIds);
+      for (const row of suggestionRows) pendingSuggestionsByPerson.set(row.person_id, row.c);
+    }
+
+    return selected.map(({ p, targetId, identities, sourceStats, messageCount }) => {
+      const projects = sourceProjectsByPerson.get(targetId) || [];
+      const wiProjects = workItemProjectsByPerson.get(p.id) || [];
+      const projectMap = new Map([...projects, ...wiProjects].map((pr) => [pr.id, pr]));
+      const workItems = workItemsByPerson.get(p.id) || [];
       const openWorkItemCount = workItems.filter(
         (w) => w.status === 'published' || w.status === 'pending_verification',
       ).length;
-      const pendingSuggestionsCount = db.prepare(
-        `SELECT COUNT(*) AS c FROM identity_link WHERE person_id = ? AND status = 'suggested'`,
-      ).get(p.id).c;
-
-      const identMsgSum = identities.reduce((sum, i) => sum + (i.message_count || 0), 0);
-      const messageCount = Math.max(sourceMsgStats?.active_count || 0, identMsgSum);
-      const latestWorkItem = workItems[0] || null;
-
       return {
         ...p,
         isSelf: Boolean(p.is_self),
         identityCount: identities.length,
         messageCount,
         channels: [...new Set(identities.map((i) => i.channel))],
-        lastSeenAt: sourceMsgStats?.last_at || identities.map((i) => i.last_seen_at).filter(Boolean).sort().pop() || null,
+        lastSeenAt: sourceStats.last_at || identities.map((i) => i.last_seen_at).filter(Boolean).sort().pop() || null,
         projects: [...projectMap.values()],
         workItemCount: workItems.length,
         openWorkItemCount,
-        latestWorkItem,
+        latestWorkItem: workItems[0] || null,
         recentWorkItems: workItems.slice(0, 5),
-        pendingSuggestionsCount,
+        pendingSuggestionsCount: pendingSuggestionsByPerson.get(p.id) || 0,
         identities,
       };
     });
-
-    mapped.sort((a, b) => {
-      if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
-      const prioRank = { high: 0, normal: 1, low: 2 };
-      const pa = prioRank[a.priority] ?? 1;
-      const pb = prioRank[b.priority] ?? 1;
-      if (pa !== pb) return pa - pb;
-      if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount;
-      return String(a.created_at || '').localeCompare(String(b.created_at || ''));
-    });
-
-    return mapped.slice(0, safeLimit);
   }
 
   function setIdentityKind({ identityId, kind, decidedBy = 'user', nowMs = Date.now() }) {
