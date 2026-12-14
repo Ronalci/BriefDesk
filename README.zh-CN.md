@@ -169,6 +169,8 @@ npm run cli -- preflight --connections
 
 在 Web 中输入一次性配对码。随后打开「头像菜单 → 来源与同步 → 邮箱」，添加 Microsoft 365、Gmail 或 IMAP 账号。Microsoft 365 日历可在同一连接的 `scope.calendar` 中启用，具体字段见[连接配置 API](openapi.yaml)。
 
+首次配对和空白工作区的截图见[操作手册（进行中）](docs/operation-guide.zh-CN.md)。该手册仍在补全，飞书真实租户接入和首次同步尚待实测。
+
 ### 3. Docker Compose 与常驻部署
 
 ```bash

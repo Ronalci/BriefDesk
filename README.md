@@ -169,6 +169,8 @@ npm run cli -- preflight --connections
 
 Enter the one-time code in the Web console. Then open **Avatar menu → Sources & sync → Email accounts** to add Microsoft 365, Gmail or IMAP. Enable Microsoft 365 calendar through `scope.calendar` on the same connection. See the [connection API](openapi.yaml) for the fields.
 
+The [Chinese onboarding guide](docs/operation-guide.zh-CN.md) includes pairing and empty-workspace screenshots. It is still being expanded, and live Feishu tenant onboarding and initial sync remain to be verified.
+
 ### 3. Docker Compose and background services
 
 ```bash
