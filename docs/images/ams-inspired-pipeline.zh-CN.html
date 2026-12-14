@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMS 启发的 BriefDesk 判断流水线</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --warm: #faf9f7; --paper: #fff; --soft: #f4f3f0; --ink: #20201e; --text: #3e3d39; --muted: #77736b;
+    --line: #e8e5df; --strong-line: #d9d5cd; --orange: #d65332; --orange-soft: #fff0e9; --blue: #3d618a;
+    --blue-soft: #eaf1f7; --gold: #936c25; --gold-soft: #f8f0df; --green: #36705a; --green-soft: #edf5ef;
+  }
+  body { margin: 0; width: 960px; background: var(--warm); color: var(--text); font-family: Inter, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  main { padding: 32px; }
+  h1 { margin: 0; color: var(--ink); font-size: 28px; line-height: 1.3; font-weight: 700; letter-spacing: -.02em; }
+  .intro { margin: 8px 0 24px; color: var(--muted); font-size: 17px; line-height: 1.5; }
+  .overview { display: grid; grid-template-columns: 1fr 32px 1fr 32px 1fr 32px 1fr; align-items: center; padding: 20px; border: 1px solid var(--strong-line); border-radius: 12px; background: var(--paper); }
+  .overview-node { text-align: center; }
+  .overview-node b { display: block; margin-bottom: 4px; color: var(--ink); font-size: 18px; line-height: 24px; font-weight: 650; }
+  .overview-node span { display: block; color: var(--muted); font-size: 14px; line-height: 20px; }
+  .arrow { color: var(--muted); font-size: 24px; line-height: 1; text-align: center; }
+  .section-title { margin: 32px 0 16px; color: var(--ink); font-size: 20px; line-height: 26px; font-weight: 650; }
+  .details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .stage { min-width: 0; padding: 20px; border: 1px solid var(--strong-line); border-radius: 12px; background: var(--paper); }
+  .stage-label { margin: 0 0 8px; color: var(--blue); font-size: 14px; line-height: 20px; font-weight: 650; }
+  .stage h3 { margin: 0 0 16px; color: var(--ink); font-size: 20px; line-height: 26px; font-weight: 650; }
+  .source { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--blue-soft); }
+  .source b { display: block; margin-bottom: 4px; color: var(--blue); font-size: 14px; line-height: 20px; font-weight: 650; }
+  .source p { margin: 0; color: var(--text); font-size: 16px; line-height: 24px; }
+  .candidate { padding: 16px; border-radius: 8px; background: var(--soft); }
+  .candidate h4 { margin: 0 0 8px; color: var(--ink); font-size: 17px; line-height: 24px; font-weight: 650; }
+  .candidate p { margin: 0 0 8px; font-size: 16px; line-height: 24px; }
+  .candidate p:last-child { margin-bottom: 0; }
+  .candidate .unknown { color: #b84024; font-weight: 600; }
+  .check { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: start; margin-top: 12px; }
+  .check-icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--green-soft); color: var(--green); font-size: 14px; font-weight: 700; }
+  .check p { margin: 0; padding-top: 1px; font-size: 16px; line-height: 24px; }
+  .boundary { margin: 16px 0 0; padding: 12px; border-radius: 8px; background: var(--gold-soft); color: var(--text); font-size: 16px; line-height: 24px; }
+  .down { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .connector { height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; color: var(--muted); }
+  .connector span { font-size: 14px; line-height: 20px; font-weight: 600; }
+  .connector b { color: var(--muted); font-size: 24px; line-height: 24px; font-weight: 400; }
+  .outcome { padding: 20px; border: 1px solid #dfd1b4; border-radius: 12px; background: var(--gold-soft); }
+  .outcome.publish { border-color: #cbd8c2; background: var(--green-soft); }
+  .outcome h3 { margin: 0 0 8px; color: var(--ink); font-size: 20px; line-height: 26px; font-weight: 650; }
+  .outcome p { margin: 0; font-size: 16px; line-height: 24px; }
+  .footnote { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; line-height: 22px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>BriefDesk 如何把信息变成可核对的简报</h1>
+  <p class="intro">先看整体，再看 Project Cobalt 如何经过提取、校验与风险复核。</p>
+  <div class="overview" aria-label="整体流程">
+    <div class="overview-node"><b>获批原文</b><span>授权范围内的来源</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="overview-node"><b>候选简报</b><span>结论保留出处</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="overview-node"><b>证据校验</b><span>明确客观边界</span></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="overview-node"><b>明确结果</b><span>发布或继续核实</span></div>
+  </div>
+  <h2 class="section-title">1. 分源提取，再形成候选简报</h2>
+  <div class="details">
+    <section class="stage">
+      <p class="stage-label">分源提取</p>
+      <h3>每个来源独立读取</h3>
+      <div class="source"><b>邮件 · 原始请求</b><p>“如果本周能给初版，我会先约团队过一轮。”</p></div>
+      <div class="source"><b>飞书 · 后续追问</b><p>“Cobalt 结构分析初版大概什么时候方便给到我们团队？”</p></div>
+    </section>
+    <section class="stage">
+      <p class="stage-label">归并形成候选</p>
+      <h3>保留结论与缺口</h3>
+      <div class="candidate"><h4>跟进 Cobalt 项目</h4><p>先确认团队时间和初版范围。</p><p class="unknown">回复状态：未知</p></div>
+      <p class="boundary">来源缺口：已发送邮件未覆盖。不能据此断言“尚未回复”。</p>
+    </section>
+    <section class="stage">
+      <p class="stage-label">程序硬校验</p>
+      <h3>守住证据边界</h3>
+      <div class="check"><span class="check-icon">✓</span><p>引文逐字存在于原文</p></div>
+      <div class="check"><span class="check-icon">✓</span><p>来源版本仍然有效</p></div>
+      <div class="check"><span class="check-icon">✓</span><p>访问权限仍然有效</p></div>
+      <p class="boundary">建议处理时间 ≠ 客户承诺期限</p>
+    </section>
+  </div>
+  <h2 class="section-title">2. 按风险独立复核，再明确结果</h2>
+  <section class="stage">
+    <p class="stage-label">风险触发复核</p>
+    <h3>高风险结论进入独立复核</h3>
+    <div class="candidate"><p>复核只看候选结论、已授权原文和客观上下文。最多定向修正一次；仍有缺证或争议时，不进入发布。</p></div>
+  </section>
+  <div class="down">
+    <div>
+      <div class="connector"><span>校验失败或复核未决</span><b>↓</b></div>
+      <section class="outcome"><h3>待核实</h3><p>保留未知项和来源缺口，等待补充证据。</p></section>
+    </div>
+    <div>
+      <div class="connector"><span>低风险或复核通过</span><b>↓</b></div>
+      <section class="outcome publish"><h3>发布简报</h3><p>保留原文引文、版本和来源缺口，供人核对。</p></section>
+    </div>
+  </div>
+  <p class="footnote">核心路径：分源提取 → 形成候选 → 程序校验 → 按风险独立复核。修正后的候选必须重新通过校验与复核。</p>
+</main>
+</body>
+</html>

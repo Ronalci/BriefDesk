@@ -65,63 +65,63 @@
 <body>
 <main>
   <h1>How BriefDesk turns information into a verified brief</h1>
-  <p class="intro">先看整体，再看 Project Cobalt 如何经过提取、校验与风险复核。</p>
+  <p class="intro">A Project Cobalt example. Source excerpts are shown in English for this diagram.</p>
 
   <div class="overview" aria-label="Overall flow">
-    <div class="overview-node"><b>Approved sources</b><span>获批原文</span></div>
+    <div class="overview-node"><b>Approved sources</b><span>Authorized originals</span></div>
     <div class="arrow" aria-hidden="true">→</div>
-    <div class="overview-node"><b>Candidate brief</b><span>候选简报</span></div>
+    <div class="overview-node"><b>Candidate brief</b><span>Claims with provenance</span></div>
     <div class="arrow" aria-hidden="true">→</div>
-    <div class="overview-node"><b>Evidence checks</b><span>证据校验</span></div>
+    <div class="overview-node"><b>Evidence checks</b><span>Objective boundaries</span></div>
     <div class="arrow" aria-hidden="true">→</div>
-    <div class="overview-node"><b>Decision</b><span>明确结果</span></div>
+    <div class="overview-node"><b>Decision</b><span>Publish or verify</span></div>
   </div>
 
-  <h2 class="section-title">1. Read each source, then build one candidate <span>分源提取，保留差异</span></h2>
+  <h2 class="section-title">1. Read each source, then build one candidate</h2>
   <div class="details">
     <section class="stage">
-      <p class="stage-label">EXTRACT / 分源提取</p>
+      <p class="stage-label">EXTRACT</p>
       <h3>Independent readers</h3>
-      <div class="source"><b>EMAIL · ORIGINAL REQUEST</b><p>“如果本周能给初版，我会先约团队过一轮。”</p></div>
-      <div class="source"><b>FEISHU · FOLLOW-UP</b><p>“Cobalt 结构分析初版大概什么时候方便给到？”</p></div>
+      <div class="source"><b>EMAIL · ORIGINAL REQUEST</b><p>“If you can share a first draft this week, I’ll arrange a team review.”</p></div>
+      <div class="source"><b>FEISHU · FOLLOW-UP</b><p>“When could your team share the first Cobalt structural analysis?”</p></div>
     </section>
     <section class="stage">
-      <p class="stage-label">SYNTHESIZE / 归并形成候选</p>
+      <p class="stage-label">SYNTHESIZE</p>
       <h3>Candidate brief</h3>
       <div class="candidate">
         <h4>Follow up on Cobalt</h4>
-        <p>先确认团队时间和初版范围。</p>
+        <p>Confirm the team’s availability and first-draft scope.</p>
         <p class="unknown">Reply status: unknown</p>
       </div>
-      <p class="boundary">来源缺口：已发送邮件未覆盖。不能据此断言“尚未回复”。</p>
+      <p class="boundary">Source gap: sent mail is not covered. The record cannot support a claim that no reply was sent.</p>
     </section>
     <section class="stage">
-      <p class="stage-label">CHECK / 程序硬校验</p>
+      <p class="stage-label">PROGRAMMATIC CHECKS</p>
       <h3>Evidence boundaries</h3>
-      <div class="check"><span class="check-icon">✓</span><p>引文逐字存在于原文</p></div>
-      <div class="check"><span class="check-icon">✓</span><p>来源版本仍然有效</p></div>
-      <div class="check"><span class="check-icon">✓</span><p>访问权限仍然有效</p></div>
-      <p class="boundary">建议处理时间 ≠ 客户承诺期限</p>
+      <div class="check"><span class="check-icon">✓</span><p>Each quote exists verbatim in its original</p></div>
+      <div class="check"><span class="check-icon">✓</span><p>The source version is current</p></div>
+      <div class="check"><span class="check-icon">✓</span><p>Source permission is still valid</p></div>
+      <p class="boundary">Suggested processing time ≠ customer deadline</p>
     </section>
   </div>
 
-  <h2 class="section-title">2. Review risk, then choose the outcome <span>独立复核，缺证不猜</span></h2>
+  <h2 class="section-title">2. Review risk, then choose the outcome</h2>
   <section class="stage">
-    <p class="stage-label">REVIEW / 风险触发复核</p>
+    <p class="stage-label">RISK-TRIGGERED REVIEW</p>
     <h3>High-risk claims go to an isolated reviewer</h3>
-    <div class="candidate"><p>复核只看候选结论、已授权原文和客观上下文。最多定向修正一次；仍有缺证或争议时，不进入发布。</p></div>
+    <div class="candidate"><p>The isolated reviewer sees candidate claims, authorized originals and objective context. At most one targeted revision is allowed. Missing evidence or unresolved disputes block publication.</p></div>
   </section>
   <div class="down">
     <div>
       <div class="connector"><span>CHECK FAILED OR REVIEW UNRESOLVED</span><b>↓</b></div>
-      <section class="outcome"><h3>Pending verification / 待核实</h3><p>保留未知项和来源缺口，等待补充证据。</p></section>
+      <section class="outcome"><h3>Pending verification</h3><p>Keep unknowns and coverage gaps visible until more evidence arrives.</p></section>
     </div>
     <div>
       <div class="connector"><span>LOW RISK OR REVIEW PASSED</span><b>↓</b></div>
-      <section class="outcome publish"><h3>Publish brief / 发布简报</h3><p>保留原文引文、版本和来源缺口，供人核对。</p></section>
+      <section class="outcome publish"><h3>Publish brief</h3><p>Keep citations, versions and source gaps attached for human verification.</p></section>
     </div>
   </div>
-  <p class="footnote">核心路径：分源提取 → 形成候选 → 程序校验 → 按风险独立复核。修正后的候选必须重新通过校验与复核。</p>
+  <p class="footnote">Core flow: independent extraction → candidate synthesis → programmatic checks → risk-triggered isolated review. Revised candidates must pass checks and review again.</p>
 </main>
 </body>
 </html>

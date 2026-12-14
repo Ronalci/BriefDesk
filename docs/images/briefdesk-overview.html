@@ -30,7 +30,7 @@
   .flow { display: grid; grid-template-columns: 272px 32px 304px 32px 256px; align-items: center; }
   .stage { min-width: 0; }
   .stage-label { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 20px; font-weight: 600; }
-  .panel { height: 296px; padding: 20px; border: 1px solid var(--strong-line); border-radius: 12px; background: var(--paper); }
+  .panel { height: 320px; padding: 20px; border: 1px solid var(--strong-line); border-radius: 12px; background: var(--paper); }
   .arrow { color: var(--muted); font-size: 28px; line-height: 1; text-align: center; }
   .row { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 20px; }
   .row:last-child { margin-bottom: 0; }
@@ -55,10 +55,10 @@
 <body>
 <main>
   <h1>From scattered information to a decision you can verify</h1>
-  <p class="intro">获批来源进入私有工作区，结论保留依据，行动由你决定。</p>
+  <p class="intro">Approved sources enter your private workspace. Every conclusion keeps its evidence, and you decide what happens next.</p>
   <div class="flow">
     <section class="stage">
-      <p class="stage-label">01 · APPROVED SOURCES / 获批来源</p>
+      <p class="stage-label">01 · APPROVED SOURCES</p>
       <div class="panel">
         <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 5l9 7l9-7"/></svg></div><div><h2>Email</h2><p>Requests and commitments</p></div></div>
         <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H10l-5 4v-4H4z"/></svg></div><div><h2>Chat</h2><p>Updates and changes</p></div></div>
@@ -68,20 +68,20 @@
     </section>
     <div class="arrow" aria-hidden="true">→</div>
     <section class="stage">
-      <p class="stage-label">02 · DECISION BRIEF / 决策简报</p>
+      <p class="stage-label">02 · DECISION BRIEF</p>
       <div class="panel brief">
-        <div class="brief-header"><h2>Today’s priorities</h2><p>先做什么，为什么是现在</p></div>
+        <div class="brief-header"><h2>Today’s priorities</h2><p>What needs attention, and why now</p></div>
         <div class="item"><h3>Follow up with Colin</h3><p>Next step and why it matters</p><span class="tag">2 verbatim citations</span></div>
         <div class="item"><h3>Review Project Beacon</h3><p>Reply status remains unknown</p><span class="tag">Pending verification</span></div>
       </div>
     </section>
     <div class="arrow" aria-hidden="true">→</div>
     <section class="stage">
-      <p class="stage-label">03 · YOUR DECISION / 你的判断</p>
+      <p class="stage-label">03 · YOUR DECISION</p>
       <div class="panel decision">
-        <div class="row"><div class="icon">✓</div><div><h2>Verify originals</h2><p>核对原文与来源缺口</p></div></div>
-        <div class="row"><div class="icon">↗</div><div><h2>Choose next step</h2><p>推进、延后或继续核实</p></div></div>
-        <div class="row"><div class="icon">✎</div><div><h2>Review drafts</h2><p>发送前始终由你确认</p></div></div>
+        <div class="row"><div class="icon">✓</div><div><h2>Verify originals</h2><p>Check originals and source gaps</p></div></div>
+        <div class="row"><div class="icon">↗</div><div><h2>Choose next step</h2><p>Advance, defer or verify further</p></div></div>
+        <div class="row"><div class="icon">✎</div><div><h2>Review drafts</h2><p>You confirm before anything is sent</p></div></div>
       </div>
     </section>
   </div>

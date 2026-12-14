@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BriefDesk 产品总览</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --warm: #faf9f7; --paper: #fff; --soft: #f4f3f0; --ink: #20201e; --text: #3e3d39; --muted: #77736b;
+    --line: #e8e5df; --strong-line: #d9d5cd; --orange: #d65332; --blue: #3d618a; --blue-soft: #eaf1f7;
+    --gold: #936c25; --gold-soft: #f8f0df; --green: #36705a; --green-soft: #edf5ef;
+  }
+  body { margin: 0; width: 960px; background: var(--warm); color: var(--text); font-family: Inter, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  main { padding: 32px; }
+  h1 { margin: 0; color: var(--ink); font-size: 28px; line-height: 1.3; font-weight: 700; letter-spacing: -.02em; }
+  .intro { margin: 8px 0 32px; color: var(--muted); font-size: 17px; line-height: 1.5; }
+  .flow { display: grid; grid-template-columns: 272px 32px 304px 32px 256px; align-items: center; }
+  .stage { min-width: 0; }
+  .stage-label { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 600; }
+  .panel { height: 320px; padding: 20px; border: 1px solid var(--strong-line); border-radius: 12px; background: var(--paper); }
+  .arrow { color: var(--muted); font-size: 28px; line-height: 1; text-align: center; }
+  .row { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 20px; }
+  .row:last-child { margin-bottom: 0; }
+  .icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; background: var(--blue-soft); color: var(--blue); font-size: 18px; font-weight: 600; }
+  .icon svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .row h2 { margin: 0 0 4px; color: var(--ink); font-size: 17px; line-height: 22px; font-weight: 650; }
+  .row p { margin: 0; color: var(--muted); font-size: 16px; line-height: 22px; }
+  .brief { padding: 0; overflow: hidden; }
+  .brief-header { padding: 20px 20px 16px; border-bottom: 1px solid var(--line); }
+  .brief-header h2 { margin: 0 0 4px; color: var(--ink); font-size: 19px; line-height: 26px; font-weight: 650; }
+  .brief-header p { margin: 0; color: var(--muted); font-size: 16px; line-height: 22px; }
+  .item { margin: 16px 20px 0; padding-left: 16px; border-left: 3px solid var(--orange); }
+  .item + .item { border-left-color: var(--gold); }
+  .item h3 { margin: 0 0 4px; color: var(--ink); font-size: 16px; line-height: 22px; font-weight: 650; }
+  .item p { margin: 0 0 8px; color: var(--text); font-size: 16px; line-height: 22px; }
+  .tag { display: inline-block; padding: 4px 8px; border-radius: 4px; background: var(--gold-soft); color: var(--gold); font-size: 13px; line-height: 18px; font-weight: 600; }
+  .decision .icon { border-radius: 50%; background: var(--green-soft); color: var(--green); }
+  .decision .row { margin-bottom: 24px; }
+  .note { margin: 24px 0 0; padding: 16px; border-radius: 8px; background: var(--soft); color: var(--text); font-size: 16px; line-height: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>从分散的信息，到可核对的决策</h1>
+  <p class="intro">获批来源进入私有工作区，结论保留依据，行动由你决定。</p>
+  <div class="flow">
+    <section class="stage">
+      <p class="stage-label">01 · 获批来源</p>
+      <div class="panel">
+        <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 5l9 7l9-7"/></svg></div><div><h2>邮件</h2><p>请求与承诺</p></div></div>
+        <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H10l-5 4v-4H4z"/></svg></div><div><h2>群聊</h2><p>进展与变化</p></div></div>
+        <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M4 6h16v15H4zM4 10h16M8 3v6M16 3v6"/></svg></div><div><h2>日历</h2><p>今日安排与背景</p></div></div>
+        <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 5 4 13 0 18c-4-5-4-13 0-18"/></svg></div><div><h2>公开信源</h2><p>外部动态与信号</p></div></div>
+      </div>
+    </section>
+    <div class="arrow" aria-hidden="true">→</div>
+    <section class="stage">
+      <p class="stage-label">02 · 决策简报</p>
+      <div class="panel brief">
+        <div class="brief-header"><h2>今日优先事项</h2><p>先做什么，为什么是现在</p></div>
+        <div class="item"><h3>跟进 Colin</h3><p>下一步与当前跟进原因</p><span class="tag">2 条原文引文</span></div>
+        <div class="item"><h3>核对 Beacon 项目</h3><p>回复状态仍未知</p><span class="tag">待核实</span></div>
+      </div>
+    </section>
+    <div class="arrow" aria-hidden="true">→</div>
+    <section class="stage">
+      <p class="stage-label">03 · 你的判断</p>
+      <div class="panel decision">
+        <div class="row"><div class="icon">✓</div><div><h2>核对原文</h2><p>检查引文与来源缺口</p></div></div>
+        <div class="row"><div class="icon">↗</div><div><h2>决定下一步</h2><p>推进、延后或继续核实</p></div></div>
+        <div class="row"><div class="icon">✎</div><div><h2>审核草稿</h2><p>发送前始终由你确认</p></div></div>
+      </div>
+    </section>
+  </div>
+  <p class="note">每份简报都保留原文引文、来源版本和覆盖缺口。</p>
+</main>
+</body>
+</html>
