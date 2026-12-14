@@ -95,8 +95,6 @@ BriefDesk draws on [Agent Management Science (AMS)](https://agent-sciences.org/b
 
 <p align="center">
   <img src="docs/images/ams-inspired-pipeline.png" alt="AMS-inspired BriefDesk pipeline. Independent extraction by source feeds synthesis and programmatic checks. Low-risk cards publish directly. High-risk cards enter isolated review, with at most one targeted revision. Insufficient evidence remains pending verification." width="960" />
-  <br />
-  <sub>Organization inspired by <a href="https://agent-sciences.org/blog/ams/">AMS</a>. The stages and checks shown here are implemented in BriefDesk.</sub>
 </p>
 
 - **Extract each source independently.** A chat follow-up cannot silently rewrite the conditions in an email.

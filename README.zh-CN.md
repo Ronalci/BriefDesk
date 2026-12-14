@@ -95,8 +95,6 @@ BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blo
 
 <p align="center">
   <img src="docs/images/ams-inspired-pipeline.zh-CN.png" alt="AMS 启发的 BriefDesk 判断流水线。各来源独立提取后归并汇总，由程序校验引文、版本和授权。低风险卡片直接发布，高风险卡片进入隔离复核，最多定向修正一次，证据不足时标为待核实。" width="960" />
-  <br />
-  <sub>组织方式参考 <a href="https://agent-sciences.org/blog/ams/">AMS</a>，图中阶段和校验均为 BriefDesk 的实际实现。</sub>
 </p>
 
 - **邮件和群聊分开读。** 提取阶段保持来源隔离，避免一条追问改变另一来源的原始条件。
