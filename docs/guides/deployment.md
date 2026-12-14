@@ -1,6 +1,6 @@
 # BriefDesk 生产部署与运维手册
 
-本目录提供 BriefDesk 首版两条交付路径的原生与容器化部署配置：
+本手册对应 `deploy/` 中两条交付路径的原生与容器化部署配置：
 
 1. **Mac mini 原生常驻部署**（双系统级 `LaunchDaemon`：API + Worker/Collector，以专用非管理员账号 `_briefdesk` 运行）。
 2. **Linux x86-64 客户服务器交付**（Docker Compose 同镜像分进程 + Caddy TLS 反向代理叠加层）。
@@ -13,15 +13,15 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [com.briefdesk.daemon.plist](com.briefdesk.daemon.plist) | macOS API 系统级 LaunchDaemon（`src/server/start.mjs`） |
-| [com.briefdesk.worker.plist](com.briefdesk.worker.plist) | macOS 采集与三阶段判断 Worker LaunchDaemon（`src/server/worker-start.mjs`） |
-| [Dockerfile](Dockerfile) | Linux x86-64 生产镜像（Node >=24.15.0，内置非 root 用户 `briefdesk`） |
-| [docker-compose.yml](docker-compose.yml) | 基础 Docker Compose（`api` 与 `worker` 同镜像分进程 + 持久卷） |
-| [docker-compose.tls.yml](docker-compose.tls.yml) | TLS 反向代理叠加层（`caddy` + 内网/VPN 端口绑定） |
-| [Caddyfile](Caddyfile) | Caddy v2 TLS 与安全头配置（支持内部 CA / 自动 ACME / 客户自备证书） |
-| [../scripts/install-macos.sh](../scripts/install-macos.sh) | Mac mini 原生安装脚本（支持 `--dry-run`） |
-| [../scripts/upgrade-macos.sh](../scripts/upgrade-macos.sh) | Mac mini 停写、先备份后迁移升级脚本（支持 `--dry-run`） |
-| [../scripts/uninstall-macos.sh](../scripts/uninstall-macos.sh) | Mac mini 安全卸载脚本（默认保留数据与备份，支持 `--dry-run` / `--purge-data`） |
+| [com.briefdesk.daemon.plist](../../deploy/macos/com.briefdesk.daemon.plist) | macOS API 系统级 LaunchDaemon（`src/server/start.mjs`） |
+| [com.briefdesk.worker.plist](../../deploy/macos/com.briefdesk.worker.plist) | macOS 采集与三阶段判断 Worker LaunchDaemon（`src/server/worker-start.mjs`） |
+| [Dockerfile](../../deploy/docker/Dockerfile) | Linux x86-64 生产镜像（Node >=24.15.0，内置非 root 用户 `briefdesk`） |
+| [docker-compose.yml](../../deploy/docker/docker-compose.yml) | 基础 Docker Compose（`api` 与 `worker` 同镜像分进程 + 持久卷） |
+| [docker-compose.tls.yml](../../deploy/docker/docker-compose.tls.yml) | TLS 反向代理叠加层（`caddy` + 内网/VPN 端口绑定） |
+| [Caddyfile](../../deploy/docker/Caddyfile) | Caddy v2 TLS 与安全头配置（支持内部 CA / 自动 ACME / 客户自备证书） |
+| [install.sh](../../deploy/macos/install.sh) | Mac mini 原生安装脚本（支持 `--dry-run`） |
+| [upgrade.sh](../../deploy/macos/upgrade.sh) | Mac mini 停写、先备份后迁移升级脚本（支持 `--dry-run`） |
+| [uninstall.sh](../../deploy/macos/uninstall.sh) | Mac mini 安全卸载脚本（默认保留数据与备份，支持 `--dry-run` / `--purge-data`） |
 
 ---
 
@@ -43,13 +43,13 @@
 先用 `--dry-run` 预演所有操作（无需 `sudo`，不改动宿主机）：
 
 ```bash
-./scripts/install-macos.sh --dry-run
+./deploy/macos/install.sh --dry-run
 ```
 
 确认无误后执行生产安装：
 
 ```bash
-sudo ./scripts/install-macos.sh --node-bin /opt/briefdesk/node/bin/node
+sudo ./deploy/macos/install.sh --node-bin /opt/briefdesk/node/bin/node
 ```
 
 校验两个 plist 语法及常驻状态：
@@ -97,7 +97,7 @@ pmset -g
 
 ### 2.1 锁定 Node >= 24.15.0 镜像摘要（WAL 修复）
 
-`deploy/Dockerfile` 默认基于 `node:24.15.0-bookworm-slim`（含 SQLite WAL 并发修复）。客户正式交付前，请先拉取并记录精确 `sha256` 摘要，再用 `--build-arg` 固定构建基线：
+`deploy/docker/Dockerfile` 默认基于 `node:24.15.0-bookworm-slim`（含 SQLite WAL 并发修复）。客户正式交付前，请先拉取并记录精确 `sha256` 摘要，再用 `--build-arg` 固定构建基线：
 
 ```bash
 # 1. 查询并锁定 linux/amd64 镜像摘要
@@ -110,7 +110,7 @@ docker build \
   --platform=linux/amd64 \
   --build-arg "NODE_IMAGE=${NODE_DIGEST}" \
   -t briefdesk:0.1.0 \
-  -f deploy/Dockerfile \
+  -f deploy/docker/Dockerfile \
   .
 ```
 
@@ -123,14 +123,14 @@ cp .env.example .env
 # 在 .env 中填写模型密钥、BRIEFDESK_ADMIN_KEY、BRIEFDESK_REQUIRE_AUTH=true 等配置
 
 # 仅本机/内网回环（无 TLS，适合前端已有客户 LB 终止 TLS）
-docker compose -f deploy/docker-compose.yml up -d
+docker compose -f deploy/docker/docker-compose.yml up -d
 
 # 启用 Caddy TLS 反向代理叠加层（推荐单机交付）
 docker network inspect briefdesk_internal >/dev/null 2>&1 || docker network create briefdesk_internal
 BRIEFDESK_DOMAIN=briefdesk.internal \
 BRIEFDESK_TLS_BIND_ADDR=10.20.0.15 \
 BRIEFDESK_TLS_MODE=internal \
-  docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml up -d
+  docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml up -d
 ```
 
 TLS 叠加层通过 `ports: !reset []` 清除 API 的宿主机明文端口映射。使用支持 `!reset` 的 Docker Compose v2。API、Worker、Caddy 和可选的 WeCom Sidecar 共用预建的 `briefdesk_internal` 网络。[Compose 叠加层文档](https://docs.docker.com/reference/compose-file/merge/#reset-value)
@@ -139,7 +139,7 @@ TLS 叠加层通过 `ports: !reset []` 清除 API 的宿主机明文端口映射
 
 1. **内网自签 CA（默认）**：设置 `BRIEFDESK_TLS_MODE=internal`，适用于无公网 DNS 的内网/VPN 域名；从 `caddy_data` 卷导出根证书分发到受管设备的系统信任存储，供浏览器使用。
 2. **自动 ACME 证书**：若客户域名可由 Let's Encrypt 签发，设置 `BRIEFDESK_DOMAIN=briefdesk.corp.example.com` 与 `BRIEFDESK_TLS_MODE=ops@corp.example.com`。
-3. **客户自备证书（PEM）**：将 `fullchain.pem` 与 `privkey.pem` 放入 `./deploy/certs/`（或通过 `BRIEFDESK_TLS_CERTS_DIR` 指定宿主机只读目录），并将 `deploy/Caddyfile` 中的 `tls` 行替换为：
+3. **客户自备证书（PEM）**：将 `fullchain.pem` 与 `privkey.pem` 放入 `./deploy/docker/certs/`（或通过 `BRIEFDESK_TLS_CERTS_DIR` 指定宿主机只读目录），并将 `deploy/docker/Caddyfile` 中的 `tls` 行替换为：
 
 ```caddyfile
 tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
@@ -148,9 +148,9 @@ tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
 Caddy 配置使用 `admin off`。更新证书或 Caddyfile 后，先校验配置，再重启 Caddy。重启会短暂中断代理流量。[Caddy 管理接口文档](https://caddyserver.com/docs/caddyfile/options#admin)
 
 ```bash
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml \
+docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml \
   run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile && \
-  docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml \
+  docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml \
     restart caddy
 ```
 
@@ -163,15 +163,15 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml \
 
 ```bash
 # 示例：验证外网模型端点已阻断（预期连接失败）
-docker compose -f deploy/docker-compose.yml exec api \
+docker compose -f deploy/docker/docker-compose.yml exec api \
   node -e "fetch('https://api.deepseek.com').then(()=>process.exit(1)).catch(()=>console.log('outbound blocked OK'))"
 
 # 运行结构化模型预检（使用私有端点，预期 ok=true）
-docker compose -f deploy/docker-compose.yml exec api \
+docker compose -f deploy/docker/docker-compose.yml exec api \
   node src/cli.mjs preflight --json
 
 # 运行 Colin 基准样例评测（确认三阶段提取/归并/复核全部离线通过）
-docker compose -f deploy/docker-compose.yml exec api \
+docker compose -f deploy/docker/docker-compose.yml exec api \
   node eval/run.mjs --provider "${BRIEFDESK_PROVIDER}" --json
 ```
 
@@ -216,10 +216,10 @@ node src/cli.mjs upgrade \
 
 ```bash
 # 先干跑确认
-./scripts/upgrade-macos.sh --dry-run --recovery-key-file /etc/briefdesk/recovery.key
+./deploy/macos/upgrade.sh --dry-run --recovery-key-file /etc/briefdesk/recovery.key
 
 # 正式执行（预检路径、运行时和恢复密钥，停服后备份及迁移，最后切换应用和 plist 并验证）
-sudo ./scripts/upgrade-macos.sh --recovery-key-file /etc/briefdesk/recovery.key
+sudo ./deploy/macos/upgrade.sh --recovery-key-file /etc/briefdesk/recovery.key
 ```
 
 升级失败时脚本会回滚已切换的应用、plist 和实例快照，再恢复原有服务状态。macOS 升级快照位于备份目录下的 `pre-upgrade.*` 子目录。成功后脚本会打印旧版应用和快照的具体路径。恢复密钥文件须对服务账号可读。
@@ -228,10 +228,10 @@ sudo ./scripts/upgrade-macos.sh --recovery-key-file /etc/briefdesk/recovery.key
 
 ```bash
 # 1. 先停 worker 与 api，保证 SQLite/Vault 处于静止状态
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml stop worker api
+docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml stop worker api
 
 # 2. 使用新版镜像运行停机升级（自动创建升级前 .bdbak 快照再执行迁移）
-docker compose -f deploy/docker-compose.yml run --rm \
+docker compose -f deploy/docker/docker-compose.yml run --rm \
   -e BRIEFDESK_RECOVERY_KEY="${BRIEFDESK_RECOVERY_KEY}" \
   api node src/cli.mjs upgrade \
     --data-dir /var/lib/briefdesk/data \
@@ -239,8 +239,8 @@ docker compose -f deploy/docker-compose.yml run --rm \
     --backup-dir /var/lib/briefdesk/backups
 
 # 3. 拉起新版服务并确认健康检查通过
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml up -d
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml ps
+docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml up -d
+docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml ps
 ```
 
 ### 3.3 不可逆迁移回滚（Rollback）
@@ -278,14 +278,14 @@ node src/cli.mjs restore \
 node src/cli.mjs uninstall --dry-run --data-dir /var/lib/briefdesk/data --key-file /var/lib/briefdesk/keys/master.key
 
 # macOS 卸载（默认保留 /var/lib/briefdesk/data、keys、backups）
-./scripts/uninstall-macos.sh --dry-run
-sudo ./scripts/uninstall-macos.sh --confirm
+./deploy/macos/uninstall.sh --dry-run
+sudo ./deploy/macos/uninstall.sh --confirm
 
 # 如客户明确要求彻底清除实例数据（SQLite + Vault + master.key），但仍默认保留 backups：
-sudo ./scripts/uninstall-macos.sh --confirm --purge-data
+sudo ./deploy/macos/uninstall.sh --confirm --purge-data
 
 # Linux Docker Compose 卸载（不加 -v 即保留所有持久卷数据与备份）
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml down
+docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml down
 ```
 
 如需连同历史 `.bdbak` 加密备份彻底销毁，必须由客户管理员在确认合规留存期后手动删除 `/var/lib/briefdesk/backups` 目录或对应的 Docker 备份卷。

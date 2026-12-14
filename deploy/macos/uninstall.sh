@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-source "${SCRIPT_DIR}/macos-common.sh"
+source "${SCRIPT_DIR}/common.sh"
 
 DRY_RUN=0
 CONFIRMED=0

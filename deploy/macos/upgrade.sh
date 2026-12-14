@@ -2,8 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-source "${SCRIPT_DIR}/macos-common.sh"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+source "${SCRIPT_DIR}/common.sh"
 
 DRY_RUN=0
 SERVICE_USER="${BRIEFDESK_SERVICE_USER:-_briefdesk}"
@@ -24,8 +24,8 @@ RECOVERY_KEY_FILE="${BRIEFDESK_RECOVERY_KEY_FILE:-}"
 
 API_LABEL="com.briefdesk.daemon"
 WORKER_LABEL="com.briefdesk.worker"
-API_PLIST_SRC="${SOURCE_DIR}/deploy/${API_LABEL}.plist"
-WORKER_PLIST_SRC="${SOURCE_DIR}/deploy/${WORKER_LABEL}.plist"
+API_PLIST_SRC="${SOURCE_DIR}/deploy/macos/${API_LABEL}.plist"
+WORKER_PLIST_SRC="${SOURCE_DIR}/deploy/macos/${WORKER_LABEL}.plist"
 
 usage() {
   cat <<'EOF'
@@ -59,8 +59,8 @@ while [[ $# -gt 0 ]]; do
       ;;
     --source-dir)
       SOURCE_DIR="$2"
-      API_PLIST_SRC="${SOURCE_DIR}/deploy/${API_LABEL}.plist"
-      WORKER_PLIST_SRC="${SOURCE_DIR}/deploy/${WORKER_LABEL}.plist"
+      API_PLIST_SRC="${SOURCE_DIR}/deploy/macos/${API_LABEL}.plist"
+      WORKER_PLIST_SRC="${SOURCE_DIR}/deploy/macos/${WORKER_LABEL}.plist"
       shift 2
       ;;
     --app-dir)

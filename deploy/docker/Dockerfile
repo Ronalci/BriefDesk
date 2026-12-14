@@ -1,6 +1,6 @@
 # BriefDesk Linux x86-64 Production Image (Node.js 24 LTS)
 # Pin exact Node >=24.15.0 digest before customer release (contains SQLite WAL fixes):
-#   docker build --build-arg NODE_IMAGE=node:24.15.0-bookworm-slim@sha256:<digest> -f deploy/Dockerfile .
+#   docker build --build-arg NODE_IMAGE=node:24.15.0-bookworm-slim@sha256:<digest> -f deploy/docker/Dockerfile .
 ARG NODE_IMAGE=node:24.15.0-bookworm-slim
 FROM --platform=linux/amd64 ${NODE_IMAGE}
 

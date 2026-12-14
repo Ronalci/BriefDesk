@@ -23,9 +23,9 @@ import { formatRollbackCommand, getMigrationStatus, runMigrations } from '../src
 const run = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(root, 'src/cli.mjs');
-const install = join(root, 'scripts/install-macos.sh');
-const upgrade = join(root, 'scripts/upgrade-macos.sh');
-const uninstall = join(root, 'scripts/uninstall-macos.sh');
+const install = join(root, 'deploy/macos/install.sh');
+const upgrade = join(root, 'deploy/macos/upgrade.sh');
+const uninstall = join(root, 'deploy/macos/uninstall.sh');
 const daemon = 'com.briefdesk.daemon';
 const worker = 'com.briefdesk.worker';
 const authHeaders = { authorization: 'Bearer fixture-token', 'content-type': 'application/json' };
@@ -103,14 +103,14 @@ function dispatch(server, { seq, url = '/getchatdata', method = 'POST' } = {}) {
 
 test('P0-2, P1-11, P1-12, P2-4 | deployment protects access/error logs and TLS ports, wires Worker env and shares an external network', async () => {
   const [caddy, base, tls, sidecar, dockerfile, readme, sidecarReadme, plist] = await Promise.all([
-    'deploy/Caddyfile',
-    'deploy/docker-compose.yml',
-    'deploy/docker-compose.tls.yml',
+    'deploy/docker/Caddyfile',
+    'deploy/docker/docker-compose.yml',
+    'deploy/docker/docker-compose.tls.yml',
     'sidecars/wecom-msgaudit/docker-compose.wecom.yml',
     'sidecars/wecom-msgaudit/Dockerfile',
-    'deploy/README.md',
+    'docs/guides/deployment.md',
     'sidecars/wecom-msgaudit/README.md',
-    'deploy/com.briefdesk.worker.plist',
+    'deploy/macos/com.briefdesk.worker.plist',
   ].map(file => fs.readFile(join(root, file), 'utf8')));
   assert.match(caddy, /^\s*admin off$/m);
   const encoders = [...caddy.matchAll(/format filter \{([^}]+)\}/g)].map(match => match[1]);
@@ -605,12 +605,12 @@ test('P0-13 and P1-10 | macOS upgrade preflights ownership/runtime/recovery, bac
   await fs.writeFile(oldMarker, 'old release');
   await fs.writeFile(join(state, daemon), '');
   await fs.writeFile(join(state, worker), '');
-  const templates = [daemon, worker].map(label => join(root, 'deploy', `${label}.plist`));
+  const templates = [daemon, worker].map(label => join(root, 'deploy', 'macos', `${label}.plist`));
   const installed = [daemon, worker].map(label => join(paths.plists, `${label}.plist`));
   await Promise.all(installed.map((path, index) => fs.copyFile(templates[index], path)));
   const oldPlists = await Promise.all(installed.map(path => fs.readFile(path)));
-  await fs.mkdir(join(source, 'deploy'));
-  await Promise.all(templates.map((path, index) => fs.copyFile(path, join(source, 'deploy', `${[daemon, worker][index]}.plist`))));
+  await fs.mkdir(join(source, 'deploy', 'macos'), { recursive: true });
+  await Promise.all(templates.map((path, index) => fs.copyFile(path, join(source, 'deploy', 'macos', `${[daemon, worker][index]}.plist`))));
   for (const name of ['src', 'node_modules']) await fs.symlink(join(root, name), join(source, name));
   await fs.mkdir(join(source, 'eval'));
   for (const name of ['package.json', 'package-lock.json']) await fs.copyFile(join(root, name), join(source, name));

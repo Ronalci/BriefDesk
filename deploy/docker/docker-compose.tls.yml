@@ -1,6 +1,6 @@
 # BriefDesk Linux x86-64 TLS Reverse Proxy Overlay
 # Usage:
-#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tls.yml up -d
+#   docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compose.tls.yml up -d
 #
 # Bind BRIEFDESK_TLS_BIND_ADDR to loopback (127.0.0.1) or an internal/VPN interface IP
 # (e.g. 10.20.0.15) so BriefDesk is never inadvertently exposed on public interfaces.

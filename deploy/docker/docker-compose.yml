@@ -2,8 +2,8 @@
 services:
   api:
     build:
-      context: ..
-      dockerfile: deploy/Dockerfile
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
     image: briefdesk:0.1.0
     platform: linux/amd64
     command: ["node", "src/server/start.mjs"]

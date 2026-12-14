@@ -16,8 +16,8 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/Node.js-24_LTS_(%3E%3D22.13)-339933.svg" alt="Node.js 24 LTS" />
-  <a href="openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-3.1-6BA539.svg" alt="OpenAPI 3.1" /></a>
-  <a href="src/mcp/README.md"><img src="https://img.shields.io/badge/MCP-Read--Only-6B5B95.svg" alt="MCP Read-Only" /></a>
+  <a href="docs/architecture/openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-3.1-6BA539.svg" alt="OpenAPI 3.1" /></a>
+  <a href="docs/guides/mcp.zh-CN.md"><img src="https://img.shields.io/badge/MCP-Read--Only-6B5B95.svg" alt="MCP Read-Only" /></a>
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ When your day is spread across email, chat and public updates, the hard part is 
 BriefDesk is for people who consolidate information, follow up on commitments and make decisions from scattered inputs. It reads approved sources and organizes who needs follow-up, why now and what to do next. Every conclusion keeps verbatim citations, source versions and coverage gaps so you can inspect the original before acting.
 
 <p align="center">
-  <img src="docs/images/briefdesk-overview.png" alt="Approved email, chat, calendar and public feeds become a decision brief with citations and source gaps, followed by human review and action." width="960" />
+  <img src="docs/assets/readme/briefdesk-overview.png" alt="Approved email, chat, calendar and public feeds become a decision brief with citations and source gaps, followed by human review and action." width="960" />
 </p>
 
 This repository contains the core services and Web console. The website, other clients and internal design standards are maintained separately.
@@ -65,7 +65,7 @@ npm run demo:web
 Open **<http://127.0.0.1:3456>**. The page is explicitly labeled **Sample mode**.
 
 <p align="center">
-  <img src="docs/images/web-demo.png" alt="BriefDesk Web demo showing a sample-mode banner and four fictional work items." width="960" />
+  <img src="docs/assets/readme/web-demo.png" alt="BriefDesk Web demo showing a sample-mode banner and four fictional work items." width="960" />
   <br />
   <sub>The Web demo uses fictional people, companies and work items.</sub>
 </p>
@@ -85,7 +85,7 @@ You can also explore cross-channel identity confirmation, today's meetings, offl
 - **Resolve identities conservatively.** Explicit evidence such as a directory email or same-platform ID can merge identities automatically. Other candidates show their evidence and score for human confirmation.
 - **Preserve evidence and unknowns.** Briefs expose verbatim citations, conflicts and source gaps. Revoking a source or device hides restricted content from briefs, drafts, notifications and MCP queries.
 - **Keep actions under your control.** AI can draft replies from authorized originals without sending them. Feishu briefs and reminders support workdays, timezones and quiet hours.
-- **Operate on your own infrastructure.** Separate API and Worker processes use SQLite WAL, a local source vault, encrypted credentials, device pairing, backup/restore and an operations CLI. [OpenAPI](openapi.yaml) and a [read-only MCP server](src/mcp/README.md) are included.
+- **Operate on your own infrastructure.** Separate API and Worker processes use SQLite WAL, a local source vault, encrypted credentials, device pairing, backup/restore and an operations CLI. [OpenAPI](docs/architecture/openapi.yaml) and a [read-only MCP server](docs/guides/mcp.zh-CN.md) are included.
 
 The database and source vault stay on the deployment host. Inference uses your configured model endpoint. A hosted endpoint receives the authorized excerpts and context needed for its requests. Configure Ollama or an internal compatible endpoint when inference must also remain local or on your private network.
 
@@ -94,7 +94,7 @@ The database and source vault stay on the deployment host. Inference uses your c
 BriefDesk draws on [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/) to split “read everything and write a report” into stages that can be checked and replayed independently. Source-isolated extraction limits opinion collapse, programmatic checks enforce objective boundaries, and an isolated reviewer examines high-risk claims.
 
 <p align="center">
-  <img src="docs/images/ams-inspired-pipeline.png" alt="AMS-inspired BriefDesk pipeline. Independent extraction by source feeds synthesis and programmatic checks. Low-risk cards publish directly. High-risk cards enter isolated review, with at most one targeted revision. Insufficient evidence remains pending verification." width="960" />
+  <img src="docs/assets/readme/ams-inspired-pipeline.png" alt="AMS-inspired BriefDesk pipeline. Independent extraction by source feeds synthesis and programmatic checks. Low-risk cards publish directly. High-risk cards enter isolated review, with at most one targeted revision. Insufficient evidence remains pending verification." width="960" />
 </p>
 
 - **Extract each source independently.** A chat follow-up cannot silently rewrite the conditions in an email.
@@ -103,7 +103,7 @@ BriefDesk draws on [Agent Management Science (AMS)](https://agent-sciences.org/b
 
 ## Benchmark
 
-The December 2026 benchmark used deepseek v4.1 flash for both generation and review across 34 cases. See the [evaluation guide](eval/README.md) for cases, metric definitions and reproduction options.
+The December 2026 benchmark used deepseek v4.1 flash for both generation and review across 34 cases. See the [evaluation guide](docs/development/evaluation.md) for cases, metric definitions and reproduction options.
 
 | Pipeline | Cases passed | Cases without a safety violation | Published citation validity | False blocks | Estimated cost / case |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -132,7 +132,7 @@ node eval/run.mjs --provider anthropic \
 | Read-only IMAP, Gmail, Microsoft 365 and Feishu collectors | Core | Offline and local integration tests are included; validate each live tenant in its deployment environment |
 | Staged judgment, reply drafts and the 34-case evaluation | Core | Offline replay and live-model reproduction are supported |
 | Web console, unified mailbox status, M365 calendar and brief delivery history | Core | The interface currently uses Simplified Chinese |
-| Linux Docker Compose, Caddy TLS and macOS background services | Core | Deployment configuration and operations checks are in the [deployment guide](deploy/README.md) |
+| Linux Docker Compose, Caddy TLS and macOS background services | Core | Deployment configuration and operations checks are in the [deployment guide](docs/guides/deployment.md) |
 | Public-feed monitoring, read-only MCP and the WeCom sidecar | Preview | Validate feeds and the sidecar against the actual sources and runtime |
 
 ## Start your own instance
@@ -167,7 +167,7 @@ npm run cli -- pair --device "My browser"
 npm run cli -- preflight --connections
 ```
 
-Enter the one-time code in the Web console. Then open **Avatar menu → Sources & sync → Email accounts** to add Microsoft 365, Gmail or IMAP. Enable Microsoft 365 calendar through `scope.calendar` on the same connection. See the [connection API](openapi.yaml) for the fields.
+Enter the one-time code in the Web console. Then open **Avatar menu → Sources & sync → Email accounts** to add Microsoft 365, Gmail or IMAP. Enable Microsoft 365 calendar through `scope.calendar` on the same connection. See the [connection API](docs/architecture/openapi.yaml) for the fields.
 
 The [Chinese onboarding guide](docs/operation-guide.zh-CN.md) includes pairing and empty-workspace screenshots. It is still being expanded, and live Feishu tenant onboarding and initial sync remain to be verified.
 
@@ -176,11 +176,11 @@ The [Chinese onboarding guide](docs/operation-guide.zh-CN.md) includes pairing a
 ```bash
 cp .env.example .env
 # Edit .env, then build and start the API + Worker
-docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
-docker compose --env-file .env -f deploy/docker-compose.yml ps
+docker compose --env-file .env -f deploy/docker/docker-compose.yml up -d --build
+docker compose --env-file .env -f deploy/docker/docker-compose.yml ps
 ```
 
-See the [deployment guide](deploy/README.md) for TLS, pinned base images, Mac mini LaunchDaemons, upgrades, encrypted backups and recovery. The WeCom sidecar has separate [setup instructions](sidecars/wecom-msgaudit/README.md).
+See the [deployment guide](docs/guides/deployment.md) for TLS, pinned base images, Mac mini LaunchDaemons, upgrades, encrypted backups and recovery. The WeCom sidecar has separate [setup instructions](sidecars/wecom-msgaudit/README.md).
 
 ## License and enterprise support
 

@@ -61,8 +61,8 @@ BriefDesk is designed to run on user-controlled infrastructure (e.g., an on-prem
 5. **SSRF Protection on Public Feeds**
    - Public web / RSS / Atom / JSON Feed monitoring (`src/monitoring/`) validates URLs and schemes and blocks requests targeting loopback, link-local, RFC 1918 private networks, and cloud instance metadata endpoints. Bypassing these checks (including via DNS rebinding or HTTP redirects) is in scope.
 6. **Safe macOS & Linux Operational Scripts and Containers**
-   - `scripts/install-macos.sh`, `scripts/upgrade-macos.sh`, `scripts/uninstall-macos.sh`, and launchd plists must avoid unsafe shell injection, symlink/path traversal attacks, and overly permissive file modes, while supporting `--dry-run`.
-   - Production containers (`deploy/Dockerfile`, `sidecars/wecom-msgaudit/Dockerfile`) run as dedicated non-root users with restricted secret/key mount permissions.
+   - `deploy/macos/install.sh`, `deploy/macos/upgrade.sh`, `deploy/macos/uninstall.sh`, and launchd plists must avoid unsafe shell injection, symlink/path traversal attacks, and overly permissive file modes, while supporting `--dry-run`.
+   - Production containers (`deploy/docker/Dockerfile`, `sidecars/wecom-msgaudit/Dockerfile`) run as dedicated non-root users with restricted secret/key mount permissions.
 
 ### Out of Scope
 

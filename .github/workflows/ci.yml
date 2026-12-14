@@ -39,15 +39,15 @@ jobs:
 
       - name: Check macOS operational shell scripts syntax
         run: |
-          for script in scripts/*.sh; do bash -n "$script" || exit; done
+          for script in deploy/macos/*.sh; do bash -n "$script" || exit; done
 
       - name: Validate OpenAPI, Docker Compose & GitHub YAML files
         run: |
           ruby -rpsych -e '
             files = %w[
-              openapi.yaml
-              deploy/docker-compose.yml
-              deploy/docker-compose.tls.yml
+              docs/architecture/openapi.yaml
+              deploy/docker/docker-compose.yml
+              deploy/docker/docker-compose.tls.yml
               sidecars/wecom-msgaudit/docker-compose.wecom.yml
               .github/workflows/ci.yml
               .github/ISSUE_TEMPLATE/bug_report.yml
@@ -71,7 +71,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: plutil -lint deploy/com.briefdesk.daemon.plist deploy/com.briefdesk.worker.plist
+      - run: plutil -lint deploy/macos/com.briefdesk.daemon.plist deploy/macos/com.briefdesk.worker.plist
 
   docker-build-verify:
     name: Docker Image Build Verification
@@ -88,7 +88,7 @@ jobs:
         run: |
           docker buildx build \
             --platform linux/amd64 \
-            --file deploy/Dockerfile \
+            --file deploy/docker/Dockerfile \
             --tag briefdesk:0.1.0 \
             --load \
             .
@@ -99,17 +99,17 @@ jobs:
           BRIEFDESK_REVIEW_PROVIDER: mock
           BRIEFDESK_REQUIRE_AUTH: 'true'
         run: |
-          docker compose -p briefdesk-ci -f deploy/docker-compose.yml up --no-build --wait --wait-timeout 90
+          docker compose -p briefdesk-ci -f deploy/docker/docker-compose.yml up --no-build --wait --wait-timeout 90
           curl -fsS http://127.0.0.1:3456/api/v1/health
           curl -fsS http://127.0.0.1:3456/ui/app.mjs > /dev/null
 
       - name: Collect container logs on failure
         if: failure()
-        run: docker compose -p briefdesk-ci -f deploy/docker-compose.yml logs
+        run: docker compose -p briefdesk-ci -f deploy/docker/docker-compose.yml logs
 
       - name: Clean up CI containers and test volumes
         if: always()
-        run: docker compose -p briefdesk-ci -f deploy/docker-compose.yml down --volumes
+        run: docker compose -p briefdesk-ci -f deploy/docker/docker-compose.yml down --volumes
 
       - name: Build WeCom MsgAudit sidecar image (no push)
         run: |

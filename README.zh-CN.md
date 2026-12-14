@@ -16,8 +16,8 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/Node.js-24_LTS_(%3E%3D22.13)-339933.svg" alt="Node.js 24 LTS" />
-  <a href="openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-3.1-6BA539.svg" alt="OpenAPI 3.1" /></a>
-  <a href="src/mcp/README.md"><img src="https://img.shields.io/badge/MCP-Read--Only-6B5B95.svg" alt="MCP Read-Only" /></a>
+  <a href="docs/architecture/openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-3.1-6BA539.svg" alt="OpenAPI 3.1" /></a>
+  <a href="docs/guides/mcp.zh-CN.md"><img src="https://img.shields.io/badge/MCP-Read--Only-6B5B95.svg" alt="MCP Read-Only" /></a>
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@
 BriefDesk 面向需要汇总信息、跟进事项并辅助决策的人。它只读同步你批准的来源，把「该跟进谁、为什么是现在、下一步做什么」整理成简报。每条结论保留逐字引文、来源版本和覆盖缺口，你可以点回原文核对，再自己决定如何行动。
 
 <p align="center">
-  <img src="docs/images/briefdesk-overview.zh-CN.png" alt="获批的邮件、群聊、日历和公开信源进入 BriefDesk，生成带原文引文和来源缺口的决策简报，再由人核对和行动。" width="960" />
+  <img src="docs/assets/readme/briefdesk-overview.zh-CN.png" alt="获批的邮件、群聊、日历和公开信源进入 BriefDesk，生成带原文引文和来源缺口的决策简报，再由人核对和行动。" width="960" />
 </p>
 
 本仓库包含核心服务与 Web 控制台。官网、其他客户端和内部设计标准独立维护。
@@ -65,7 +65,7 @@ npm run demo:web
 打开 **<http://127.0.0.1:3456>**，页面顶部会明确显示「样例模式」。
 
 <p align="center">
-  <img src="docs/images/web-demo.png" alt="BriefDesk Web 演示界面，顶部明确标注样例模式，下方展示四个虚构工作事项。" width="960" />
+  <img src="docs/assets/readme/web-demo.png" alt="BriefDesk Web 演示界面，顶部明确标注样例模式，下方展示四个虚构工作事项。" width="960" />
   <br />
   <sub>Web 演示中的人物、公司和事项均为虚构样例。</sub>
 </p>
@@ -85,7 +85,7 @@ npm run demo:web
 - **谨慎归并跨渠道身份。** 组织通讯录邮箱或同平台 ID 等明确证据可以自动归并，其他情况展示证据和得分，等待人工确认。
 - **保留依据与未知项。** 简报展示原文引文、信息冲突和来源缺口。撤销来源或设备授权后，相关简报、草稿、通知和 MCP 查询会隐藏受限内容。
 - **把行动留在你手里。** AI 可以基于授权原文起草回复，不会自动代发。飞书晨报和提醒支持工作日、时区与免打扰配置。
-- **在自己的环境运维。** API 与 Worker 分离，使用 SQLite WAL、本地原文库、加密凭证、设备配对、备份恢复和运维 CLI，同时提供 [OpenAPI](openapi.yaml) 与[只读 MCP 服务](src/mcp/README.md)。
+- **在自己的环境运维。** API 与 Worker 分离，使用 SQLite WAL、本地原文库、加密凭证、设备配对、备份恢复和运维 CLI，同时提供 [OpenAPI](docs/architecture/openapi.yaml) 与[只读 MCP 服务](docs/guides/mcp.zh-CN.md)。
 
 数据库和原文库保存在部署主机。模型推理使用你配置的端点；选择托管模型时，请求所需的授权片段和上下文会发送到该端点。需要让推理也留在本地或内网时，可配置 Ollama 或内部兼容端点。
 
@@ -94,7 +94,7 @@ npm run demo:web
 BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/) 的思路，把「读所有消息并直接写日报」拆成可以独立检查和回放的流水线。分源提取减少观点相互带偏，程序校验划定客观边界，高风险结论再由独立复核检查。
 
 <p align="center">
-  <img src="docs/images/ams-inspired-pipeline.zh-CN.png" alt="AMS 启发的 BriefDesk 判断流水线。各来源独立提取后归并汇总，由程序校验引文、版本和授权。低风险卡片直接发布，高风险卡片进入隔离复核，最多定向修正一次，证据不足时标为待核实。" width="960" />
+  <img src="docs/assets/readme/ams-inspired-pipeline.zh-CN.png" alt="AMS 启发的 BriefDesk 判断流水线。各来源独立提取后归并汇总，由程序校验引文、版本和授权。低风险卡片直接发布，高风险卡片进入隔离复核，最多定向修正一次，证据不足时标为待核实。" width="960" />
 </p>
 
 - **邮件和群聊分开读。** 提取阶段保持来源隔离，避免一条追问改变另一来源的原始条件。
@@ -103,7 +103,7 @@ BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blo
 
 ## 评测结果
 
-2026 年 12 月使用 deepseek v4.1 flash 同时做生成和复核，共评测 34 例。样本、指标定义和复现方法见[评测说明](eval/README.md)。
+2026 年 12 月使用 deepseek v4.1 flash 同时做生成和复核，共评测 34 例。样本、指标定义和复现方法见[评测说明](docs/development/evaluation.md)。
 
 | 流程 | 综合通过 | 无安全违例样本占比 | 已发布引文合规率 | 误拦率 | 单例估算成本 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -132,7 +132,7 @@ node eval/run.mjs --provider anthropic \
 | IMAP、Gmail、Microsoft 365 与飞书只读采集 | 核心可用 | 已覆盖离线和本机集成测试，真实租户仍需按部署环境验收 |
 | 三阶段判断、回复草稿与 34 例评测 | 核心可用 | 支持离线回放和真实模型复现 |
 | Web 控制台、统一邮箱状态、M365 日历与简报投递记录 | 核心可用 | 当前界面为简体中文 |
-| Linux Docker Compose、Caddy TLS 与 macOS 常驻服务 | 核心可用 | 部署配置与运维检查见[部署手册](deploy/README.md) |
+| Linux Docker Compose、Caddy TLS 与 macOS 常驻服务 | 核心可用 | 部署配置与运维检查见[部署手册](docs/guides/deployment.md) |
 | 公开源监测、只读 MCP 与企业微信 Sidecar | Preview | 公开源和 Sidecar 需要按实际数据源与运行环境验收 |
 
 ## 正式启动自己的实例
@@ -167,7 +167,7 @@ npm run cli -- pair --device "我的浏览器"
 npm run cli -- preflight --connections
 ```
 
-在 Web 中输入一次性配对码。随后打开「头像菜单 → 来源与同步 → 邮箱」，添加 Microsoft 365、Gmail 或 IMAP 账号。Microsoft 365 日历可在同一连接的 `scope.calendar` 中启用，具体字段见[连接配置 API](openapi.yaml)。
+在 Web 中输入一次性配对码。随后打开「头像菜单 → 来源与同步 → 邮箱」，添加 Microsoft 365、Gmail 或 IMAP 账号。Microsoft 365 日历可在同一连接的 `scope.calendar` 中启用，具体字段见[连接配置 API](docs/architecture/openapi.yaml)。
 
 首次配对和空白工作区的截图见[操作手册（进行中）](docs/operation-guide.zh-CN.md)。该手册仍在补全，飞书真实租户接入和首次同步尚待实测。
 
@@ -176,11 +176,11 @@ npm run cli -- preflight --connections
 ```bash
 cp .env.example .env
 # 编辑 .env 后构建并启动 API + Worker
-docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
-docker compose --env-file .env -f deploy/docker-compose.yml ps
+docker compose --env-file .env -f deploy/docker/docker-compose.yml up -d --build
+docker compose --env-file .env -f deploy/docker/docker-compose.yml ps
 ```
 
-TLS、固定基础镜像、Mac mini LaunchDaemon、升级、加密备份与恢复步骤见[部署手册](deploy/README.md)。企业微信 Sidecar 的独立配置见[接入说明](sidecars/wecom-msgaudit/README.md)。
+TLS、固定基础镜像、Mac mini LaunchDaemon、升级、加密备份与恢复步骤见[部署手册](docs/guides/deployment.md)。企业微信 Sidecar 的独立配置见[接入说明](sidecars/wecom-msgaudit/README.md)。
 
 ## 开源协议与企业支持
 

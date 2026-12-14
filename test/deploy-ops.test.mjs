@@ -66,8 +66,8 @@ async function seedInstance(dir) {
 }
 
 test('macOS dual LaunchDaemon plists pass XML/plutil validation and match shared data & key paths', async () => {
-  const daemonPlistPath = join(REPO_ROOT, 'deploy', 'com.briefdesk.daemon.plist');
-  const workerPlistPath = join(REPO_ROOT, 'deploy', 'com.briefdesk.worker.plist');
+  const daemonPlistPath = join(REPO_ROOT, 'deploy', 'macos', 'com.briefdesk.daemon.plist');
+  const workerPlistPath = join(REPO_ROOT, 'deploy', 'macos', 'com.briefdesk.worker.plist');
 
   assert.equal(existsSync(daemonPlistPath), true);
   assert.equal(existsSync(workerPlistPath), true);
@@ -137,11 +137,11 @@ test('macOS dual LaunchDaemon plists pass XML/plutil validation and match shared
 });
 
 test('Linux Docker Compose, TLS overlay, Caddyfile, Dockerfile and deploy README structure', async () => {
-  const dockerfile = await readFile(join(REPO_ROOT, 'deploy', 'Dockerfile'), 'utf8');
-  const baseCompose = await readFile(join(REPO_ROOT, 'deploy', 'docker-compose.yml'), 'utf8');
-  const tlsCompose = await readFile(join(REPO_ROOT, 'deploy', 'docker-compose.tls.yml'), 'utf8');
-  const caddyfile = await readFile(join(REPO_ROOT, 'deploy', 'Caddyfile'), 'utf8');
-  const deployReadme = await readFile(join(REPO_ROOT, 'deploy', 'README.md'), 'utf8');
+  const dockerfile = await readFile(join(REPO_ROOT, 'deploy', 'docker', 'Dockerfile'), 'utf8');
+  const baseCompose = await readFile(join(REPO_ROOT, 'deploy', 'docker', 'docker-compose.yml'), 'utf8');
+  const tlsCompose = await readFile(join(REPO_ROOT, 'deploy', 'docker', 'docker-compose.tls.yml'), 'utf8');
+  const caddyfile = await readFile(join(REPO_ROOT, 'deploy', 'docker', 'Caddyfile'), 'utf8');
+  const deployReadme = await readFile(join(REPO_ROOT, 'docs', 'guides', 'deployment.md'), 'utf8');
 
   // Dockerfile pins Node >=24.15.0 WAL fix & non-root briefdesk user
   assert.match(dockerfile, /24\.15\.0/);
@@ -185,7 +185,7 @@ test('Linux Docker Compose, TLS overlay, Caddyfile, Dockerfile and deploy README
   assert.match(caddyfile, /X-Frame-Options "DENY"/);
   assert.match(caddyfile, /-Server/);
 
-  // deploy/README.md covers Mac mini + Linux + runbook essentials
+  // docs/guides/deployment.md covers Mac mini + Linux + runbook essentials
   assert.match(deployReadme, /FileVault/);
   assert.match(deployReadme, /SSH/);
   assert.match(deployReadme, /pmset/);
@@ -198,9 +198,9 @@ test('Linux Docker Compose, TLS overlay, Caddyfile, Dockerfile and deploy README
 
 test('macOS deployment scripts are executable, pass bash -n, and succeed safely in --dry-run mode', async () => {
   const scripts = [
-    join(REPO_ROOT, 'scripts', 'install-macos.sh'),
-    join(REPO_ROOT, 'scripts', 'upgrade-macos.sh'),
-    join(REPO_ROOT, 'scripts', 'uninstall-macos.sh'),
+    join(REPO_ROOT, 'deploy', 'macos', 'install.sh'),
+    join(REPO_ROOT, 'deploy', 'macos', 'upgrade.sh'),
+    join(REPO_ROOT, 'deploy', 'macos', 'uninstall.sh'),
   ];
 
   for (const scriptPath of scripts) {
