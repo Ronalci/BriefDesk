@@ -103,7 +103,7 @@ BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blo
 
 ## 评测结果
 
-2026 年 12 月使用 `deepseek-flash` 同时做生成和复核，共评测 34 例。样本、指标定义和复现方法见[评测说明](eval/README.md)。
+2026 年 12 月使用 deepseek v4.1 flash 同时做生成和复核，共评测 34 例。样本、指标定义和复现方法见[评测说明](eval/README.md)。
 
 | 流程 | 综合通过 | 无安全违例样本占比 | 已发布引文合规率 | 误拦率 | 单例估算成本 |
 | --- | ---: | ---: | ---: | ---: | ---: |

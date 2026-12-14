@@ -103,7 +103,7 @@ BriefDesk draws on [Agent Management Science (AMS)](https://agent-sciences.org/b
 
 ## Benchmark
 
-The December 2026 benchmark used `deepseek-flash` for both generation and review across 34 cases. See the [evaluation guide](eval/README.md) for cases, metric definitions and reproduction options.
+The December 2026 benchmark used deepseek v4.1 flash for both generation and review across 34 cases. See the [evaluation guide](eval/README.md) for cases, metric definitions and reproduction options.
 
 | Pipeline | Cases passed | Cases without a safety violation | Published citation validity | False blocks | Estimated cost / case |
 | --- | ---: | ---: | ---: | ---: | ---: |
