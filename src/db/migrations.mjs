@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createEncryptedBackup } from './backup.mjs';
-import { initSchema, SCHEMA_VERSION } from './schema.mjs';
+import { ensureCoreSchema, initSchema, SCHEMA_VERSION } from './schema.mjs';
 
 function quoteShellArg(value) {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
@@ -28,8 +28,43 @@ export function formatRollbackCommand({ backupPath, dbPath, vaultDir, keyFilePat
 
 const RESTORE_ROLLBACK = `停止 API 和 Worker，填入实际路径并执行 ${formatRollbackCommand().command}，再启动旧版程序。`;
 
-// Keep migration numbering independent of schema_meta, which server startup maintains.
-// Add new migrations in order and leave applied migration entries unchanged.
+function hasTable(db, name) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name));
+}
+
+function readSchemaVersion(db) {
+  const schemaRow = hasTable(db, 'schema_meta')
+    ? db.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()
+    : null;
+  const schemaVersion = schemaRow ? Number(schemaRow.value) : null;
+  if (schemaRow && (!/^\d+$/.test(schemaRow.value) || !Number.isSafeInteger(schemaVersion) || schemaVersion > SCHEMA_VERSION)) {
+    throw new Error(`当前发布版本无法识别 SQLite schema_version=${schemaRow.value}`);
+  }
+  return schemaVersion;
+}
+
+export function assertSupportedSchemaVersion(db) {
+  readSchemaVersion(db);
+}
+
+function createDraftMetadata(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS work_item_draft_meta (
+      work_item_id TEXT PRIMARY KEY REFERENCES work_item(id) ON DELETE CASCADE,
+      used_source_ids_json TEXT NOT NULL DEFAULT '[]',
+      revision INTEGER NOT NULL DEFAULT 1,
+      origin TEXT NOT NULL DEFAULT 'user',
+      updated_at TEXT NOT NULL
+    );
+  `);
+}
+
+function createModuleSchemas(db) {
+  ensureCoreSchema(db);
+}
+
+// Keep historical migration names stable: existing installations use them to
+// verify that a backup was created by a compatible release.
 export const MIGRATIONS = Object.freeze([
   Object.freeze({
     version: 1,
@@ -38,20 +73,30 @@ export const MIGRATIONS = Object.freeze([
     rollback: RESTORE_ROLLBACK,
     up: initSchema,
   }),
+  Object.freeze({
+    version: 2,
+    name: 'draft-metadata',
+    irreversible: true,
+    rollback: RESTORE_ROLLBACK,
+    up: createDraftMetadata,
+    present: (db) => hasTable(db, 'work_item_draft_meta'),
+  }),
+  Object.freeze({
+    version: 3,
+    name: 'monitoring-and-scheduler',
+    irreversible: true,
+    rollback: RESTORE_ROLLBACK,
+    up: createModuleSchemas,
+    present: (db) => [
+      'notification_rule',
+      'notification_pending_digest',
+      'daily_brief_run',
+    ].every((table) => hasTable(db, table)),
+  }),
 ]);
 
-function hasTable(db, name) {
-  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name));
-}
-
 export function getMigrationStatus(db) {
-  const schemaRow = hasTable(db, 'schema_meta')
-    ? db.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()
-    : null;
-  const schemaVersion = schemaRow ? Number(schemaRow.value) : null;
-  if (schemaRow && (!/^\d+$/.test(schemaRow.value) || !Number.isSafeInteger(schemaVersion) || schemaVersion > SCHEMA_VERSION)) {
-    throw new Error(`当前发布版本无法迁移 SQLite schema_version=${schemaRow.value}`);
-  }
+  const schemaVersion = readSchemaVersion(db);
 
   const applied = hasTable(db, 'migration_history')
     ? db.prepare(`
@@ -71,7 +116,12 @@ export function getMigrationStatus(db) {
     currentVersion: applied.at(-1)?.version ?? 0,
     targetVersion: MIGRATIONS.at(-1).version,
     applied,
-    pending: MIGRATIONS.slice(applied.length).map(({ up, ...migration }) => migration),
+    pending: MIGRATIONS.slice(applied.length)
+      .filter((migration) => !migration.present?.(db))
+      .map(({ up, present, ...migration }) => migration),
+    adoptions: MIGRATIONS.slice(applied.length)
+      .filter((migration) => migration.present?.(db))
+      .map(({ up, present, ...migration }) => migration),
   };
 }
 
@@ -158,7 +208,7 @@ export async function runMigrations({
         result.rollbackArgs = rollback.args;
       }
 
-      if (before.pending.length) {
+      if (before.pending.length || before.adoptions.length) {
         db.exec(`
           CREATE TABLE IF NOT EXISTS migration_history (
             version INTEGER PRIMARY KEY,
@@ -173,9 +223,12 @@ export async function runMigrations({
           VALUES (?, ?, ?, ?, ?)
         `);
         for (const migration of MIGRATIONS.slice(before.applied.length)) {
-          migration.up(db);
+          if (!migration.present?.(db)) migration.up(db);
           record.run(migration.version, migration.name, Number(migration.irreversible),
-            new Date().toISOString(), result.backupPath);
+            new Date().toISOString(),
+            before.adoptions.some(({ version }) => version === migration.version)
+              ? 'pre-existing-schema'
+              : result.backupPath);
         }
       }
 

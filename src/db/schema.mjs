@@ -1,6 +1,12 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { assertSupportedSchemaVersion } from './migrations.mjs';
+import { ensureSchedulerSchema } from '../notify/scheduler.mjs';
+
+export function ensureCoreSchema(db) {
+  ensureSchedulerSchema(db);
+}
 
 export const SCHEMA_VERSION = 3;
 
@@ -9,6 +15,12 @@ export function openDatabase(dbPath) {
     mkdirSync(dirname(dbPath), { recursive: true });
   }
   const db = new DatabaseSync(dbPath);
+  try {
+    assertSupportedSchemaVersion(db);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   // Strict WAL concurrency settings for multi-process access (API / Collector / Judge)
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -387,6 +399,14 @@ export function initSchema(db) {
       UNIQUE (work_item_id)
     );
 
+    CREATE TABLE IF NOT EXISTS work_item_draft_meta (
+      work_item_id TEXT PRIMARY KEY REFERENCES work_item(id) ON DELETE CASCADE,
+      used_source_ids_json TEXT NOT NULL DEFAULT '[]',
+      revision INTEGER NOT NULL DEFAULT 1,
+      origin TEXT NOT NULL DEFAULT 'user',
+      updated_at TEXT NOT NULL
+    );
+
     -- 8. Personal notification deliveries (idempotency & unknown result tracking)
     CREATE TABLE IF NOT EXISTS notification_delivery (
       id TEXT PRIMARY KEY,
@@ -413,6 +433,8 @@ export function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_notification_delivery_work_item
       ON notification_delivery(work_item_id, created_at DESC);
   `);
+
+  ensureCoreSchema(db);
 
   db.prepare(
     `INSERT INTO schema_meta (key, value) VALUES ('schema_version', ?)

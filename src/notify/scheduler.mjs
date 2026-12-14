@@ -276,8 +276,8 @@ export function parseDeadlineInfo(rawDeadline, nowMs = Date.now(), timezone = DE
 }
 
 /**
- * Lazily ensure notification_rule and notification_pending_digest tables exist
- * without modifying src/db/schema.mjs.
+ * Ensure notification scheduling tables exist. Startup owns the core schema,
+ * while this guard also supports isolated scheduler tests and callers.
  */
 export function ensureSchedulerSchema(db) {
   if (!db || typeof db.exec !== 'function') {

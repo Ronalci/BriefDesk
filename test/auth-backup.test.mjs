@@ -464,6 +464,45 @@ test('Client closure APIs: brief filter/group/search/counts, person reverse time
       assert.equal(briefCompleted.statusCode, 200);
       assert.equal(briefCompleted.json().items.length, 1);
 
+      const briefPage = await app.inject({ method: 'GET', url: '/api/v1/brief?limit=2' });
+      assert.equal(briefPage.statusCode, 200);
+      assert.equal(briefPage.json().items.length, 2);
+      assert.equal(briefPage.json().counts.total, 3);
+      assert.ok(briefPage.json().nextCursor);
+      const briefNextPage = await app.inject({
+        method: 'GET',
+        url: `/api/v1/brief?limit=2&cursor=${encodeURIComponent(briefPage.json().nextCursor)}`,
+      });
+      assert.equal(briefNextPage.statusCode, 200);
+      assert.equal(briefNextPage.json().items.length, 1);
+      assert.equal(briefNextPage.json().nextCursor, undefined);
+      assert.equal('channels_json' in briefPage.json().items[0], false);
+      assert.equal('latest_event_id' in briefPage.json().items[0], false);
+      assert.deepEqual(briefPage.json().items[0].channels, ['email']);
+      assert.deepEqual(
+        [...briefPage.json().items, ...briefNextPage.json().items].map(({ id }) => id),
+        app.store.queryBrief().items.map(({ id }) => id),
+      );
+      const sharedUpdatedAt = '2026-06-05T00:00:00.000Z';
+      app.store.db.prepare('UPDATE work_item SET updated_at = ?').run(sharedUpdatedAt);
+      const stableFirstPage = await app.inject({ method: 'GET', url: '/api/v1/brief?limit=1' });
+      const stableSecondPage = await app.inject({
+        method: 'GET',
+        url: `/api/v1/brief?limit=2&cursor=${encodeURIComponent(stableFirstPage.json().nextCursor)}`,
+      });
+      assert.equal(stableFirstPage.json().items.length, 1);
+      assert.equal(stableSecondPage.json().items.length, 2);
+      assert.deepEqual(
+        [...stableFirstPage.json().items, ...stableSecondPage.json().items].map(({ id }) => id),
+        app.store.queryBrief().items.map(({ id }) => id),
+      );
+      const badCursor = await app.inject({ method: 'GET', url: '/api/v1/brief?cursor=invalid' });
+      assert.equal(badCursor.statusCode, 400);
+      assert.equal(badCursor.json().error, 'invalid_cursor');
+      const badLimit = await app.inject({ method: 'GET', url: '/api/v1/brief?limit=1.5' });
+      assert.equal(badLimit.statusCode, 400);
+      assert.equal(badLimit.json().error, 'invalid_limit');
+
       for (const groupBy of ['person', 'project', 'company', 'event']) {
         const grouped = await app.inject({ method: 'GET', url: `/api/v1/brief?groupBy=${groupBy}` });
         assert.equal(grouped.statusCode, 200);

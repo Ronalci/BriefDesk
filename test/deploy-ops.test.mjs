@@ -259,7 +259,7 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     assert.equal(preview.status.schemaVersion, 3);
     assert.equal(preview.status.currentVersion, 0);
     assert.equal(preview.status.targetVersion, MIGRATIONS.at(-1).version);
-    assert.equal(preview.status.pending.length, MIGRATIONS.length);
+    assert.equal(preview.status.pending.length, 1);
     assert.equal(existsSync(backupDir), false);
 
     // 2. Rejects backupDir inside vaultDir
@@ -305,10 +305,10 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     assert.equal(applied.dryRun, false);
     assert.ok(applied.backupPath && existsSync(applied.backupPath));
     assert.match(applied.rollbackCommand, /src\/cli\.mjs restore/);
-    assert.equal(applied.appliedMigrations.length, 1);
+    assert.equal(applied.appliedMigrations.length, MIGRATIONS.length);
     assert.equal(applied.appliedMigrations[0].version, 1);
     assert.equal(applied.appliedMigrations[0].backupPath, applied.backupPath);
-    assert.equal(applied.status.currentVersion, 1);
+    assert.equal(applied.status.currentVersion, MIGRATIONS.at(-1).version);
     assert.equal(applied.status.pending.length, 0);
 
     // Verify pre-upgrade encrypted backup is intact & decryptable
@@ -333,7 +333,7 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     assert.equal(rerun.ok, true);
     assert.equal(rerun.backupPath, null);
     assert.equal(rerun.appliedMigrations.length, 0);
-    assert.equal(rerun.status.currentVersion, 1);
+    assert.equal(rerun.status.currentVersion, MIGRATIONS.at(-1).version);
     const backupFiles = await readdir(backupDir);
     assert.equal(backupFiles.length, 1);
 
@@ -363,6 +363,37 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     } finally {
       rolledBackDb.close();
     }
+  });
+});
+
+test('startup recognizes existing module schemas and rejects databases from a newer release', async () => {
+  await withTempDir(async (dir) => {
+    const dbPath = join(dir, 'existing.sqlite');
+    const store = createStore({ dbPath, vaultDir: join(dir, 'vault') });
+    const before = getMigrationStatus(store.db);
+    assert.equal(before.pending.length, 1);
+    assert.deepEqual(before.adoptions.map(({ version }) => version), [2, 3]);
+    store.close();
+
+    const adopted = await runMigrations({
+      dbPath,
+      backupDir: join(dir, 'backups'),
+      recoveryKey: 'Existing-Database-Recovery-Key-2026!',
+    });
+    assert.equal(adopted.appliedMigrations.length, MIGRATIONS.length);
+    assert.equal(adopted.status.pending.length, 0);
+    assert.equal(adopted.appliedMigrations.at(-1).backupPath, 'pre-existing-schema');
+
+    const futureDb = new DatabaseSync(dbPath);
+    try {
+      futureDb.prepare("UPDATE schema_meta SET value = '999' WHERE key = 'schema_version'").run();
+    } finally {
+      futureDb.close();
+    }
+    assert.throws(
+      () => createStore({ dbPath, vaultDir: join(dir, 'vault') }),
+      /schema_version=999/,
+    );
   });
 });
 
@@ -408,8 +439,8 @@ test('cli.mjs upgrade & uninstall subcommands: dry-run, backup-then-migrate, saf
     assert.equal(upJson.dryRun, false);
     assert.ok(upJson.backupPath && existsSync(upJson.backupPath));
     assert.match(upJson.rollbackCommand, /src\/cli\.mjs restore/);
-    assert.equal(upJson.appliedMigrations.length, 1);
-    assert.equal(upJson.status.currentVersion, 1);
+    assert.equal(upJson.appliedMigrations.length, MIGRATIONS.length);
+    assert.equal(upJson.status.currentVersion, MIGRATIONS.at(-1).version);
 
     // Verify backup via CLI verify-backup
     const verifyRes = await execFileAsync(process.execPath, [

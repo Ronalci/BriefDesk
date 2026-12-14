@@ -518,6 +518,20 @@ paths:
           description: Case-insensitive keyword search across title, summary, person, project, company, recommendation, and nextStep
           schema:
             type: string
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of work items returned after filtering. Counts cover the complete filtered result.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque nextCursor returned by the preceding page. The result order is updated_at descending, then id ascending.
+          schema:
+            type: string
       responses:
         '200':
           description: Brief items, optional groups, status counts and optional calendar coverage
@@ -2375,6 +2389,9 @@ components:
           type: string
           enum: [all, pending, completed, published, pending_verification, stale, muted]
         q: { type: string }
+        nextCursor:
+          type: string
+          description: Present when another page is available. Pass this value as cursor on the next request.
         calendar:
           type: object
           required: [sources, meetings]

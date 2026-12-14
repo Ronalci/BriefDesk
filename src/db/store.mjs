@@ -61,15 +61,6 @@ export function createStore({
   keyVersion = DEFAULT_KEY_VERSION,
 } = {}) {
   const db = openDatabase(dbPath);
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS work_item_draft_meta (
-      work_item_id TEXT PRIMARY KEY REFERENCES work_item(id) ON DELETE CASCADE,
-      used_source_ids_json TEXT NOT NULL DEFAULT '[]',
-      revision INTEGER NOT NULL DEFAULT 1,
-      origin TEXT NOT NULL DEFAULT 'user',
-      updated_at TEXT NOT NULL
-    );
-  `);
   let cachedMasterKey = null;
 
   function getMasterKey() {
@@ -1346,51 +1337,125 @@ export function createStore({
   function enrichBriefRow(row) {
     const candidate = safeParseJson(row.candidate_json) || {};
     const review = row.review_json ? safeParseJson(row.review_json) : null;
-    const company = resolvePersonCompany(row.person_id, row.project_org_id);
-    const evRow = db.prepare(
-      `SELECT ev.id AS event_id, ev.title AS event_title
-       FROM evidence e
-       JOIN event ev ON ev.source_version_id = e.source_version_id
-       WHERE e.work_item_id = ?
-       ORDER BY ev.occurred_at DESC
-       LIMIT 1`,
-    ).get(row.id);
-    const channels = db.prepare(
-      `SELECT DISTINCT sv.channel
-       FROM evidence e
-       JOIN source_version sv ON sv.id = e.source_version_id
-       WHERE e.work_item_id = ?`,
-    ).all(row.id).map((c) => c.channel);
-    const draftMeta = db.prepare(
-      `SELECT id, updated_at FROM work_item_draft WHERE work_item_id = ?`,
-    ).get(row.id);
+    const company = row.company_id ? { id: row.company_id, name: row.company_name } : null;
+    const channels = row.channels_json ? (safeParseJson(row.channels_json) || []) : [];
+    const {
+      latest_event_id,
+      latest_event_title,
+      channels_json,
+      draft_id,
+      draft_updated_at,
+      ...workItem
+    } = row;
 
     return {
-      ...row,
+      ...workItem,
       company_id: company?.id || null,
       company_name: company?.name || null,
       companyName: company?.name || null,
-      event_id: evRow?.event_id || row.opportunity_id || row.id,
-      event_title: evRow?.event_title || row.title,
+      event_id: row.latest_event_id || row.opportunity_id || row.id,
+      event_title: row.latest_event_title || row.title,
       channels,
-      hasDraft: Boolean(draftMeta),
-      draftUpdatedAt: draftMeta?.updated_at || null,
+      hasDraft: Boolean(row.draft_id),
+      draftUpdatedAt: row.draft_updated_at || null,
       candidate,
       review,
     };
   }
 
   function listBriefItems() {
+    const publicEmailDomains = [...PUBLIC_EMAIL_DOMAINS_FOR_ORG];
+    const placeholders = publicEmailDomains.map(() => '?').join(',');
     return db.prepare(
-      `SELECT wi.*, p.display_name AS person_name, pr.name AS project_name, pr.organization_id AS project_org_id
+      `WITH RECURSIVE active_person(id, merged_into) AS (
+         SELECT id, merged_into FROM person
+         UNION ALL
+         SELECT p.id, p.merged_into FROM person p
+         JOIN active_person ap ON ap.merged_into = p.id
+       ),
+       resolved_person AS (
+         SELECT DISTINCT person.id AS source_id, ap.id
+         FROM person JOIN active_person ap ON ap.id = person.id
+         WHERE ap.merged_into IS NULL
+       ),
+       resolved_email AS (
+         SELECT rp.source_id AS person_id,
+                (SELECT i.native_id
+                 FROM identity_link il JOIN identity i ON i.id = il.identity_id
+                 WHERE il.person_id = rp.id AND il.status IN ('auto', 'confirmed')
+                   AND i.channel = 'email'
+                 LIMIT 1) AS native_id
+         FROM resolved_person rp
+       ),
+       person_company AS (
+         SELECT rp.source_id AS person_id,
+                COALESCE(
+                  (SELECT o.id || char(31) || o.name
+                   FROM affiliation a JOIN organization o ON o.id = a.organization_id
+                   WHERE a.person_id = rp.id AND o.name <> ''
+                   ORDER BY CASE WHEN a.valid_to IS NULL THEN 0 ELSE 1 END, a.valid_from DESC
+                   LIMIT 1),
+                  (SELECT 'company:' || lower(trim(ia.raw_value)) || char(31) || trim(ia.raw_value)
+                   FROM identity_link il JOIN identity_attr ia ON ia.identity_id = il.identity_id
+                   WHERE il.person_id = rp.id AND il.status IN ('auto', 'confirmed')
+                     AND ia.type IN ('company', 'corp_name', 'remark_corp_name', 'organization', 'org')
+                   ORDER BY CASE ia.authority WHEN 'authoritative' THEN 0 WHEN 'observed' THEN 1 ELSE 2 END,
+                            ia.observed_at DESC
+                   LIMIT 1),
+                  (SELECT 'domain:' || lower(substr(re.native_id, instr(re.native_id, '@') + 1)) ||
+                          char(31) || lower(substr(re.native_id, instr(re.native_id, '@') + 1))
+                   FROM resolved_email re
+                   WHERE re.person_id = rp.id AND instr(re.native_id, '@') > 0
+                     AND length(substr(re.native_id, instr(re.native_id, '@') + 1)) > 0
+                     AND lower(substr(re.native_id, instr(re.native_id, '@') + 1)) NOT IN (${placeholders})
+                   LIMIT 1)
+                ) AS company
+         FROM resolved_person rp
+       ),
+       latest_event AS (
+         SELECT e.work_item_id, ev.id AS event_id, ev.title AS event_title,
+                row_number() OVER (
+                  PARTITION BY e.work_item_id ORDER BY ev.occurred_at DESC, ev.id ASC
+                ) AS position
+         FROM evidence e JOIN event ev ON ev.source_version_id = e.source_version_id
+       ),
+       item_channels AS (
+         SELECT work_item_id, json_group_array(channel) AS channels_json
+         FROM (
+           SELECT DISTINCT e.work_item_id, sv.channel
+           FROM evidence e
+           JOIN source_version sv ON sv.id = e.source_version_id
+         )
+         GROUP BY work_item_id
+       )
+       SELECT wi.*, p.display_name AS person_name, pr.name AS project_name,
+              pr.organization_id AS project_org_id,
+              substr(pc.value, 1, instr(pc.value, char(31)) - 1) AS company_id,
+              substr(pc.value, instr(pc.value, char(31)) + 1) AS company_name,
+              le.event_id AS latest_event_id, le.event_title AS latest_event_title,
+              ic.channels_json, wd.id AS draft_id, wd.updated_at AS draft_updated_at
        FROM work_item wi
        LEFT JOIN person p ON p.id = wi.person_id
        LEFT JOIN project pr ON pr.id = wi.project_id
+       LEFT JOIN organization pr_org ON pr_org.id = pr.organization_id
+       LEFT JOIN (
+         SELECT wi_inner.id AS work_item_id,
+                CASE WHEN pr_org_inner.name IS NOT NULL AND pr_org_inner.name <> ''
+                     THEN pr_inner.organization_id || char(31) || pr_org_inner.name
+                     ELSE pc_inner.company END AS value
+         FROM work_item wi_inner
+         LEFT JOIN project pr_inner ON pr_inner.id = wi_inner.project_id
+         LEFT JOIN organization pr_org_inner ON pr_org_inner.id = pr_inner.organization_id
+         LEFT JOIN person_company pc_inner ON pc_inner.person_id = wi_inner.person_id
+       ) pc ON pc.work_item_id = wi.id
+       LEFT JOIN latest_event le ON le.work_item_id = wi.id AND le.position = 1
+       LEFT JOIN item_channels ic ON ic.work_item_id = wi.id
+       LEFT JOIN work_item_draft wd ON wd.work_item_id = wi.id
        ORDER BY wi.updated_at DESC, wi.id ASC`,
-    ).all().map(enrichBriefRow);
+    ).all(...publicEmailDomains).map(enrichBriefRow);
   }
 
-  function queryBrief({ groupBy = null, status = 'all', q = '' } = {}) {
+  function queryBrief({ groupBy = null, status = 'all', q = '', limit = null, cursor = null } = {}) {
     const normalizedGroupBy = groupBy ? String(groupBy).trim().toLowerCase() : null;
     if (normalizedGroupBy && !['person', 'project', 'event', 'company'].includes(normalizedGroupBy)) {
       throw new Error('invalid_group_by');
@@ -1400,6 +1465,16 @@ export function createStore({
       throw new Error('invalid_status_filter');
     }
     const keyword = String(q || '').trim().toLowerCase();
+    let page = null;
+    if (cursor !== null && cursor !== undefined) {
+      try {
+        const decoded = JSON.parse(Buffer.from(String(cursor), 'base64url').toString('utf8'));
+        if (typeof decoded.updatedAt !== 'string' || typeof decoded.id !== 'string') throw new Error('invalid');
+        page = decoded;
+      } catch {
+        throw new Error('invalid_cursor');
+      }
+    }
 
     const allItems = listBriefItems();
     const queryFiltered = keyword
@@ -1443,13 +1518,32 @@ export function createStore({
       }
     }
 
-    const items = queryFiltered.filter((item) => {
+    const filteredItems = queryFiltered.filter((item) => {
       if (normalizedStatus === 'all') return true;
       if (normalizedStatus === 'pending') {
         return item.status === 'published' || item.status === 'pending_verification' || item.status === 'stale';
       }
       return item.status === normalizedStatus;
     });
+    let items = filteredItems;
+    let nextCursor = null;
+    if (limit !== null && limit !== undefined) {
+      const numericLimit = Number(limit);
+      if (!Number.isInteger(numericLimit) || numericLimit < 1 || numericLimit > 500) {
+        throw new Error('invalid_limit');
+      }
+      const safeLimit = numericLimit;
+      if (page) {
+        items = items.filter((item) => item.updated_at < page.updatedAt
+          || (item.updated_at === page.updatedAt && item.id > page.id));
+      }
+      if (items.length > safeLimit) {
+        const last = items[safeLimit - 1];
+        nextCursor = Buffer.from(JSON.stringify({ updatedAt: last.updated_at, id: last.id }))
+          .toString('base64url');
+        items = items.slice(0, safeLimit);
+      }
+    }
 
     let groups = null;
     if (normalizedGroupBy) {
@@ -1487,6 +1581,7 @@ export function createStore({
       groupBy: normalizedGroupBy,
       status: normalizedStatus,
       q: String(q || '').trim(),
+      ...(nextCursor ? { nextCursor } : {}),
     };
   }
 

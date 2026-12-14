@@ -488,6 +488,8 @@ export function buildApp({
         groupBy: query.groupBy || null,
         status: query.status || 'all',
         q: query.q || '',
+        limit: query.limit ?? null,
+        cursor: query.cursor ?? null,
       });
       const calendar = await projectCalendarBrief(store, result.items);
       if (calendar && requireAuth && request.auth?.type === 'session') {
