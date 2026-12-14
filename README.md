@@ -37,7 +37,7 @@ When your day is spread across email, chat and public updates, the hard part is 
 BriefDesk is for people who consolidate information, follow up on commitments and make decisions from scattered inputs. It reads approved sources and organizes who needs follow-up, why now and what to do next. Every conclusion keeps verbatim citations, source versions and coverage gaps so you can inspect the original before acting.
 
 <p align="center">
-  <img src="docs/images/briefdesk-overview.svg" alt="Approved email, chat, calendar and public feeds become a decision brief with citations and source gaps, followed by human review and action." width="960" />
+  <img src="docs/images/briefdesk-overview.png" alt="Approved email, chat, calendar and public feeds become a decision brief with citations and source gaps, followed by human review and action." width="960" />
 </p>
 
 This repository contains the core services and Web console. The website, other clients and internal design standards are maintained separately.
@@ -94,7 +94,7 @@ The database and source vault stay on the deployment host. Inference uses your c
 BriefDesk draws on [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/) to split “read everything and write a report” into stages that can be checked and replayed independently. Source-isolated extraction limits opinion collapse, programmatic checks enforce objective boundaries, and an isolated reviewer examines high-risk claims.
 
 <p align="center">
-  <img src="docs/images/ams-inspired-pipeline.svg" alt="AMS-inspired BriefDesk pipeline. Independent extraction by source feeds synthesis and programmatic checks. Low-risk cards publish directly. High-risk cards enter isolated review, with at most one targeted revision. Insufficient evidence remains pending verification." width="960" />
+  <img src="docs/images/ams-inspired-pipeline.png" alt="AMS-inspired BriefDesk pipeline. Independent extraction by source feeds synthesis and programmatic checks. Low-risk cards publish directly. High-risk cards enter isolated review, with at most one targeted revision. Insufficient evidence remains pending verification." width="960" />
   <br />
   <sub>Organization inspired by <a href="https://agent-sciences.org/blog/ams/">AMS</a>. The stages and checks shown here are implemented in BriefDesk.</sub>
 </p>

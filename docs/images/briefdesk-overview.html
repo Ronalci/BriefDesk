@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BriefDesk overview</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1440px; background: #fbfbf8; color: #292a27; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  main { padding: 44px 48px 48px; }
+  h1 { margin: 0; font-size: 36px; font-weight: 650; letter-spacing: 0; }
+  .subtitle { margin: 12px 0 34px; color: #73766e; font-size: 20px; }
+  .flow { display: grid; grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1.22fr) 48px minmax(0, 1fr); align-items: center; gap: 0; }
+  .column { min-width: 0; }
+  .label { margin: 0 0 14px; color: #77796f; font-size: 15px; font-weight: 600; letter-spacing: 1px; }
+  .panel { height: 430px; padding: 24px; border: 1px solid #d9dad2; border-radius: 14px; background: #fff; }
+  .arrow { color: #94988d; font-size: 38px; font-weight: 300; text-align: center; }
+  .source { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 16px; align-items: center; margin: 0 0 28px; }
+  .source:last-child { margin-bottom: 0; }
+  .icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px; }
+  .icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .source h2 { margin: 0 0 5px; font-size: 23px; font-weight: 600; }
+  .source p, .note { margin: 0; color: #73766e; font-size: 17px; line-height: 1.45; }
+  .blue { background: #edf3f8; color: #57788f; }
+  .green { background: #edf5ef; color: #658371; }
+  .sand { background: #f3f0e8; color: #8e7c50; }
+  .orange { background: #f8efea; color: #aa7059; }
+  .brief { padding: 0; overflow: hidden; }
+  .brief-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 78px; padding: 0 24px; background: #f4f3ee; border-bottom: 1px solid #d9dad2; }
+  .brief-header h2 { margin: 0; font-size: 25px; font-weight: 600; }
+  .tag { display: inline-block; padding: 6px 10px; border-radius: 6px; background: #f5efe2; color: #806c3e; font-size: 12px; font-weight: 650; white-space: nowrap; }
+  .self { border-radius: 15px; background: #e9eee6; color: #586b50; }
+  .item { position: relative; margin: 25px 24px 0 62px; }
+  .item + .item { padding-top: 25px; border-top: 1px solid #dcddd5; }
+  .number { position: absolute; left: -38px; top: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #b64c30; color: #fff; font-size: 14px; }
+  .item h3 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
+  .item p { margin: 0 0 12px; color: #73766e; font-size: 17px; }
+  .brief .note { margin: 24px; font-size: 16px; }
+  .decision { background: #f4f3ee; }
+  .decision .source { margin-bottom: 49px; }
+  .decision .icon { border-radius: 50%; background: #e4e8de; color: #626f57; }
+  .decision .note { margin-top: 37px; font-size: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>From scattered information to a decision you can verify</h1>
+  <p class="subtitle">获批来源进入私有工作区，结论保留依据，行动由你决定。</p>
+  <div class="flow">
+    <section class="column">
+      <p class="label">01 · APPROVED SOURCES / 获批来源</p>
+      <div class="panel">
+        <div class="source"><div class="icon blue"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 5l9 7l9-7"/></svg></div><div><h2>Email</h2><p>Requests and commitments</p></div></div>
+        <div class="source"><div class="icon green"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H10l-5 4v-4H4z"/></svg></div><div><h2>Chat</h2><p>Updates and changes</p></div></div>
+        <div class="source"><div class="icon sand"><svg viewBox="0 0 24 24"><path d="M4 6h16v15H4zM4 10h16M8 3v6M16 3v6"/></svg></div><div><h2>Calendar</h2><p>Today’s context</p></div></div>
+        <div class="source"><div class="icon orange"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 5 4 13 0 18c-4-5-4-13 0-18"/></svg></div><div><h2>Public feeds</h2><p>External signals</p></div></div>
+      </div>
+    </section>
+    <div class="arrow" aria-hidden="true">→</div>
+    <section class="column">
+      <p class="label">02 · DECISION BRIEF / 决策简报</p>
+      <div class="panel brief">
+        <div class="brief-header"><h2>Today’s priorities</h2><span class="tag self">SELF-HOSTED</span></div>
+        <div class="item"><span class="number">1</span><h3>Follow up with Colin</h3><p>Next step and why it matters now</p><span class="tag">2 VERBATIM CITATIONS</span></div>
+        <div class="item"><span class="number">2</span><h3>Review Project Beacon</h3><p>Source gap remains visible</p><span class="tag">PENDING VERIFICATION</span></div>
+        <p class="note">Originals, versions and permissions stay attached.</p>
+      </div>
+    </section>
+    <div class="arrow" aria-hidden="true">→</div>
+    <section class="column">
+      <p class="label">03 · YOUR DECISION / 你的判断</p>
+      <div class="panel decision">
+        <div class="source"><div class="icon"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div><div><h2>Verify the original</h2><p>核对原文与来源缺口</p></div></div>
+        <div class="source"><div class="icon">↗</div><div><h2>Choose the next step</h2><p>推进、延后或继续核实</p></div></div>
+        <div class="source"><div class="icon"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H10l-5 4v-4H4z"/></svg></div><div><h2>Reply yourself</h2><p>草稿由你审核</p></div></div>
+        <p class="note">Drafts are never sent automatically.</p>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

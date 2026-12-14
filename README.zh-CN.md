@@ -37,7 +37,7 @@
 BriefDesk 面向需要汇总信息、跟进事项并辅助决策的人。它只读同步你批准的来源，把「该跟进谁、为什么是现在、下一步做什么」整理成简报。每条结论保留逐字引文、来源版本和覆盖缺口，你可以点回原文核对，再自己决定如何行动。
 
 <p align="center">
-  <img src="docs/images/briefdesk-overview.svg" alt="获批的邮件、群聊、日历和公开信源进入 BriefDesk，生成带原文引文和来源缺口的决策简报，再由人核对和行动。" width="960" />
+  <img src="docs/images/briefdesk-overview.png" alt="获批的邮件、群聊、日历和公开信源进入 BriefDesk，生成带原文引文和来源缺口的决策简报，再由人核对和行动。" width="960" />
 </p>
 
 本仓库包含核心服务与 Web 控制台。官网、其他客户端和内部设计标准独立维护。
@@ -94,7 +94,7 @@ npm run demo:web
 BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/) 的思路，把「读所有消息并直接写日报」拆成可以独立检查和回放的流水线。分源提取减少观点相互带偏，程序校验划定客观边界，高风险结论再由独立复核检查。
 
 <p align="center">
-  <img src="docs/images/ams-inspired-pipeline.svg" alt="AMS 启发的 BriefDesk 判断流水线。各来源独立提取后归并汇总，由程序校验引文、版本和授权。低风险卡片直接发布，高风险卡片进入隔离复核，最多定向修正一次，证据不足时标为待核实。" width="960" />
+  <img src="docs/images/ams-inspired-pipeline.png" alt="AMS 启发的 BriefDesk 判断流水线。各来源独立提取后归并汇总，由程序校验引文、版本和授权。低风险卡片直接发布，高风险卡片进入隔离复核，最多定向修正一次，证据不足时标为待核实。" width="960" />
   <br />
   <sub>组织方式参考 <a href="https://agent-sciences.org/blog/ams/">AMS</a>，图中阶段和校验均为 BriefDesk 的实际实现。</sub>
 </p>

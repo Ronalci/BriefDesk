@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMS-inspired BriefDesk pipeline</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1440px; background: #fbfbf8; color: #292a27; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  main { padding: 42px 48px 38px; }
+  h1 { margin: 0; font-size: 36px; font-weight: 650; letter-spacing: 0; }
+  .subtitle { margin: 12px 0 22px; color: #73766e; font-size: 20px; }
+  .revision { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; margin-bottom: 20px; }
+  .revision-path { grid-column: 2 / 5; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 18px; color: #9a6d32; }
+  .revision-path .line { height: 0; border-top: 2px dashed #b88752; position: relative; }
+  .revision-path .line:first-child::after { content: "↓"; position: absolute; left: 0; top: 3px; font-size: 23px; }
+  .revision-path .line:last-child::after { content: "↑"; position: absolute; right: 0; top: -28px; font-size: 23px; }
+  .revision-path span { padding: 0 8px; background: #fbfbf8; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; }
+  .stage { position: relative; min-width: 0; height: 330px; padding: 22px; border: 1px solid #d9dad2; border-radius: 14px; background: #fff; }
+  .stage:not(:last-child)::after { content: "→"; position: absolute; top: 145px; right: -39px; width: 38px; color: #94988d; font-size: 31px; text-align: center; }
+  .eyebrow { margin: 0 0 16px; color: #587e91; font-size: 14px; font-weight: 650; letter-spacing: .7px; }
+  .stage h2 { margin: 0 0 25px; font-size: 25px; font-weight: 600; line-height: 1.2; }
+  .row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 17px; }
+  .icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #edf3f8; color: #57788f; }
+  .icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .row p, .small { margin: 0; color: #6f7269; font-size: 17px; line-height: 1.4; }
+  .small { font-size: 15px; }
+  .stage .foot { position: absolute; left: 22px; right: 22px; bottom: 22px; }
+  .mock { padding: 18px; border-radius: 9px; background: #f7f5ef; }
+  .mock i { display: block; height: 9px; margin-bottom: 15px; border-radius: 4px; background: #d9d6cc; }
+  .mock i:first-child { width: 45%; height: 15px; }
+  .mock i:nth-child(3) { width: 80%; }
+  .mock i:last-child { width: 46%; margin: 22px 0 0; height: 18px; background: #eee1b9; }
+  .verify { background: #f3f3ed; border-color: #cfd1c6; }
+  .verify .eyebrow { color: #687c58; }
+  .verify .icon { border-radius: 50%; background: #e3e9dc; color: #687c58; }
+  .decide { background: #f5eff5; border-color: #d8cbdc; }
+  .decide .eyebrow { color: #8a7097; }
+  .decide .icon { background: #e9e0ed; color: #8a7097; }
+  .draft .eyebrow { color: #a04c35; }
+  .outputs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; margin-top: 18px; }
+  .output-wrap { min-width: 0; }
+  .output-wrap.pending { grid-column: 3; }
+  .output-wrap.publish { grid-column: 4; }
+  .connector { height: 66px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; color: #8d9187; }
+  .connector span { padding: 0 8px; background: #fbfbf8; font-size: 13px; font-weight: 650; text-align: center; }
+  .connector b { font-size: 24px; font-weight: 400; line-height: 1; }
+  .output { min-height: 116px; padding: 20px; border: 1px solid #cbd8c2; border-radius: 13px; background: #eef3e9; }
+  .pending .output { border-color: #dfd1b4; background: #f8f1e3; }
+  .output h3 { margin: 0 0 11px; font-size: 20px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+  .output p { margin: 0; color: #6f7269; font-size: 16px; line-height: 1.5; }
+  .unresolved { margin: 13px 0 0; color: #8a7097; font-size: 14px; text-align: center; }
+  .review-pending { display: flex; align-items: center; justify-content: center; gap: 8px; height: 36px; margin-top: 12px; color: #8a7097; font-size: 13px; font-weight: 600; }
+  .review-pending b { font-size: 19px; font-weight: 400; }
+  .example { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 34px; padding-top: 25px; border-top: 1px solid #dcddd5; }
+  .example h2 { grid-column: 1 / -1; margin: 0; color: #77796f; font-size: 14px; letter-spacing: 1px; }
+  .example p { margin: 0 0 10px; color: #6f7269; font-size: 17px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A brief is a claim to verify, not just text to generate</h1>
+  <p class="subtitle">以 Project Cobalt 为例，将 AMS 的分工、验证和独立判定落到 BriefDesk。</p>
+  <div class="revision" aria-label="Targeted revision returns to candidate brief">
+    <div class="revision-path"><div class="line"></div><span>REVISE · AT MOST ONE TARGETED REVISION</span><div class="line"></div></div>
+  </div>
+  <div class="stages">
+    <section class="stage">
+      <p class="eyebrow">01 · EXPLORE / 分源提取</p>
+      <h2>Independent readers</h2>
+      <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 5l9 7l9-7"/></svg></div><p>Outlook · original request</p></div>
+      <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H10l-5 4v-4H4z"/></svg></div><p>Feishu · follow-up</p></div>
+      <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/></svg></div><p>Sent mail · coverage gap</p></div>
+      <p class="small foot">One authorized source per reader.</p>
+    </section>
+    <section class="stage draft">
+      <p class="eyebrow">02 · DRAFT / 形成简报</p>
+      <h2>Candidate brief</h2>
+      <div class="mock"><i></i><i></i><i></i><i></i></div>
+      <div class="foot"><p class="small">Keep the request and follow-up.</p><p class="small">Keep the reply status unknown.</p></div>
+    </section>
+    <section class="stage verify">
+      <p class="eyebrow">03 · VERIFY / 程序硬校验</p>
+      <h2>Evidence boundaries</h2>
+      <div class="row"><div class="icon">✓</div><p>Quote exists in original</p></div>
+      <div class="row"><div class="icon">✓</div><p>Source version is current</p></div>
+      <div class="row"><div class="icon">✓</div><p>Permission is still valid</p></div>
+      <div class="foot"><p class="small">A suggested processing time</p><p class="small">is not a customer deadline.</p></div>
+    </section>
+    <section class="stage decide">
+      <p class="eyebrow">04 · DECIDE / 风险与复核</p>
+      <h2>Isolated reviewer</h2>
+      <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 21c0-5 3-8 7-8s7 3 7 8"/></svg></div><p>Candidate claims + authorized originals</p></div>
+      <div class="row"><div class="icon"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/></svg></div><p>Separated from drafting context</p></div>
+      <div class="foot"><p class="small">Low risk skips review.</p><p class="small">High risk receives isolated review.</p></div>
+    </section>
+  </div>
+  <div class="review-pending"><span>REVIEW UNRESOLVED</span><b>↓</b><span>Return to evidence check</span></div>
+  <div class="outputs">
+    <div class="output-wrap pending">
+      <div class="connector"><span>CHECK FAILED OR REVIEW UNRESOLVED</span><b>↓</b></div>
+      <div class="output"><h3>Pending verification / 待核实</h3><p>Failed checks or missing evidence.</p><p>Keep unknowns visible.</p></div>
+    </div>
+    <div class="output-wrap publish">
+      <div class="connector"><span>LOW RISK OR REVIEW PASS</span><b>↓</b></div>
+      <div class="output"><h3>Publish brief / 发布简报</h3><p>Checks pass.</p><p>Citations and source gaps stay visible.</p></div>
+    </div>
+  </div>
+  <div class="example">
+    <h2>THE COBALT EXAMPLE / 样例</h2>
+    <div><p>邮件 · “如果本周能给初版，我会先约团队过一轮。”</p><p>飞书 · “Cobalt 结构分析初版大概什么时候方便给到我们团队？”</p></div>
+    <div><p>简报 · Follow up now; reply status remains unknown.</p><p>系统 · Suggested time is not a customer deadline.</p></div>
+  </div>
+</main>
+</body>
+</html>
