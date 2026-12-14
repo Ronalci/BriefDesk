@@ -24,7 +24,13 @@ import {
 } from './credentials.mjs';
 import { openDatabase, withImmediateTransaction } from './schema.mjs';
 import { readEvidenceFile, sha256, writeEvidenceFile } from './vault.mjs';
-import { countBriefItems, queryBriefRows } from './brief-query.mjs';
+import {
+  countBriefItems,
+  hydrateBriefRow,
+  queryBriefRows,
+  resolvePersonCompany as resolvePersonCompanyInDb,
+  resolvePersonId as resolvePersonIdInDb,
+} from './brief-query.mjs';
 
 const SHARED_EMAIL_PREFIXES = new Set([
   'ir', 'info', 'team', 'support', 'sales', 'hello', 'contact', 'admin', 'hr', 'legal', 'finance',
@@ -91,16 +97,7 @@ export function createStore({
   }
 
   function resolvePersonId(personId) {
-    let current = personId;
-    const visited = new Set();
-    while (current && !visited.has(current)) {
-      visited.add(current);
-      const row = db.prepare('SELECT id, merged_into FROM person WHERE id = ?').get(current);
-      if (!row) return null;
-      if (!row.merged_into) return row.id;
-      current = row.merged_into;
-    }
-    return current;
+    return resolvePersonIdInDb(db, personId);
   }
 
   function getActivePersonForIdentity(identityId) {
@@ -1282,90 +1279,12 @@ export function createStore({
     return withImmediateTransaction(db, () => upsertWorkItemTx(params));
   }
 
-  const PUBLIC_EMAIL_DOMAINS_FOR_ORG = new Set([
-    'gmail.com', 'googlemail.com', 'qq.com', 'foxmail.com', '163.com', '126.com',
-    'yeah.net', 'sina.com', 'sohu.com', 'aliyun.com', 'outlook.com', 'hotmail.com',
-    'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com', 'yahoo.com',
-    'proton.me', 'protonmail.com',
-  ]);
-
   function resolvePersonCompany(personId, projectOrgId = null) {
-    if (projectOrgId) {
-      const org = db.prepare(`SELECT id, name FROM organization WHERE id = ?`).get(projectOrgId);
-      if (org?.name) return { id: org.id, name: org.name };
-    }
-    if (!personId) return null;
-    const resolvedId = resolvePersonId(personId);
-    if (!resolvedId) return null;
-
-    const aff = db.prepare(
-      `SELECT o.id, o.name
-       FROM affiliation a
-       JOIN organization o ON o.id = a.organization_id
-       WHERE a.person_id = ?
-       ORDER BY CASE WHEN a.valid_to IS NULL THEN 0 ELSE 1 END, a.valid_from DESC
-       LIMIT 1`,
-    ).get(resolvedId);
-    if (aff?.name) return { id: aff.id, name: aff.name };
-
-    const attr = db.prepare(
-      `SELECT ia.raw_value
-       FROM identity_link il
-       JOIN identity_attr ia ON ia.identity_id = il.identity_id
-       WHERE il.person_id = ? AND il.status IN ('auto', 'confirmed')
-         AND ia.type IN ('company', 'corp_name', 'remark_corp_name', 'organization', 'org')
-       ORDER BY CASE ia.authority WHEN 'authoritative' THEN 0 WHEN 'observed' THEN 1 ELSE 2 END, ia.observed_at DESC
-       LIMIT 1`,
-    ).get(resolvedId);
-    if (attr?.raw_value) return { id: `company:${attr.raw_value.trim().toLowerCase()}`, name: attr.raw_value.trim() };
-
-    const emailIdent = db.prepare(
-      `SELECT i.native_id
-       FROM identity_link il
-       JOIN identity i ON i.id = il.identity_id
-       WHERE il.person_id = ? AND il.status IN ('auto', 'confirmed') AND i.channel = 'email'
-       LIMIT 1`,
-    ).get(resolvedId);
-    if (emailIdent?.native_id?.includes('@')) {
-      const domain = emailIdent.native_id.split('@')[1].toLowerCase();
-      if (domain && !PUBLIC_EMAIL_DOMAINS_FOR_ORG.has(domain)) {
-        return { id: `domain:${domain}`, name: domain };
-      }
-    }
-    return null;
-  }
-
-  function enrichBriefRow(row) {
-    const candidate = safeParseJson(row.candidate_json) || {};
-    const review = row.review_json ? safeParseJson(row.review_json) : null;
-    const company = row.company_id ? { id: row.company_id, name: row.company_name } : null;
-    const channels = row.channels_json ? (safeParseJson(row.channels_json) || []) : [];
-    const {
-      latest_event_id,
-      latest_event_title,
-      channels_json,
-      draft_id,
-      draft_updated_at,
-      ...workItem
-    } = row;
-
-    return {
-      ...workItem,
-      company_id: company?.id || null,
-      company_name: company?.name || null,
-      companyName: company?.name || null,
-      event_id: row.latest_event_id || row.opportunity_id || row.id,
-      event_title: row.latest_event_title || row.title,
-      channels,
-      hasDraft: Boolean(row.draft_id),
-      draftUpdatedAt: row.draft_updated_at || null,
-      candidate,
-      review,
-    };
+    return resolvePersonCompanyInDb(db, personId, projectOrgId);
   }
 
   function listBriefItems() {
-    return queryBriefRows(db, enrichBriefRow);
+    return queryBriefRows(db);
   }
 
   function queryBrief({ groupBy = null, status = 'all', q = '', limit = null, cursor = null } = {}) {
@@ -1398,7 +1317,7 @@ export function createStore({
       safeLimit = numericLimit;
     }
     const counts = countBriefItems(db, keyword);
-    let items = queryBriefRows(db, enrichBriefRow, {
+    let items = queryBriefRows(db, {
       keyword,
       status: normalizedStatus,
       page,
@@ -1877,7 +1796,7 @@ export function createStore({
        WHERE wi.person_id = ?
        ORDER BY wi.updated_at DESC, wi.id ASC`,
     ).all(resolvedId);
-    const workItems = workItemRows.map(enrichBriefRow);
+    const workItems = workItemRows.map((row) => hydrateBriefRow(db, row));
 
     const projectMap = new Map();
     for (const row of sourceRows) {

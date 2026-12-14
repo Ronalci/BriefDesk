@@ -5,10 +5,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createStore } from '../src/db/store.mjs';
-import { createMcpServer } from '../src/mcp/server.mjs';
+import { createMcpServer, createReadOnlyStore } from '../src/mcp/server.mjs';
 
 const VERSION = '2025-11-25';
 const INIT_PARAMS = { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: 'test', version: '1' } };
@@ -61,7 +62,9 @@ async function createFixture(t) {
     return result.sources[0].personId;
   }
 
-  function addWorkItem({ id, personId, title, summary, status = 'published', citations, candidate, recordRun = true }) {
+  function addWorkItem({
+    id, personId, projectId = 'cobalt', title, summary, status = 'published', citations, candidate, recordRun = true,
+  }) {
     const resolvedCandidate = {
       title,
       summary,
@@ -71,7 +74,7 @@ async function createFixture(t) {
     const item = store.upsertWorkItem({
       publishKey: id,
       personId,
-      projectId: 'cobalt',
+      projectId,
       title,
       summary,
       status,
@@ -337,6 +340,116 @@ test('instance, session and per-call source ID lists intersect, and an empty lis
     connections: [], gaps: [],
   });
   assert.deepEqual(data(await handleRequest(call(6, 'briefdesk_list_brief', { allowedSourceIds: [] }))).items, []);
+});
+
+test('read-only brief queries share company, event and row hydration with the primary store without writes', async (t) => {
+  const { store, paths, token, ingest, addWorkItem } = await createFixture(t);
+  const personId = await ingest({
+    id: 'sv_shared',
+    text: 'Please confirm the Cobalt closing schedule.',
+    sender: { nativeId: 'colin@cobalt.example', displayName: 'Colin Ryan' },
+  });
+  const secondaryPersonId = await ingest({
+    id: 'sv_merged',
+    connectionId: 'mail-secondary',
+    text: 'Personal mailbox follow-up.',
+    sender: { nativeId: 'c.ryan@gmail.com', displayName: 'C. Ryan' },
+  });
+  assert.notEqual(personId, secondaryPersonId);
+  const merge = store.mergePeople({ targetPersonId: personId, sourcePersonId: secondaryPersonId });
+  assert.equal(merge.merged, true);
+
+  const timestamp = '2026-12-04T00:00:00.000Z';
+  store.db.prepare(
+    `INSERT INTO organization (id, name, domains_json, aliases_json) VALUES (?, ?, '[]', '[]')`,
+  ).run('org_cobalt', 'Cobalt Capital');
+  store.db.prepare('UPDATE project SET organization_id = ? WHERE id = ?').run('org_cobalt', 'cobalt');
+  store.db.prepare(
+    `INSERT INTO affiliation (id, person_id, organization_id, title, valid_from, valid_to)
+     VALUES (?, ?, ?, ?, ?, NULL)`,
+  ).run('aff_cobalt', personId, 'org_cobalt', 'Partner', timestamp);
+  store.db.prepare(
+    `INSERT INTO event (id, person_id, project_id, title, occurred_at, source_version_id)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run('ev_closing', personId, 'cobalt', 'Closing schedule follow-up', '2026-12-04T01:00:00.000Z', 'sv_shared');
+
+  const projectOrgItemId = addWorkItem({
+    id: 'project-org',
+    personId,
+    title: 'Project organization attribution',
+    summary: 'Use the project organization.',
+    citations: [['sv_shared', 'Please confirm the Cobalt closing schedule.']],
+  });
+  const affiliationItemId = addWorkItem({
+    id: 'affiliation-company',
+    personId,
+    projectId: null,
+    title: 'Affiliation attribution',
+    summary: 'Use the resolved contact affiliation.',
+    citations: [['sv_shared', 'Please confirm the Cobalt closing schedule.']],
+  });
+  store.db.prepare(
+    `INSERT INTO work_item_draft
+       (id, work_item_id, source_versions_key, content, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run('draft_affiliation', affiliationItemId, 'sv_shared@v1', 'Draft content', 'user', '2026-12-04T02:00:00.000Z');
+
+  const primaryItems = store.queryBrief({ status: 'all' }).items;
+  const readOnlyDb = new DatabaseSync(paths.dbPath, { readOnly: true });
+  readOnlyDb.exec('PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;');
+  const readOnlyStore = createReadOnlyStore({ db: readOnlyDb, vaultDir: paths.vaultDir });
+  const schemaBefore = readOnlyDb.prepare(
+    'SELECT type, name, sql FROM sqlite_master ORDER BY type, name',
+  ).all();
+  const metadataBefore = readOnlyDb.prepare('SELECT key, value FROM schema_meta ORDER BY key').all();
+  const readOnlyItems = readOnlyStore.queryBrief().items;
+  try {
+    const pick = (item) => ({
+      id: item.id,
+      person_id: item.person_id,
+      person_name: item.person_name,
+      project_id: item.project_id,
+      project_name: item.project_name,
+      company_id: item.company_id,
+      company_name: item.company_name,
+      companyName: item.companyName,
+      event_id: item.event_id,
+      event_title: item.event_title,
+      channels: item.channels,
+      hasDraft: item.hasDraft,
+      draftUpdatedAt: item.draftUpdatedAt,
+    });
+    assert.deepEqual(readOnlyItems.map(pick), primaryItems.map(pick));
+
+    const byId = new Map(readOnlyItems.map((item) => [item.id, item]));
+    assert.equal(byId.get(projectOrgItemId).companyName, 'Cobalt Capital');
+    assert.equal(byId.get(affiliationItemId).companyName, 'Cobalt Capital');
+    assert.equal(byId.get(affiliationItemId).event_id, 'ev_closing');
+    assert.equal(byId.get(affiliationItemId).event_title, 'Closing schedule follow-up');
+    assert.equal(byId.get(affiliationItemId).hasDraft, true);
+    assert.equal(byId.get(affiliationItemId).draftUpdatedAt, '2026-12-04T02:00:00.000Z');
+
+    const { handleRequest } = createMcpServer({ store: readOnlyStore, sessionToken: token });
+    const init = await handleRequest(request(1, 'initialize', INIT_PARAMS));
+    assert.equal(init.result.protocolVersion, VERSION);
+    const projected = data(await handleRequest(call(2, 'briefdesk_list_brief', { groupBy: 'company' })));
+    const visible = projected.items.find(({ id }) => id === affiliationItemId);
+    assert.equal(visible.companyId, 'org_cobalt');
+    assert.equal(visible.companyName, 'Cobalt Capital');
+    assert.equal(visible.eventId, 'ev_closing');
+    assert.equal(visible.eventTitle, 'Closing schedule follow-up');
+
+    assert.deepEqual(
+      readOnlyDb.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all(),
+      schemaBefore,
+    );
+    assert.deepEqual(
+      readOnlyDb.prepare('SELECT key, value FROM schema_meta ORDER BY key').all(),
+      metadataBefore,
+    );
+  } finally {
+    readOnlyStore.close();
+  }
 });
 
 test('revocation during a vault read rejects the pending result', async (t) => {

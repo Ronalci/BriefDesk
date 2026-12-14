@@ -905,6 +905,8 @@ test('P1-6: MCP stdio opens a genuinely chmod 0444 SQLite DB in a chmod 0555 rea
   assert.deepEqual(brief.items.map((i) => i.id), [wi.id]);
   assert.equal(brief.items[0].detailsRestricted, false);
   assert.equal(brief.items[0].title, 'Cobalt closing schedule');
+  assert.equal(brief.items[0].companyId, 'domain:cobalt.example');
+  assert.equal(brief.items[0].companyName, 'cobalt.example');
 
   rpc.send({
     jsonrpc: '2.0',

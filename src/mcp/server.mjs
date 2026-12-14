@@ -1,4 +1,9 @@
 import { readEvidenceFile } from '../db/vault.mjs';
+import {
+  queryBriefRows,
+  resolvePersonCompany as resolvePersonCompanyInDb,
+  resolvePersonId as resolvePersonIdInDb,
+} from '../db/brief-query.mjs';
 import { verifyCitationsAndPermissions } from '../pipeline/checks.mjs';
 import { validateSchema } from '../pipeline/schemas.mjs';
 import { constantTimeEqual, hashSecret, verifySessionToken } from '../server/auth.mjs';
@@ -127,13 +132,6 @@ function groupItems(items, groupBy) {
   return [...groups.values()];
 }
 
-const PUBLIC_EMAIL_DOMAINS_FOR_ORG = new Set([
-  'gmail.com', 'googlemail.com', 'qq.com', 'foxmail.com', '163.com', '126.com',
-  'yeah.net', 'sina.com', 'sohu.com', 'aliyun.com', 'outlook.com', 'hotmail.com',
-  'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com', 'yahoo.com',
-  'proton.me', 'protonmail.com',
-]);
-
 function safeParseJson(str) {
   try {
     return JSON.parse(str);
@@ -151,100 +149,15 @@ export function createReadOnlyStore({ db, vaultDir }) {
   if (!db) throw new Error('db is required');
 
   function resolvePersonId(personId) {
-    let current = personId;
-    const visited = new Set();
-    while (current && !visited.has(current)) {
-      visited.add(current);
-      const row = db.prepare('SELECT id, merged_into FROM person WHERE id = ?').get(current);
-      if (!row) return null;
-      if (!row.merged_into) return row.id;
-      current = row.merged_into;
-    }
-    return current;
+    return resolvePersonIdInDb(db, personId);
   }
 
   function resolvePersonCompany(personId, projectOrgId = null) {
-    if (projectOrgId) {
-      const org = db.prepare('SELECT id, name FROM organization WHERE id = ?').get(projectOrgId);
-      if (org?.name) return { id: org.id, name: org.name };
-    }
-    if (!personId) return null;
-    const resolvedId = resolvePersonId(personId);
-    if (!resolvedId) return null;
-
-    const aff = db.prepare(
-      `SELECT o.id, o.name
-       FROM affiliation a
-       JOIN organization o ON o.id = a.organization_id
-       WHERE a.person_id = ?
-       ORDER BY CASE WHEN a.valid_to IS NULL THEN 0 ELSE 1 END, a.valid_from DESC
-       LIMIT 1`,
-    ).get(resolvedId);
-    if (aff?.name) return { id: aff.id, name: aff.name };
-
-    const attr = db.prepare(
-      `SELECT ia.raw_value
-       FROM identity_link il
-       JOIN identity_attr ia ON ia.identity_id = il.identity_id
-       WHERE il.person_id = ? AND il.status IN ('auto', 'confirmed')
-         AND ia.type IN ('company', 'corp_name', 'remark_corp_name', 'organization', 'org')
-       ORDER BY CASE ia.authority WHEN 'authoritative' THEN 0 WHEN 'observed' THEN 1 ELSE 2 END, ia.observed_at DESC
-       LIMIT 1`,
-    ).get(resolvedId);
-    if (attr?.raw_value) {
-      return { id: `company:${attr.raw_value.trim().toLowerCase()}`, name: attr.raw_value.trim() };
-    }
-
-    const emailIdent = db.prepare(
-      `SELECT i.native_id
-       FROM identity_link il
-       JOIN identity i ON i.id = il.identity_id
-       WHERE il.person_id = ? AND il.status IN ('auto', 'confirmed') AND i.channel = 'email'
-       LIMIT 1`,
-    ).get(resolvedId);
-    if (emailIdent?.native_id?.includes('@')) {
-      const domain = emailIdent.native_id.split('@')[1].toLowerCase();
-      if (domain && !PUBLIC_EMAIL_DOMAINS_FOR_ORG.has(domain)) {
-        return { id: `domain:${domain}`, name: domain };
-      }
-    }
-    return null;
-  }
-
-  function enrichBriefRow(row) {
-    const candidate = safeParseJson(row.candidate_json) || {};
-    const review = row.review_json ? safeParseJson(row.review_json) : null;
-    const company = resolvePersonCompany(row.person_id, row.project_org_id);
-    const evRow = db.prepare(
-      `SELECT ev.id AS event_id, ev.title AS event_title
-       FROM evidence e
-       JOIN event ev ON ev.source_version_id = e.source_version_id
-       WHERE e.work_item_id = ?
-       ORDER BY ev.occurred_at DESC
-       LIMIT 1`,
-    ).get(row.id);
-
-    return {
-      ...row,
-      company_id: company?.id || null,
-      company_name: company?.name || null,
-      companyName: company?.name || null,
-      event_id: evRow?.event_id || row.opportunity_id || row.id,
-      event_title: evRow?.event_title || row.title,
-      candidate,
-      review,
-    };
+    return resolvePersonCompanyInDb(db, personId, projectOrgId);
   }
 
   function queryBrief() {
-    const items = db.prepare(
-      `SELECT wi.*, p.display_name AS person_name, pr.name AS project_name, pr.organization_id AS project_org_id
-       FROM work_item wi
-       LEFT JOIN person p ON p.id = wi.person_id
-       LEFT JOIN project pr ON pr.id = wi.project_id
-       ORDER BY wi.updated_at DESC, wi.id ASC`,
-    ).all().map(enrichBriefRow);
-    return { items };
+    return { items: queryBriefRows(db) };
   }
 
   async function getWorkItemWithEvidence(workItemId) {
