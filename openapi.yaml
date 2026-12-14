@@ -1,0 +1,3101 @@
+openapi: 3.1.0
+info:
+  title: BriefDesk Private Instance API
+  version: 1.0.0
+  summary: Single-tenant private HTTPS JSON API for BriefDesk clients (macOS, Web, and adapters)
+  description: |
+    BriefDesk API v1 powers the three-screen workflow (**我的简报**, **客户跟进**, **判断依据与草稿**),
+    instance pairing and revocable device sessions, multi-channel source connections (Feishu, Email IMAP/MSGraph/Gmail, WeCom),
+    atomic evidence ingest, staged judgment runs/replay, cross-channel identity governance (including P2 assisted resolution),
+    public brand/market monitoring, and idempotent personal notifications.
+
+    ## Authentication
+    When `requireAuth` is enabled on the instance, all `/api/v1/*` routes except `GET /api/v1/health` and
+    `POST /api/v1/pairing/exchange` require either:
+    - A valid active device session Bearer token (`Authorization: Bearer bds_...`), obtained via `POST /api/v1/pairing/exchange`, or
+    - The instance administrator key (`X-BriefDesk-Admin-Key`, `X-Admin-Key`, or `Authorization: Bearer <adminKey>`).
+    `POST /api/v1/pairing/codes` additionally accepts `adminKey` in the JSON request body.
+
+    Revoked or invalid session tokens return `401 Unauthorized` with `{ "ok": false, "error": "session_revoked_or_invalid" }`.
+  contact:
+    name: BriefDesk Engineering
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://briefdesk.internal.example.com
+    description: Private customer instance (LAN / VPN HTTPS)
+  - url: http://127.0.0.1:8787
+    description: Local development instance
+
+security:
+  - BearerSessionAuth: []
+  - AdminKeyAuth: []
+
+tags:
+  - name: Health
+    description: Instance health, storage statistics, and model preflight diagnostics
+  - name: Auth & Pairing
+    description: One-time pairing codes and revocable device sessions
+  - name: Connections & Sync
+    description: Channel connection configuration, credential probing, and incremental sync
+  - name: Ingest & Jobs
+    description: Atomic vault ingest and lease-based background judgment queue
+  - name: Brief & Work Items
+    description: Brief queries, work item provenance, citations, drafts, decisions, and replay
+  - name: People & Identity
+    description: Cross-channel contact directory, customer timelines, and identity resolution governance
+  - name: Monitoring
+    description: Public RSS/Atom/JSON Feed brand and market monitoring subscriptions, collection runs, deduplicated reports, and manual review corrections
+  - name: Notifications
+    description: Idempotent personal notification adapter (Feishu DM)
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Get instance health and statistics
+      description: Returns API liveness, auth requirement flag, active model configuration, latest model preflight log, SQLite journal mode, and entity counts. Always publicly accessible.
+      security: []
+      responses:
+        '200':
+          description: Healthy instance snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/pairing/codes:
+    post:
+      tags: [Auth & Pairing]
+      operationId: createPairingCode
+      summary: Issue a one-time device pairing code
+      description: Creates a short-lived, single-use pairing code (`BD-...`) that a client exchanges for a revocable device session token. Requires the instance administrator key via `X-BriefDesk-Admin-Key`, or `body.adminKey`.
+      security:
+        - BearerSessionAuth: []
+        - AdminKeyAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePairingCodeRequest'
+      responses:
+        '200':
+          description: Pairing code issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePairingCodeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/pairing/exchange:
+    post:
+      tags: [Auth & Pairing]
+      operationId: exchangePairingCode
+      summary: Exchange a one-time pairing code for a device session token
+      description: Consumes a valid, unexpired one-time pairing code and issues a revocable Bearer session token (`bds_...`) for authenticated API requests.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingExchangeRequest'
+      responses:
+        '200':
+          description: Device paired and session token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairingExchangeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Invalid or expired pairing code (`invalid_pairing_code` | `pairing_code_expired`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Pairing code already consumed (`pairing_code_consumed`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/sessions:
+    get:
+      tags: [Auth & Pairing]
+      operationId: listSessions
+      summary: List device sessions
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Optional filter by session status
+          schema:
+            type: string
+            enum: [active, revoked]
+      responses:
+        '200':
+          description: List of device sessions (hashes omitted)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, sessions]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeviceSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/sessions/{id}/revoke:
+    post:
+      tags: [Auth & Pairing]
+      operationId: revokeSession
+      summary: Revoke an active device session
+      description: Immediately invalidates the target device session so subsequent API calls using its token fail with `401 session_revoked_or_invalid`.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Session revoked (idempotent if already revoked)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevokeSessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/preflight/model:
+    post:
+      tags: [Health]
+      operationId: runModelPreflight
+      summary: Execute a structured model preflight probe
+      description: Invokes the configured extraction or review model with a probe source, validates `EXTRACT_SCHEMA`, persists latency/token/cost metrics, and returns recent preflight history.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum: [default, review]
+                  default: default
+                  description: Target provider role to probe
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  default: 10
+                  description: Number of recent preflight entries to return
+      responses:
+        '200':
+          description: Preflight probe outcome (returns 200 even when `ok` is false to surface structured error diagnostics)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelPreflightResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/connections:
+    get:
+      tags: [Connections & Sync]
+      operationId: listConnections
+      summary: List configured channel connections and sync coverage status
+      responses:
+        '200':
+          description: Redacted connection metadata, cursors, coverage status, and credential summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionsListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Connections & Sync]
+      operationId: upsertConnection
+      summary: Create or update a channel connection and encrypt its credentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertConnectionRequest'
+      responses:
+        '200':
+          description: Connection created or updated (secrets redacted from response)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, created, connection]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  created:
+                    type: boolean
+                  connection:
+                    $ref: '#/components/schemas/ConnectionStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/connections/{id}:
+    get:
+      tags: [Connections & Sync]
+      operationId: getConnection
+      summary: Get a single connection's metadata and sync status
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Redacted connection metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, connection]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  connection:
+                    $ref: '#/components/schemas/ConnectionStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/connections/{id}/probe:
+    post:
+      tags: [Connections & Sync]
+      operationId: probeConnection
+      summary: Probe a connection's stored credentials and channel connectivity
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: [string, 'null']
+                  description: Optional credential kind override
+      responses:
+        '200':
+          description: Probe succeeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionProbeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Credential missing, expired, revoked, or invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionProbeResponse'
+        '502':
+          description: Upstream channel probe failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionProbeResponse'
+
+  /api/v1/connections/{id}/sync:
+    post:
+      tags: [Connections & Sync]
+      operationId: syncConnection
+      summary: Trigger an incremental sync for one connection
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Sync execution result with updated connection metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionSyncResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          description: Collector runner not configured (`collector_runner_not_configured`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/sync:
+    post:
+      tags: [Connections & Sync]
+      operationId: syncAllConnections
+      summary: Trigger sync across all active connections
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Aggregate sync summary and refreshed connection list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncAllResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Collector runner not configured (`collector_runner_not_configured`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/ingest:
+    post:
+      tags: [Ingest & Jobs]
+      operationId: ingestSources
+      summary: Atomically persist raw sources to vault and commit SQLite transaction
+      description: Writes raw source payloads to the content-addressed evidence vault, upserts identities and source versions, enqueues an idempotent judgment job, and advances the sync cursor in one IMMEDIATE SQLite transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+      responses:
+        '200':
+          description: Sources ingested and job enqueued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/jobs/process-next:
+    post:
+      tags: [Ingest & Jobs]
+      operationId: processNextJob
+      summary: Claim and process one leased judgment job
+      description: Claims the oldest pending (or expired-lease) job from the SQLite queue and executes the three-stage extraction, aggregation, and tiered review pipeline.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workerId:
+                  type: string
+                  default: api-inline-worker
+                leaseMs:
+                  type: integer
+                  minimum: 1000
+                  default: 30000
+      responses:
+        '200':
+          description: 'Job processing outcome (`processed: false` if queue is empty)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessNextJobResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/brief:
+    get:
+      tags: [Brief & Work Items]
+      operationId: getBrief
+      summary: Query brief work items with optional grouping, status filter, and search
+      parameters:
+        - name: groupBy
+          in: query
+          required: false
+          description: Dimension to group work items by (matches UI Standard §4.1 联系人/项目/事件/公司)
+          schema:
+            type: string
+            enum: [person, project, event, company]
+        - name: status
+          in: query
+          required: false
+          description: Work item status filter (`pending` includes `published`, `pending_verification`, and `stale`)
+          schema:
+            type: string
+            enum: [all, pending, completed, published, pending_verification, stale, muted]
+            default: all
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive keyword search across title, summary, person, project, company, recommendation, and nextStep
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Brief items, optional groups, and status counts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BriefResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/work-items/{id}:
+    get:
+      tags: [Brief & Work Items]
+      operationId: getWorkItemDetail
+      summary: Get work item details with hydrated evidence, citations, decisions, and draft
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Full work item provenance record
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, item]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  item:
+                    $ref: '#/components/schemas/WorkItemDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/work-items/{id}/draft:
+    get:
+      tags: [Brief & Work Items]
+      operationId: getWorkItemDraft
+      summary: Get saved reply draft for a work item
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Draft state and `currentSourceVersionsKey` for staleness detection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Brief & Work Items]
+      operationId: saveWorkItemDraft
+      summary: Create or update the reply draft for a work item
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveDraftRequest'
+      responses:
+        '200':
+          description: Draft saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveDraftResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/work-items/{id}/draft/generate:
+    post:
+      tags: [Brief & Work Items]
+      operationId: generateWorkItemDraft
+      summary: Generate an AI reply draft grounded in authorized evidence
+      description: |
+        Generates a fresh reply draft using the configured model provider grounded strictly in the work item's
+        currently authorized, non-retracted source versions. Refuses with `403 no_authorized_evidence` when zero
+        authorized sources remain. Preserves any existing user-edited draft unless `persist: true` is passed
+        (per UI Standard §4.3).
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tone:
+                  type: string
+                  enum: [professional, concise, warm]
+                  default: professional
+                instruction:
+                  type: string
+                  description: Optional user guidance for regenerating the draft
+                allowedSourceIds:
+                  type: array
+                  items:
+                    type: string
+                  description: Optional allowlist further narrowing authorized source versions
+                persist:
+                  type: boolean
+                  default: false
+                  description: When false (default), returns the proposal without overwriting any user-edited draft
+      responses:
+        '200':
+          description: Generated draft proposal (not automatically sent externally)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  workItemId:
+                    type: string
+                  existingDraft:
+                    type: object
+                    nullable: true
+                  generatedDraft:
+                    type: object
+                    nullable: true
+                  saved:
+                    type: boolean
+                  preservedExistingDraft:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: No authorized evidence remaining (`no_authorized_evidence`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/work-items/{id}/runs:
+    get:
+      tags: [Brief & Work Items]
+      operationId: listWorkItemRuns
+      summary: List historical judgment runs for a work item
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Judgment runs ordered newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, workItemId, runs]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  workItemId:
+                    type: string
+                  runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/JudgmentRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/work-items/{id}/replay:
+    post:
+      tags: [Brief & Work Items]
+      operationId: replayWorkItem
+      summary: Replay judgment verification against current source versions, permissions, and identity state
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                allowedSourceIds:
+                  type: [array, 'null']
+                  items:
+                    type: string
+                  description: Optional explicit subset of currently allowed source version IDs
+                apply:
+                  type: boolean
+                  default: true
+                  description: Whether to apply status downgrade to `work_item` when checks fail
+      responses:
+        '200':
+          description: Replay verification report and diffs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplayResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/work-items/{id}/decisions:
+    post:
+      tags: [Brief & Work Items]
+      operationId: recordWorkItemDecision
+      summary: Record an idempotent user decision on a work item
+      description: |
+        Records a user action (`proceed`, `verify`, `defer`, `close`, or `mute`).
+        Requires an `Idempotency-Key` header (or `idempotencyKey` / `idempotency_key` in the request body).
+        Replaying the same key for the same work item returns `200` with `idempotentReplay: true`; reusing the
+        same key on a different work item returns `409 idempotency_key_conflict`.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionRequest'
+      responses:
+        '201':
+          description: New decision recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionResponse'
+        '200':
+          description: Idempotent replay of an already recorded decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Idempotency key already used for a different work item (`idempotency_key_conflict`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/people:
+    get:
+      tags: [People & Identity]
+      operationId: listPeople
+      summary: List canonical people and linked cross-channel identities
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: includeMerged
+          in: query
+          required: false
+          description: Pass `true` or `1` to include merged redirect records
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: People list ordered by self, priority, and activity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, people]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  people:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PersonSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/people/{id}:
+    get:
+      tags: [People & Identity]
+      operationId: getPersonDetail
+      summary: Get person profile, reverse-chronological timeline, projects, and related people
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Person detail and timeline bundle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonTimelineResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/people/{id}/timeline:
+    get:
+      tags: [People & Identity]
+      operationId: getPersonTimeline
+      summary: Get a person's cross-channel communication timeline
+      description: Follows `merged_into` redirects transparently and reports `redirectedFrom` when the requested ID was merged into another person.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Cross-channel reverse-chronological timeline and related context
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonTimelineResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/people/{id}/self:
+    post:
+      tags: [People & Identity]
+      operationId: setPersonSelf
+      summary: Mark or unmark a person as the instance owner (self)
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                isSelf:
+                  type: boolean
+                  default: true
+                decidedBy:
+                  type: string
+                  default: user
+      responses:
+        '200':
+          description: Self flag updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, personId, isSelf, person]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  personId:
+                    type: string
+                  isSelf:
+                    type: boolean
+                  person:
+                    $ref: '#/components/schemas/PersonBase'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/people/{id}/merge:
+    post:
+      tags: [People & Identity]
+      operationId: mergePeople
+      summary: Merge a source person into the target person
+      description: Moves all active identities from `sourcePersonId` to `{id}`, marks `sourcePersonId.merged_into = {id}`, and marks affected work items `stale`. Blocked with `409` if a permanent `cannot` link constraint exists.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourcePersonId]
+              properties:
+                sourcePersonId:
+                  type: string
+                decidedBy:
+                  type: string
+                  default: user
+                reason:
+                  type: string
+                idempotencyKey:
+                  type: string
+      responses:
+        '200':
+          description: People merged (or idempotent replay)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MergePeopleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Blocked by permanent `cannot` link constraint (`identity_conflict`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/people/{id}/split:
+    post:
+      tags: [People & Identity]
+      operationId: splitIdentityFromPerson
+      summary: Split an identity away from a person into a new person record
+      description: Rejects the link to `{id}`, adds permanent `cannot` constraints against remaining identities, creates a new `person`, and invalidates dependent open work items (`stale`).
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identityId]
+              properties:
+                identityId:
+                  type: string
+                decidedBy:
+                  type: string
+                  default: user
+                reason:
+                  type: string
+                idempotencyKey:
+                  type: string
+      responses:
+        '200':
+          description: Identity split into new person
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitIdentityResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/identity-suggestions:
+    get:
+      tags: [People & Identity]
+      operationId: listIdentitySuggestions
+      summary: List pending cross-channel identity link suggestions
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+        - name: weeklyCap
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Prioritized identity confirmation queue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, suggestions]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  suggestions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IdentitySuggestion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/identity-suggestions/recompute:
+    post:
+      tags: [People & Identity]
+      operationId: recomputeIdentitySuggestions
+      summary: Recompute cross-channel identity suggestions and cold-start contacts
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                weeklyCap:
+                  type: integer
+                  default: 5
+                minScore:
+                  type: number
+                  default: 6
+                days:
+                  type: integer
+                  default: 90
+                coldStartLimit:
+                  type: integer
+                  default: 20
+                pinyinMap:
+                  type: [object, 'null']
+                  additionalProperties:
+                    type: string
+      responses:
+        '200':
+          description: Recomputed suggestions and top cold-start contacts
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  ok:
+                    type: boolean
+                  suggestions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IdentitySuggestion'
+                  coldStartContacts:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/identity-suggestions/{id}/decision:
+    post:
+      tags: [People & Identity]
+      operationId: decideIdentitySuggestion
+      summary: Confirm, reject, or skip a cross-channel identity suggestion
+      description: '`{id}` is the `identityId` from the suggestion record.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identity ID (`identity_id`) of the suggestion
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentitySuggestionDecisionRequest'
+      responses:
+        '200':
+          description: Suggestion decision applied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentitySuggestionDecisionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Identity conflict prevented merge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/identities/{id}/kind:
+    post:
+      tags: [People & Identity]
+      operationId: setIdentityKind
+      summary: Reclassify an identity as person, shared mailbox, or bot
+      description: Changing an identity to `shared` or `bot` rejects active/suggested person links per R5/R6.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind:
+                  type: string
+                  enum: [person, shared, bot]
+                decidedBy:
+                  type: string
+                  default: user
+      responses:
+        '200':
+          description: Identity kind updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, identityId, kind]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  identityId:
+                    type: string
+                  kind:
+                    type: string
+                    enum: [person, shared, bot]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/identity/p2/extract-signature:
+    post:
+      tags: [People & Identity]
+      operationId: extractEmailSignatureP2
+      summary: Extract and verify email signature attributes for an identity
+      description: |
+        Extracts structured contact attributes (`name`, `en_name`, `title`, `company`, `phone`, `email`) from the
+        trailing email signature block of a source version (or supplied email body). Enforces outbound-approval
+        boundaries before calling any external LLM, verifies every extracted field verbatim against raw signature
+        text (anti-hallucination), and persists verified attributes with `authority='inferred'` without overwriting
+        `authoritative` attributes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtractSignatureRequest'
+      responses:
+        '200':
+          description: Verified signature attributes and persistence breakdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractSignatureResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/identity/p2/recompute:
+    post:
+      tags: [People & Identity]
+      operationId: recomputeIdentitySuggestionsP2
+      summary: Recompute cross-channel identity suggestions with P2 continuity, mid-zone LLM assist, and optional calibration
+      description: |
+        Runs the async P2 identity orchestrator: detects cross-channel content continuity signals, optionally
+        calibrates scoring weights from historical decisions, evaluates mid-zone candidate pairs with bounded
+        model adjustments (never auto-merging on model verdict alone), and optionally enforces the high-confidence
+        auto-merge guard when explicitly opted in by an administrator.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentityP2RecomputeRequest'
+      responses:
+        '200':
+          description: Recomputed suggestions, continuity signals, mid-zone evaluations, and calibration summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityP2RecomputeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/identity/p2/calibration:
+    get:
+      tags: [People & Identity]
+      operationId: getIdentityP2Calibration
+      summary: Calibrate identity scoring weights from historical decisions and check auto-merge readiness
+      parameters:
+        - name: minSamples
+          in: query
+          required: false
+          description: Minimum historical labeled samples required for calibration
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+        - name: minPrecision
+          in: query
+          required: false
+          description: Minimum empirical precision threshold required for high-confidence auto-merge eligibility
+          schema:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.995
+      responses:
+        '200':
+          description: Calibration status, empirical precision, active weights, and auto-merge eligibility
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityP2CalibrationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/monitoring/subscriptions:
+    get:
+      tags: [Monitoring]
+      operationId: listMonitoringSubscriptions
+      summary: List configured public brand and market monitoring subscriptions
+      responses:
+        '200':
+          description: Configured monitoring subscriptions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, subscriptions]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  subscriptions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MonitoringSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Monitoring]
+      operationId: saveMonitoringSubscription
+      summary: Create or update a public brand/market monitoring subscription
+      description: Lazily initializes monitoring tables in SQLite and saves a subscription with brand/competitor terms and HTTP(S) RSS/Atom/JSON Feed sources.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveMonitoringSubscriptionRequest'
+      responses:
+        '200':
+          description: Subscription created or updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, created, subscription]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  created:
+                    type: boolean
+                  subscription:
+                    $ref: '#/components/schemas/MonitoringSubscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/monitoring/subscriptions/{id}/collect:
+    post:
+      tags: [Monitoring]
+      operationId: collectMonitoringSubscription
+      summary: Collect feeds for a monitoring subscription and persist run coverage and matched items
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MonitoringCollectRequest'
+      responses:
+        '200':
+          description: Monitoring collection run result and matched items in window
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitoringCollectResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/monitoring/subscriptions/{id}/report:
+    get:
+      tags: [Monitoring]
+      operationId: getMonitoringReport
+      summary: Generate a deduplicated monitoring report with coverage, feedback categorization, and trend comparability
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: window
+          in: query
+          required: false
+          description: Report window cadence (`daily` or `weekly`)
+          schema:
+            type: string
+            enum: [daily, weekly]
+        - name: from
+          in: query
+          required: false
+          description: Optional ISO-8601 window start timestamp
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Optional ISO-8601 window end timestamp
+          schema:
+            type: string
+            format: date-time
+        - name: minSamples
+          in: query
+          required: false
+          description: Minimum independent samples per period required for comparable trends
+          schema:
+            type: integer
+            minimum: 1
+            default: 5
+      responses:
+        '200':
+          description: Structured monitoring report and rendered Markdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitoringReportResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/monitoring/subscriptions/{id}/items/{itemId}/review:
+    post:
+      tags: [Monitoring]
+      operationId: reviewMonitoringItem
+      summary: Persist a manual human review correction for a collected monitoring item
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: itemId
+          in: path
+          required: true
+          description: Numeric ID of the collected monitoring item
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MonitoringReviewRequest'
+      responses:
+        '200':
+          description: Human review correction persisted to SQLite
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitoringReviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/notifications:
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      summary: List personal notification delivery records
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, delivered, failed, unknown]
+        - name: workItemId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: recipientOpenId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Notification delivery log
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, notifications]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  notifications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NotificationRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/notifications/send:
+    post:
+      tags: [Notifications]
+      operationId: sendNotification
+      summary: Send an idempotent personal notification via Feishu DM
+      description: |
+        Dispatches a brief reminder with a private instance link to an approved recipient `open_id`.
+        Uses local `Idempotency-Key` and platform `uuid` deduplication. Returns `200` when `delivered`,
+        `202` when delivery outcome is `unknown` (e.g. network timeout), and `502` when delivery `failed`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendNotificationRequest'
+      responses:
+        '200':
+          description: Notification delivered (or idempotent replay of delivered notification)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendNotificationResponse'
+        '202':
+          description: Delivery outcome unknown (timed out or indeterminate); tracked for reconciliation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendNotificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Recipient not approved (`recipient_not_approved`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Idempotency key conflict (`idempotency_key_conflict`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: Upstream notification provider returned an error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendNotificationResponse'
+        '503':
+          description: Notifier adapter not configured (`notifier_not_configured`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/notification-rules:
+    get:
+      tags: [Notifications]
+      operationId: listNotificationRules
+      summary: List scheduled daily brief and instant reminder rules
+      responses:
+        '200':
+          description: Notification rules list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  rules:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [Notifications]
+      operationId: upsertNotificationRules
+      summary: Create or update one or more notification schedule rules
+      description: Configures timezone, daily brief time, workday-only rule, overnight quiet hours, and instant reminder thresholds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 'Single rule object or `{ rules: [...] }` batch payload'
+      responses:
+        '200':
+          description: Saved notification rules
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  rules:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/notifications/run-schedule:
+    post:
+      tags: [Notifications]
+      operationId: runNotificationSchedule
+      summary: Evaluate notification rules and dispatch due daily briefs or instant reminders
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dryRun:
+                  type: boolean
+                  default: false
+                nowMs:
+                  type: integer
+                  description: Optional epoch ms override for deterministic testing
+      responses:
+        '200':
+          description: Schedule evaluation summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  evaluatedRules:
+                    type: integer
+                  digestsSent:
+                    type: array
+                    items:
+                      type: object
+                  remindersSent:
+                    type: array
+                    items:
+                      type: object
+                  skippedQuietHours:
+                    type: array
+                    items:
+                      type: object
+                  skippedDedupe:
+                    type: array
+                    items:
+                      type: object
+                  errors:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Notifier adapter not configured (`notifier_not_configured`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    BearerSessionAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: bds_token
+      description: 'Revocable device session token returned by `POST /api/v1/pairing/exchange` (`Authorization: Bearer bds_...`)'
+    AdminKeyAuth:
+      type: apiKey
+      in: header
+      name: X-BriefDesk-Admin-Key
+      description: 'Instance administrator key (also accepted via `X-Admin-Key` or `Authorization: Bearer <adminKey>`)'
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      description: Unique resource identifier
+      schema:
+        type: string
+        minLength: 1
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Unique client-generated idempotency key (required either in this header or in request body `idempotencyKey`)
+      schema:
+        type: string
+        minLength: 1
+    IdempotencyKeyOptional:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Optional idempotency key to prevent duplicate execution on retries
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    BadRequest:
+      description: Invalid request payload or query parameter
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing, invalid, or revoked device session token or admin key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            ok: false
+            error: session_revoked_or_invalid
+    NotFound:
+      description: Requested resource was not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        error:
+          type: string
+        message:
+          type: [string, 'null']
+        conflictPair:
+          type: [array, 'null']
+          items:
+            type: string
+
+    HealthResponse:
+      type: object
+      required: [ok, service, requireAuth, model, counts]
+      properties:
+        ok:
+          type: boolean
+        service:
+          type: string
+          example: briefdesk-api
+        requireAuth:
+          type: boolean
+        model:
+          type: object
+          required: [provider, model]
+          properties:
+            provider:
+              type: string
+            model:
+              type: string
+        modelPreflight:
+          oneOf:
+            - $ref: '#/components/schemas/ModelPreflightLog'
+            - type: 'null'
+        journalMode:
+          type: [string, 'null']
+          example: wal
+        counts:
+          type: object
+          properties:
+            connections: { type: integer }
+            credentials: { type: integer }
+            sourceVersions: { type: integer }
+            identities: { type: integer }
+            people: { type: integer }
+            identitySuggestions: { type: integer }
+            workItems: { type: integer }
+            judgmentRuns: { type: integer }
+            decisions: { type: integer }
+            drafts: { type: integer }
+            notifications: { type: integer }
+            activeSessions: { type: integer }
+            jobsPending: { type: integer }
+            jobsLeased: { type: integer }
+            jobsCompleted: { type: integer }
+            modelPreflights: { type: integer }
+
+    ModelPreflightLog:
+      type: object
+      required: [id, provider, model, endpoint, ok, latencyMs, inputTokens, outputTokens, estimatedCostUsd, createdAt]
+      properties:
+        id: { type: string }
+        provider: { type: string }
+        model: { type: string }
+        endpoint: { type: string }
+        ok: { type: boolean }
+        latencyMs: { type: integer }
+        inputTokens: { type: integer }
+        outputTokens: { type: integer }
+        estimatedCostUsd: { type: number }
+        error: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+
+    ModelPreflightResponse:
+      type: object
+      required: [ok, preflight, schemaValid, schemaErrors, recent]
+      properties:
+        ok: { type: boolean }
+        preflight:
+          $ref: '#/components/schemas/ModelPreflightLog'
+        schemaValid: { type: boolean }
+        schemaErrors:
+          type: array
+          items: { type: string }
+        error: { type: [string, 'null'] }
+        recent:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelPreflightLog'
+
+    CreatePairingCodeRequest:
+      type: object
+      properties:
+        deviceName:
+          type: string
+          example: MacBook Pro
+        createdBy:
+          type: string
+        ttlMs:
+          type: [integer, 'null']
+        ttlSeconds:
+          type: [integer, 'null']
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        adminKey:
+          type: string
+          description: Optional admin key when not sent via header
+
+    CreatePairingCodeResponse:
+      type: object
+      required: [ok, id, code, deviceName, createdBy, expiresAt, createdAt]
+      properties:
+        ok: { type: boolean, const: true }
+        id: { type: string }
+        code: { type: string, example: BD-A1B2C3D4-E5F60718-9A0B1C2D-3E4F5A6B }
+        deviceName: { type: string }
+        createdBy: { type: string }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    PairingExchangeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: One-time pairing code generated by the instance
+        deviceName:
+          type: string
+          example: MacBook Pro (macOS)
+        platform:
+          type: string
+          default: macos
+          example: macos
+
+    DeviceSession:
+      type: object
+      required: [id, deviceName, platform, status, createdAt]
+      properties:
+        id: { type: string, example: sess_a1b2c3d4e5f6 }
+        deviceName: { type: string }
+        platform: { type: string }
+        status:
+          type: string
+          enum: [active, revoked]
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: [string, 'null'], format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+
+    PairingExchangeResponse:
+      type: object
+      required: [ok, session, token]
+      properties:
+        ok: { type: boolean, const: true }
+        session:
+          $ref: '#/components/schemas/DeviceSession'
+        token:
+          type: string
+          description: Opaque Bearer session token (`bds_...`) for authenticated API requests
+
+    RevokeSessionResponse:
+      type: object
+      required: [ok, revoked, alreadyRevoked, session]
+      properties:
+        ok: { type: boolean, const: true }
+        revoked: { type: boolean }
+        alreadyRevoked: { type: boolean }
+        session:
+          $ref: '#/components/schemas/DeviceSession'
+
+    SyncCursorSummary:
+      type: object
+      required: [scopeKey, cursorValue, coverageStatus, updatedAt]
+      properties:
+        scopeKey: { type: string }
+        cursorValue: { type: string }
+        parsedCursor:
+          type: [object, string, number, boolean, array, 'null']
+        coverageStatus:
+          type: string
+          enum: [complete, partial, gap, pending]
+        updatedAt: { type: string, format: date-time }
+
+    CredentialMetadata:
+      type: object
+      required: [id, connectionId, kind, status, keyVersion, updatedAt]
+      properties:
+        id: { type: string }
+        connectionId: { type: string }
+        kind: { type: string }
+        status:
+          type: string
+          enum: [active, expired, revoked, invalid]
+        keyVersion: { type: integer }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ConnectionStatus:
+      type: object
+      required: [id, channel, displayName, status, coverageStatus, sourceCount, retractedCount, hasCredential]
+      properties:
+        id: { type: string }
+        channel:
+          type: string
+          description: Channel identifier (`feishu`, `email`, `msgraph`, `gmail`, `wecom`, etc.)
+        tenantKey: { type: string }
+        displayName: { type: string }
+        scope:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [active, paused, revoked, error]
+        coverageStatus:
+          type: string
+          enum: [complete, partial, gap, pending]
+        lastSyncedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        sourceCount: { type: integer }
+        retractedCount: { type: integer }
+        cursors:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncCursorSummary'
+        hasCredential: { type: boolean }
+        credentialKind: { type: [string, 'null'] }
+        credentialStatus: { type: [string, 'null'] }
+        credentialExpiresAt: { type: [string, 'null'], format: date-time }
+        credentialUpdatedAt: { type: [string, 'null'], format: date-time }
+        credentialKeyVersion: { type: [integer, 'null'] }
+        credentials:
+          type: array
+          items:
+            $ref: '#/components/schemas/CredentialMetadata'
+
+    ConnectionsListResponse:
+      type: object
+      required: [ok, connections]
+      properties:
+        ok: { type: boolean, const: true }
+        connections:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectionStatus'
+
+    UpsertConnectionRequest:
+      type: object
+      required: [channel]
+      properties:
+        id:
+          type: string
+          description: Optional explicit ID; server generates `conn_<uuid>` when omitted
+        channel:
+          type: string
+          enum: [feishu, email, msgraph, gmail, wecom]
+        tenantKey: { type: string }
+        displayName: { type: string }
+        status:
+          type: string
+          enum: [active, paused, revoked, error]
+          default: active
+        scope:
+          type: object
+          additionalProperties: true
+        credential:
+          type: [object, string, 'null']
+          description: Encrypted at rest with AES-256-GCM; redacted from API responses
+        credentialKind: { type: string }
+        expiresAt: { type: [string, 'null'], format: date-time }
+      additionalProperties: true
+
+    ConnectionProbeResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        connectionId: { type: string }
+        channel: { type: string }
+        error: { type: [string, 'null'] }
+        message: { type: [string, 'null'] }
+        credentialStatus: { type: [string, 'null'] }
+        details:
+          type: [object, 'null']
+          additionalProperties: true
+
+    ConnectionSyncResponse:
+      type: object
+      properties:
+        ok: { type: boolean }
+        connectionId: { type: string }
+        ingestedCount: { type: integer }
+        connection:
+          oneOf:
+            - $ref: '#/components/schemas/ConnectionStatus'
+            - type: 'null'
+      additionalProperties: true
+
+    SyncAllResponse:
+      type: object
+      properties:
+        ok: { type: boolean }
+        connections:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectionStatus'
+      additionalProperties: true
+
+    IngestRequest:
+      type: object
+      required: [connection, sources]
+      properties:
+        connection:
+          type: object
+          required: [id, channel]
+          properties:
+            id: { type: string }
+            channel: { type: string }
+            tenantKey: { type: string }
+            displayName: { type: string }
+            scope:
+              type: object
+              additionalProperties: true
+        project:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            name: { type: string }
+            aliases:
+              type: array
+              items: { type: string }
+        sources:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [nativeId, text]
+            properties:
+              id: { type: string }
+              channel: { type: string }
+              nativeId: { type: string }
+              version: { type: integer, minimum: 1 }
+              occurredAt: { type: string, format: date-time }
+              text: { type: string }
+              allowedScope: { type: string }
+              retracted: { type: boolean }
+              sender:
+                type: object
+                additionalProperties: true
+              delegate:
+                type: [object, 'null']
+                additionalProperties: true
+              metadata:
+                type: object
+                additionalProperties: true
+              mailClue:
+                type: [object, 'null']
+                additionalProperties: true
+        cursor:
+          type: [object, 'null']
+          properties:
+            scopeKey: { type: string }
+            value: { type: [string, object, number] }
+            coverageStatus:
+              type: string
+              enum: [complete, partial, gap]
+        jobType:
+          type: string
+          default: judge_case
+        jobDedupeKey:
+          type: [string, 'null']
+
+    IngestResponse:
+      type: object
+      required: [ok, connectionId, sources, identities]
+      properties:
+        ok: { type: boolean, const: true }
+        connectionId: { type: string }
+        projectId: { type: [string, 'null'] }
+        sources:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        identities:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        job:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            created: { type: boolean }
+            status: { type: string }
+
+    ProcessNextJobResponse:
+      type: object
+      required: [ok, processed]
+      properties:
+        ok: { type: boolean, const: true }
+        processed: { type: boolean }
+        reason: { type: [string, 'null'] }
+        jobId: { type: [string, 'null'] }
+        workItem:
+          type: [object, 'null']
+          additionalProperties: true
+        judgmentRun:
+          oneOf:
+            - $ref: '#/components/schemas/JudgmentRun'
+            - type: 'null'
+        judged:
+          type: [object, 'null']
+          additionalProperties: true
+
+    Citation:
+      type: object
+      required: [sourceId, version, quote]
+      properties:
+        sourceId: { type: string }
+        version: { type: integer, minimum: 1 }
+        quote: { type: string }
+
+    CandidateCard:
+      type: object
+      properties:
+        title: { type: string }
+        summary: { type: string }
+        person: { type: string }
+        project: { type: string }
+        customerDeadline: { type: [string, 'null'] }
+        suggestedFollowupTime: { type: [string, 'null'] }
+        replyStatus: { type: [string, 'null'] }
+        hasExternalCommitment: { type: boolean }
+        conflictNotes:
+          type: array
+          items: { type: string }
+        unknowns:
+          type: array
+          items: { type: string }
+        recommendation: { type: string }
+        strategy: { type: string }
+        nextStep: { type: string }
+        riskTriggers:
+          type: array
+          items: { type: string }
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+
+    ReviewIssue:
+      type: object
+      required: [code, field, reason]
+      properties:
+        code: { type: string }
+        field: { type: string }
+        reason: { type: string }
+
+    ReviewResult:
+      type: object
+      properties:
+        reconstructedFacts:
+          type: array
+          items: { type: string }
+        verdict:
+          type: string
+          enum: [pass, revise, pending_verification]
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewIssue'
+        missingEvidence:
+          type: array
+          items: { type: string }
+        revisionInstructions: { type: [string, 'null'] }
+        verificationAction: { type: [string, 'null'] }
+
+    WorkItemSummary:
+      type: object
+      required: [id, publish_key, status, title, summary, created_at, updated_at]
+      properties:
+        id: { type: string }
+        publish_key: { type: string }
+        person_id: { type: [string, 'null'] }
+        person_name: { type: [string, 'null'] }
+        project_id: { type: [string, 'null'] }
+        project_name: { type: [string, 'null'] }
+        project_org_id: { type: [string, 'null'] }
+        company_id: { type: [string, 'null'] }
+        company_name: { type: [string, 'null'] }
+        companyName: { type: [string, 'null'] }
+        event_id: { type: [string, 'null'] }
+        event_title: { type: [string, 'null'] }
+        status:
+          type: string
+          enum: [published, pending_verification, stale, completed, muted]
+        title: { type: string }
+        summary: { type: string }
+        channels:
+          type: array
+          items: { type: string }
+        hasDraft: { type: boolean }
+        draftUpdatedAt: { type: [string, 'null'], format: date-time }
+        candidate:
+          $ref: '#/components/schemas/CandidateCard'
+        review:
+          oneOf:
+            - $ref: '#/components/schemas/ReviewResult'
+            - type: 'null'
+        identity_link_version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    BriefGroup:
+      type: object
+      required: [key, label, groupBy, count, items]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        groupBy:
+          type: string
+          enum: [person, project, event, company]
+        count: { type: integer }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemSummary'
+
+    BriefCounts:
+      type: object
+      required: [total, pending, completed, published, pending_verification, stale, muted]
+      properties:
+        total: { type: integer }
+        pending: { type: integer }
+        completed: { type: integer }
+        published: { type: integer }
+        pending_verification: { type: integer }
+        stale: { type: integer }
+        muted: { type: integer }
+
+    BriefResponse:
+      type: object
+      required: [ok, items, counts, status, q]
+      properties:
+        ok: { type: boolean, const: true }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemSummary'
+        groups:
+          oneOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/BriefGroup'
+            - type: 'null'
+        counts:
+          $ref: '#/components/schemas/BriefCounts'
+        groupBy:
+          type: [string, 'null']
+          enum: [person, project, event, company, null]
+        status:
+          type: string
+          enum: [all, pending, completed, published, pending_verification, stale, muted]
+        q: { type: string }
+
+    HydratedEvidence:
+      type: object
+      required: [id, sourceVersionId, channel, nativeId, version, occurredAt, sourceName, retracted, authorized, availability]
+      properties:
+        id: { type: string }
+        sourceVersionId: { type: string }
+        channel: { type: string }
+        nativeId: { type: string }
+        version: { type: integer }
+        occurredAt: { type: string, format: date-time }
+        sourceName: { type: string }
+        retracted: { type: boolean }
+        authorized: { type: boolean }
+        availability:
+          type: string
+          enum: [available, unauthorized, missing]
+        availabilityNotice: { type: [string, 'null'] }
+        quote: { type: [string, 'null'] }
+        originalText: { type: [string, 'null'] }
+        sender:
+          type: [object, string, 'null']
+          additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+
+    DecisionRecord:
+      type: object
+      required: [id, work_item_id, action, decided_by, idempotency_key, created_at]
+      properties:
+        id: { type: string }
+        work_item_id: { type: string }
+        action:
+          type: string
+          enum: [proceed, verify, defer, close, mute]
+        note: { type: [string, 'null'] }
+        decided_by: { type: string }
+        idempotency_key: { type: string }
+        created_at: { type: string, format: date-time }
+
+    DraftRecord:
+      type: object
+      required: [id, workItemId, sourceVersionsKey, currentSourceVersionsKey, sourceVersionsChanged, content, updatedBy, updatedAt]
+      properties:
+        id: { type: string }
+        workItemId: { type: string }
+        sourceVersionsKey: { type: string }
+        currentSourceVersionsKey: { type: string }
+        sourceVersionsChanged: { type: boolean }
+        content: { type: string }
+        updatedBy: { type: string }
+        updatedAt: { type: string, format: date-time }
+
+    DraftResponse:
+      type: object
+      required: [ok, workItemId, exists, currentSourceVersionsKey]
+      properties:
+        ok: { type: boolean, const: true }
+        workItemId: { type: string }
+        exists: { type: boolean }
+        currentSourceVersionsKey: { type: string }
+        draft:
+          oneOf:
+            - $ref: '#/components/schemas/DraftRecord'
+            - type: 'null'
+
+    SaveDraftRequest:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string }
+        sourceVersionsKey:
+          type: [string, array, 'null']
+        updatedBy: { type: string }
+
+    SaveDraftResponse:
+      type: object
+      required: [ok, workItemId, currentSourceVersionsKey, draft]
+      properties:
+        ok: { type: boolean, const: true }
+        workItemId: { type: string }
+        currentSourceVersionsKey: { type: string }
+        draft:
+          $ref: '#/components/schemas/DraftRecord'
+
+    WorkItemDetail:
+      type: object
+      required: [id, publish_key, status, title, summary, candidate, evidence, decisions, currentSourceVersionsKey, created_at, updated_at]
+      properties:
+        id: { type: string }
+        publish_key: { type: string }
+        person_id: { type: [string, 'null'] }
+        person_name: { type: [string, 'null'] }
+        project_id: { type: [string, 'null'] }
+        project_name: { type: [string, 'null'] }
+        project_org_id: { type: [string, 'null'] }
+        companyName: { type: [string, 'null'] }
+        status:
+          type: string
+          enum: [published, pending_verification, stale, completed, muted]
+        title: { type: string }
+        summary: { type: string }
+        candidate:
+          $ref: '#/components/schemas/CandidateCard'
+        review:
+          oneOf:
+            - $ref: '#/components/schemas/ReviewResult'
+            - type: 'null'
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/HydratedEvidence'
+        decisions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionRecord'
+        draft:
+          oneOf:
+            - $ref: '#/components/schemas/DraftRecord'
+            - type: 'null'
+        currentSourceVersionsKey: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    DecisionRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [proceed, verify, defer, close, mute]
+        note:
+          type: string
+          default: ''
+        decidedBy:
+          type: string
+        idempotencyKey:
+          type: string
+          description: Optional fallback if `Idempotency-Key` header is omitted
+
+    DecisionResponse:
+      type: object
+      required: [ok, created, idempotentReplay, decision]
+      properties:
+        ok: { type: boolean, const: true }
+        created: { type: boolean }
+        idempotentReplay: { type: boolean }
+        decision:
+          $ref: '#/components/schemas/DecisionRecord'
+        workItemStatus: { type: [string, 'null'] }
+
+    JudgmentRun:
+      type: object
+      required: [id, publishKey, pipeline, finalStatus, createdAt]
+      properties:
+        id: { type: string }
+        workItemId: { type: [string, 'null'] }
+        jobId: { type: [string, 'null'] }
+        publishKey: { type: string }
+        pipeline: { type: string }
+        finalStatus: { type: string }
+        evidenceVersions:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        allowedSourceIds:
+          type: array
+          items: { type: string }
+        candidate:
+          oneOf:
+            - $ref: '#/components/schemas/CandidateCard'
+            - type: 'null'
+        review:
+          oneOf:
+            - $ref: '#/components/schemas/ReviewResult'
+            - type: 'null'
+        traces:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        totals:
+          type: object
+          additionalProperties: true
+        modelProvider: { type: string }
+        modelName: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    ReplayResponse:
+      type: object
+      required: [ok, workItemId, pipeline, applied, replayedStatus, currentWorkItemStatus, statusChanged, diffs, reasons]
+      properties:
+        ok: { type: boolean, const: true }
+        workItemId: { type: string }
+        runId: { type: [string, 'null'] }
+        pipeline: { type: string }
+        applied: { type: boolean }
+        applyRequested: { type: boolean }
+        previousWorkItemStatus: { type: string }
+        previousRunStatus: { type: string }
+        replayedStatus: { type: string }
+        currentWorkItemStatus: { type: string }
+        statusChanged: { type: boolean }
+        permissionsNarrowed: { type: boolean }
+        removedSourceIds:
+          type: array
+          items: { type: string }
+        allowedSourceIds:
+          type: array
+          items: { type: string }
+        programCheck:
+          type: object
+          additionalProperties: true
+        identityCheck:
+          type: object
+          properties:
+            confirmed: { type: boolean }
+            pendingSuggestionsCount: { type: integer }
+            orphanedEvidenceSenders:
+              type: array
+              items: { type: string }
+        diffs:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        reasons:
+          type: array
+          items: { type: string }
+
+    IdentityRecord:
+      type: object
+      required: [id, channel, native_id, kind, display_name]
+      properties:
+        id: { type: string }
+        channel: { type: string }
+        tenant_key: { type: string }
+        native_id: { type: string }
+        kind: { type: string, enum: [person, shared, bot, unknown] }
+        display_name: { type: string }
+        first_seen_at: { type: [string, 'null'], format: date-time }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        message_count: { type: integer }
+        link_status: { type: [string, 'null'] }
+        link_method: { type: [string, 'null'] }
+        link_version: { type: [integer, 'null'] }
+
+    ProjectRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        organizationId: { type: [string, 'null'] }
+
+    PersonBase:
+      type: object
+      required: [id, display_name, priority]
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        is_self: { type: [integer, boolean] }
+        priority: { type: string, enum: [high, normal, low] }
+        merged_into: { type: [string, 'null'] }
+        redirectedFrom: { type: [string, 'null'] }
+        company: { type: [string, 'null'] }
+        companyId: { type: [string, 'null'] }
+        created_at: { type: [string, 'null'], format: date-time }
+        identities:
+          type: array
+          items:
+            $ref: '#/components/schemas/IdentityRecord'
+
+    PersonSummary:
+      allOf:
+        - $ref: '#/components/schemas/PersonBase'
+        - type: object
+          properties:
+            isSelf: { type: boolean }
+            identityCount: { type: integer }
+            messageCount: { type: integer }
+            channels:
+              type: array
+              items: { type: string }
+            lastSeenAt: { type: [string, 'null'], format: date-time }
+            projects:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProjectRef'
+            workItemCount: { type: integer }
+            openWorkItemCount: { type: integer }
+            pendingSuggestionsCount: { type: integer }
+            latestWorkItem:
+              type: [object, 'null']
+              properties:
+                id: { type: string }
+                publish_key: { type: string }
+                project_id: { type: [string, 'null'] }
+                status: { type: string }
+                title: { type: string }
+                updated_at: { type: string, format: date-time }
+
+    TimelineEvent:
+      type: object
+      required: [id, sourceVersionId, channel, nativeId, version, occurredAt, sourceName, connectionId, authorized, availability, canOpenOriginal]
+      properties:
+        id: { type: string }
+        sourceVersionId: { type: string }
+        channel: { type: string }
+        nativeId: { type: string }
+        version: { type: integer }
+        occurredAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        sourceName: { type: string }
+        connectionId: { type: string }
+        connectionStatus: { type: string }
+        projectId: { type: [string, 'null'] }
+        projectName: { type: [string, 'null'] }
+        authorized: { type: boolean }
+        availability:
+          type: string
+          enum: [available, unauthorized, missing]
+        availabilityNotice: { type: [string, 'null'] }
+        canOpenOriginal: { type: boolean }
+        externalUrl: { type: [string, 'null'] }
+        subject: { type: [string, 'null'] }
+        summary: { type: [string, 'null'] }
+        hasUnparsedAttachments: { type: boolean }
+        attachmentNotice: { type: [string, 'null'] }
+        relatedWorkItems:
+          type: array
+          items:
+            type: object
+            required: [id, title, status, updatedAt]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              status: { type: string }
+              updatedAt: { type: string, format: date-time }
+
+    RelatedPerson:
+      type: object
+      required: [id, displayName, priority, relation, sharedProjectIds]
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        priority: { type: string }
+        relation: { type: string, enum: [shared_project, same_company] }
+        sharedProjectIds:
+          type: array
+          items: { type: string }
+
+    SourceNotice:
+      type: object
+      required: [type, connectionId, sourceName, message]
+      properties:
+        type: { type: string, enum: [unauthorized, missing_source, coverage_gap] }
+        connectionId: { type: string }
+        sourceVersionId: { type: [string, 'null'] }
+        scopeKey: { type: [string, 'null'] }
+        coverageStatus: { type: [string, 'null'] }
+        sourceName: { type: string }
+        message: { type: string }
+
+    PersonTimelineResponse:
+      type: object
+      required: [ok, person, timeline, projects, workItems, relatedPeople, sourceNotices]
+      properties:
+        ok: { type: boolean, const: true }
+        personId: { type: [string, 'null'] }
+        redirectedFrom: { type: [string, 'null'] }
+        person:
+          $ref: '#/components/schemas/PersonBase'
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelineEvent'
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectRef'
+        workItems:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemSummary'
+        relatedPeople:
+          type: array
+          items:
+            $ref: '#/components/schemas/RelatedPerson'
+        sourceNotices:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceNotice'
+
+    IdentitySuggestion:
+      type: object
+      required: [identity_id, person_id, status, method, score, channel, native_id, identity_name, person_name]
+      properties:
+        identity_id: { type: string }
+        person_id: { type: string }
+        candidate_person_id: { type: [string, 'null'] }
+        status: { type: string }
+        method: { type: string }
+        score: { type: number }
+        channel: { type: string }
+        native_id: { type: string }
+        identity_name: { type: string }
+        person_name: { type: string }
+        priority: { type: [string, 'null'] }
+        is_self: { type: boolean }
+        openWorkItemCount: { type: integer }
+        messageCount: { type: integer }
+        rules:
+          type: array
+          items: { type: string }
+        recallReasons:
+          type: array
+          items: { type: string }
+        breakdown:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        evidence:
+          type: object
+          additionalProperties: true
+
+    IdentitySuggestionDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        personId:
+          type: [string, 'null']
+          description: Target person ID (optional if the identity has exactly one pending suggestion)
+        decision:
+          type: string
+          enum: [same, different, skip]
+        decidedBy:
+          type: string
+          default: user
+        idempotencyKey:
+          type: string
+
+    IdentitySuggestionDecisionResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        decision: { type: [string, 'null'] }
+        identityId: { type: [string, 'null'] }
+        personId: { type: [string, 'null'] }
+        merged: { type: [boolean, 'null'] }
+        targetPersonId: { type: [string, 'null'] }
+        sourcePersonId: { type: [string, 'null'] }
+        idempotentReplay: { type: [boolean, 'null'] }
+
+    MergePeopleResponse:
+      type: object
+      required: [ok, targetPersonId]
+      properties:
+        ok: { type: boolean }
+        merged: { type: boolean }
+        idempotentReplay: { type: [boolean, 'null'] }
+        targetPersonId: { type: string }
+        sourcePersonId: { type: [string, 'null'] }
+        movedIdentities:
+          type: array
+          items: { type: string }
+        reason: { type: [string, 'null'] }
+
+    SplitIdentityResponse:
+      type: object
+      required: [ok, originalPersonId, newPersonId, identityId, invalidatedWorkItems, cannotConstraintsAdded]
+      properties:
+        ok: { type: boolean, const: true }
+        idempotentReplay: { type: [boolean, 'null'] }
+        originalPersonId: { type: string }
+        newPersonId: { type: string }
+        identityId: { type: string }
+        invalidatedWorkItems: { type: integer }
+        cannotConstraintsAdded: { type: integer }
+
+    NotificationRecord:
+      type: object
+      required: [id, idempotencyKey, platformUuid, channel, recipientOpenId, ruleKey, status, title, attempts, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        idempotencyKey: { type: string }
+        platformUuid: { type: string }
+        channel: { type: string }
+        recipientOpenId: { type: string }
+        workItemId: { type: [string, 'null'] }
+        ruleKey: { type: string }
+        status: { type: string, enum: [pending, delivered, failed, unknown] }
+        title: { type: string }
+        bodyPreview: { type: string }
+        instanceUrl: { type: string }
+        platformMessageId: { type: [string, 'null'] }
+        attempts: { type: integer }
+        lastError: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    SendNotificationRequest:
+      type: object
+      properties:
+        idempotencyKey: { type: string }
+        recipientOpenId: { type: string }
+        openId:
+          type: string
+          description: Alias for `recipientOpenId`
+        workItemId: { type: [string, 'null'] }
+        ruleKey: { type: string, default: manual }
+        title: { type: [string, 'null'] }
+        bodyPreview: { type: [string, 'null'] }
+        instanceBaseUrl: { type: [string, 'null'] }
+        allowedSourceIds:
+          type: [array, 'null']
+          items: { type: string }
+        allowedScopes:
+          type: [array, 'null']
+          items: { type: string }
+        allowedConnectionIds:
+          type: [array, 'null']
+          items: { type: string }
+        allowOutsideDedupeWindow: { type: boolean, default: false }
+
+    SendNotificationResponse:
+      type: object
+      required: [ok, status]
+      properties:
+        ok: { type: boolean }
+        status: { type: string, enum: [delivered, failed, unknown] }
+        idempotentReplay: { type: [boolean, 'null'] }
+        record:
+          oneOf:
+            - $ref: '#/components/schemas/NotificationRecord'
+            - type: 'null'
+        error: { type: [string, 'null'] }
+      additionalProperties: true
+
+    ExtractSignatureRequest:
+      type: object
+      properties:
+        identityId: { type: [string, 'null'] }
+        sourceVersionId: { type: [string, 'null'] }
+        body: { type: [string, 'null'] }
+        outboundApproved: { type: boolean }
+        approvedSourceIds:
+          type: [array, 'null']
+          items: { type: string }
+        persist: { type: boolean, default: true }
+        useModel: { type: boolean, default: true }
+        mockHints:
+          type: [object, 'null']
+          additionalProperties: true
+
+    ExtractSignatureResponse:
+      type: object
+      required: [ok, outboundApproved, usedModel, attributes, rejectedFields, persisted, skippedAuthoritative, skippedDuplicate]
+      properties:
+        ok: { type: boolean }
+        identityId: { type: [string, 'null'] }
+        sourceVersionId: { type: [string, 'null'] }
+        signatureBlock:
+          type: object
+          additionalProperties: true
+        outboundApproved: { type: boolean }
+        outboundBlockedReason: { type: [string, 'null'] }
+        usedModel: { type: boolean }
+        model: { type: [string, 'null'] }
+        modelError: { type: [string, 'null'] }
+        thinking: { type: boolean }
+        attributes:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        rejectedFields:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        persisted:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        skippedAuthoritative:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        skippedDuplicate:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    IdentityP2RecomputeRequest:
+      type: object
+      properties:
+        weeklyCap: { type: integer, default: 5 }
+        minScore: { type: number, default: 6 }
+        windowDays: { type: integer, default: 14 }
+        enableContentContinuity: { type: boolean, default: true }
+        useCalibratedWeights: { type: boolean, default: false }
+        adminEnableAutoMerge: { type: boolean, default: false }
+        outboundApproved: { type: boolean }
+        outboundApprovedSourceIds:
+          type: [array, 'null']
+          items: { type: string }
+        midZoneRange:
+          type: object
+          properties:
+            min: { type: number }
+            max: { type: number }
+        nowMs: { type: [integer, 'null'] }
+
+    IdentityP2RecomputeResponse:
+      type: object
+      required: [ok, suggestions, continuitySignals, midZoneEvaluations]
+      properties:
+        ok: { type: boolean }
+        evaluatedPairs: { type: integer }
+        createdOrUpdated: { type: integer }
+        suggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/IdentitySuggestion'
+        autoMerged:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        continuitySignals:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        calibration:
+          type: [object, 'null']
+          additionalProperties: true
+        midZoneEvaluations:
+          type: object
+          additionalProperties: true
+
+    IdentityP2CalibrationResponse:
+      type: object
+      required: [ok, calibrated, sampleCount, empiricalPrecision, weights, eligibleForAutoMerge]
+      properties:
+        ok: { type: boolean, const: true }
+        calibrated: { type: boolean }
+        reason: { type: [string, 'null'] }
+        sampleCount: { type: integer }
+        minSamples: { type: integer }
+        positiveCount: { type: integer }
+        negativeCount: { type: integer }
+        empiricalPrecision: { type: number }
+        minPrecision: { type: number }
+        eligibleForAutoMerge: { type: boolean }
+        weights:
+          type: object
+          additionalProperties:
+            type: number
+        defaultWeights:
+          type: object
+          additionalProperties:
+            type: number
+        trainingMetrics:
+          type: [object, 'null']
+          additionalProperties: true
+
+    MonitoringSource:
+      type: object
+      required: [url, name]
+      properties:
+        url: { type: string, format: uri }
+        name: { type: string }
+
+    MonitoringSubscription:
+      type: object
+      required: [id, revision, name, frequency, sources]
+      properties:
+        id: { type: string }
+        revision: { type: integer }
+        name: { type: string }
+        brand: { type: [string, 'null'] }
+        aliases:
+          type: array
+          items: { type: string }
+        competitors:
+          type: array
+          items:
+            type: object
+            required: [name, aliases]
+            properties:
+              name: { type: string }
+              aliases:
+                type: array
+                items: { type: string }
+        excludeTerms:
+          type: array
+          items: { type: string }
+        frequency:
+          type: string
+          enum: [daily, weekly]
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonitoringSource'
+
+    SaveMonitoringSubscriptionRequest:
+      type: object
+      required: [sources]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        brand: { type: [string, 'null'] }
+        aliases:
+          type: array
+          items: { type: string }
+        competitors:
+          type: array
+          items:
+            oneOf:
+              - type: string
+              - type: object
+                required: [name]
+                properties:
+                  name: { type: string }
+                  aliases:
+                    type: array
+                    items: { type: string }
+        excludeTerms:
+          type: array
+          items: { type: string }
+        frequency:
+          type: string
+          enum: [daily, weekly]
+          default: daily
+        sources:
+          type: array
+          minItems: 1
+          items:
+            oneOf:
+              - type: string
+                format: uri
+              - type: object
+                required: [url]
+                properties:
+                  url: { type: string, format: uri }
+                  name: { type: string }
+
+    MonitoringCollectRequest:
+      type: object
+      properties:
+        period:
+          type: string
+          enum: [daily, weekly]
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        onlyIfDue: { type: boolean, default: false }
+        maxRetries: { type: integer, minimum: 0 }
+        maxRetryDelayMs: { type: integer, minimum: 0 }
+        timeoutMs: { type: integer, minimum: 1 }
+        nowMs: { type: [integer, 'null'] }
+
+    MonitoringCollectResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, const: true }
+        skipped: { type: boolean }
+        id: { type: integer }
+        subscriptionId: { type: string }
+        revision: { type: integer }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [complete, partial, failed, missing]
+        matchedCount: { type: integer }
+        nextDueAt: { type: string, format: date-time }
+        sources:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    MonitoringReportResponse:
+      type: object
+      required: [ok, subscriptionId, name, revision, period, window, observedCount, sampleSize, originalEvidenceCount, pendingEvidenceCount, events, feedback, coverage, trend, markdown]
+      properties:
+        ok: { type: boolean, const: true }
+        subscriptionId: { type: string }
+        name: { type: string }
+        revision: { type: integer }
+        period:
+          type: string
+          enum: [daily, weekly]
+        window:
+          type: object
+          required: [from, to]
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+        observedCount: { type: integer }
+        sampleSize: { type: integer }
+        originalEvidenceCount: { type: integer }
+        pendingEvidenceCount: { type: integer }
+        events:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        feedback:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        coverage:
+          type: object
+          additionalProperties: true
+        trend:
+          type: object
+          additionalProperties: true
+        markdown: { type: string }
+
+    MonitoringReviewRequest:
+      type: object
+      properties:
+        topics:
+          type: [array, 'null']
+          items: { type: string }
+        sentiment:
+          type: [string, 'null']
+          enum: [positive, neutral, negative, mixed, null]
+        excluded: { type: boolean }
+        nowMs: { type: [integer, 'null'] }
+
+    MonitoringReviewResponse:
+      type: object
+      required: [ok, subscriptionId, itemId, review]
+      properties:
+        ok: { type: boolean, const: true }
+        subscriptionId: { type: string }
+        itemId: { type: integer }
+        review:
+          type: object
+          required: [reviewedAt]
+          properties:
+            topics:
+              type: [array, 'null']
+              items: { type: string }
+            sentiment: { type: [string, 'null'] }
+            excluded: { type: boolean }
+            reviewedAt: { type: string, format: date-time }

@@ -1,0 +1,13 @@
+*
+!package.json
+!package-lock.json
+!src/
+!src/**
+!eval/
+!eval/*.mjs
+!brand/
+!brand/jian.svg
+!brand/paperclip-b-avatar.svg
+!brand/paperclip-b-mark.svg
+!deploy/
+!deploy/Dockerfile

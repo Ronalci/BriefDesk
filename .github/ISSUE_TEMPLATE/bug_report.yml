@@ -1,0 +1,90 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in BriefDesk (not for security vulnerabilities)
+title: "[Bug]: "
+labels:
+  - bug
+  - triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug!
+        **Security notice:** If this issue is an exploitable security vulnerability (credential leak, revocation bypass, SSRF, privilege escalation, etc.), please do **NOT** submit a public issue — follow `SECURITY.md` and use GitHub Security Advisories instead.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected Module
+      description: Which part of BriefDesk is affected?
+      options:
+        - Collectors (Feishu / IMAP / MS Graph / Gmail / WeCom)
+        - Identity Resolution (matcher / P2 assist)
+        - Judgment Pipeline & AI Drafts
+        - Benchmark / Eval Suite (eval/)
+        - HTTP API / Web Console / OpenAPI
+        - Read-Only MCP Server (src/mcp)
+        - Public Feed Monitoring (src/monitoring)
+        - Scheduler & Notifications (src/notify)
+        - Database / Vault / Backup & Migrations
+        - Deployment, Docker & macOS Ops Scripts
+        - WeCom MsgAudit Sidecar (sidecars/wecom-msgaudit)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: BriefDesk Version / Commit
+      description: Output of `git rev-parse --short HEAD` or version from `package.json`.
+      placeholder: "e.g., 0.1.0 / abc1234"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Node.js & OS Environment
+      description: Include Node.js version (`node -v`), OS/architecture, and deployment mode (local CLI, macOS LaunchDaemon, Docker, etc.).
+      placeholder: "e.g., Node v24.15.0, macOS 15.3 (arm64), LaunchDaemon"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal, deterministic steps to reproduce the issue.
+      placeholder: |
+        1. Run `...`
+        2. Configure `...`
+        3. Observe error in `...`
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Logs or Error Output
+      description: Paste relevant stack traces or logs. Remove all API keys, tokens, emails, and private client data before pasting.
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: security_check
+    attributes:
+      label: Pre-Submission Checks
+      options:
+        - label: I have verified this is not an exploitable security vulnerability (otherwise I will report it privately per `SECURITY.md`).
+          required: true
+        - label: I have scrubbed all credentials, tokens, private keys, and confidential customer communications from this report.
+          required: true

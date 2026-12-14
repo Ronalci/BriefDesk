@@ -1,0 +1,65 @@
+# BriefDesk Reverse Proxy & TLS Termination (Caddy v2)
+#
+# TLS modes supported:
+#   1. Internal / VPN self-managed CA (default):
+#        BRIEFDESK_DOMAIN=briefdesk.internal
+#        BRIEFDESK_TLS_MODE=internal
+#   2. Automatic ACME TLS (public DNS reachable on 80/443):
+#        BRIEFDESK_DOMAIN=briefdesk.corp.example.com
+#        BRIEFDESK_TLS_MODE=ops@corp.example.com
+#   3. Customer-supplied PEM certificate & private key:
+#        Mount fullchain.pem and privkey.pem to /etc/caddy/certs/
+#        and replace `tls {$BRIEFDESK_TLS_MODE:internal}` below with:
+#        tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
+#        (or drop a snippet file into /etc/caddy/tls.d/custom-cert.caddy).
+
+{
+	admin off
+	log default {
+		format filter {
+			wrap json
+			request>headers>X-Briefdesk-Admin-Key delete
+			request>headers>X-BriefDesk-Admin-Key delete
+			request>headers>X-Admin-Key delete
+		}
+	}
+}
+
+{$BRIEFDESK_DOMAIN:briefdesk.internal} {
+	tls {$BRIEFDESK_TLS_MODE:internal}
+
+	encode zstd gzip
+
+	request_body {
+		max_size 25MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		-Server
+	}
+
+	reverse_proxy api:3456 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		health_uri /api/v1/health
+		health_interval 15s
+		health_timeout 5s
+	}
+
+	log {
+		output stdout
+		format filter {
+			wrap json
+			# Go canonicalizes this header to X-Briefdesk-Admin-Key.
+			request>headers>X-Briefdesk-Admin-Key delete
+			request>headers>X-BriefDesk-Admin-Key delete
+			request>headers>X-Admin-Key delete
+		}
+	}
+}

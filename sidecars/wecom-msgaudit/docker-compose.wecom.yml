@@ -1,0 +1,81 @@
+# BriefDesk WeCom MsgAudit Linux Sidecar Compose
+#
+# Runs as a local-only linux/amd64 container alongside BriefDesk on:
+#   - Mac mini (Apple Silicon via Docker Desktop / OrbStack linux/amd64 emulation):
+#       BriefDesk native daemon -> http://127.0.0.1:8787/getchatdata
+#   - Linux x86-64 host (native container or shared internal Docker network):
+#       BriefDesk worker container -> http://wecom-msgaudit:8787/getchatdata
+#
+# Usage (offline fixture test):
+#   WECOM_SIDECAR_MODE=fixture \
+#   WECOM_SIDECAR_TOKEN=change-me-strong-token \
+#   WECOM_CORP_ID=ww_demo_corp \
+#   WECOM_FIXTURE_FILE=/app/fixtures/sample-chatdata.json \
+#   docker compose -f sidecars/wecom-msgaudit/docker-compose.wecom.yml up --build
+#
+# Usage (production native SDK):
+#   1. Place Tencent official WeWorkFinanceSdk_C.h & libWeWorkFinanceSdk_C.so in ./native/sdk/
+#   2. Build ./native/wecom_bridge inside linux/amd64 container (see README.md)
+#   3. Install versioned keys under ./keys/ (owner 10001:10001, directory 0700, files 0600).
+#   4. Set WECOM_SIDECAR_MODE=native, WECOM_SIDECAR_TOKEN, WECOM_CORP_ID, WECOM_ARCHIVE_SECRET
+#   5. Create the shared network once: docker network create briefdesk_internal
+#   6. Run docker compose up -d
+
+services:
+  wecom-msgaudit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: briefdesk-wecom-msgaudit:0.1.0
+    platform: linux/amd64
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Bind strictly to loopback so only local BriefDesk processes can call the sidecar
+    ports:
+      - "${WECOM_SIDECAR_BIND_ADDR:-127.0.0.1}:${WECOM_SIDECAR_PORT:-8787}:8787"
+    environment:
+      NODE_ENV: production
+      WECOM_SIDECAR_HOST: "0.0.0.0"
+      WECOM_SIDECAR_PORT: "8787"
+      WECOM_SIDECAR_MODE: "${WECOM_SIDECAR_MODE:-native}"
+      WECOM_SIDECAR_TOKEN: "${WECOM_SIDECAR_TOKEN:?WECOM_SIDECAR_TOKEN is required}"
+      WECOM_CORP_ID: "${WECOM_CORP_ID:-}"
+      WECOM_ALLOWED_CORP_IDS: "${WECOM_ALLOWED_CORP_IDS:-}"
+      WECOM_ARCHIVE_SECRET: "${WECOM_ARCHIVE_SECRET:-}"
+      WECOM_PRIVATE_KEY_DIR: /run/secrets/wecom-keys
+      WECOM_BRIDGE_BIN: /app/native/wecom_bridge
+      WECOM_SDK_LIB_DIR: /app/native/sdk
+      WECOM_FIXTURE_FILE: "${WECOM_FIXTURE_FILE:-}"
+      WECOM_SIDECAR_DEFAULT_LIMIT: "${WECOM_SIDECAR_DEFAULT_LIMIT:-100}"
+      WECOM_SIDECAR_MAX_LIMIT: "${WECOM_SIDECAR_MAX_LIMIT:-1000}"
+      WECOM_PROXY: "${WECOM_PROXY:-}"
+      WECOM_PROXY_PASSWD: "${WECOM_PROXY_PASSWD:-}"
+      WECOM_SDK_TIMEOUT_SEC: "${WECOM_SDK_TIMEOUT_SEC:-10}"
+    volumes:
+      # Host directory and keys: UID:GID 10001:10001, modes 0700 and 0600 respectively.
+      - "${WECOM_KEYS_HOST_DIR:-./keys}:/run/secrets/wecom-keys:ro"
+      # Mount customer-provided Tencent official Linux SDK .so and compiled bridge read-only
+      - "${WECOM_SDK_HOST_DIR:-./native/sdk}:/app/native/sdk:ro"
+    networks:
+      - briefdesk_internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  briefdesk_internal:
+    name: briefdesk_internal
+    external: true

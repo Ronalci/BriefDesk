@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>BriefDesk · 简报工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到正文</a>
+
+  <!-- Inline SVG Symbol Library (Paperclip B Master + UI Icons) -->
+  <svg class="svg-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="brand-mark-monogram" viewBox="0 0 32 32">
+      <g fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9.7 27V5h7.2c4.8 0 7.7 2.2 7.7 5.5 0 3.2-2.9 5.4-7.7 5.4H9.7h7.2c4.8 0 7.7 2.2 7.7 5.5S21.7 27 16.9 27H9.7"/>
+        <path d="M6.2 8.2v15.6c0 1.8 1.4 3.2 3.1 3.2h.4M6.2 8.2c0-1.8 1.4-3.2 3.1-3.2h.4"/>
+        <path d="M12.2 9.6v12.8c0 .9.7 1.6 1.6 1.6"/>
+      </g>
+      <circle cx="17.4" cy="10.7" r="1.25" fill="var(--orange, #D65332)"/>
+    </symbol>
+    <symbol id="i-brief-assistant" viewBox="0 0 24 24"><rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><path d="M8.5 8.5h7m-7 4h7m-7 4h4"/><path d="M4.5 6.5H3"/></symbol>
+    <symbol id="i-contact-followup" viewBox="0 0 24 24"><circle cx="8.5" cy="7" r="3.25"/><path d="M3 19v-1.5a5.5 5.5 0 0 1 8.75-4.43"/><circle cx="17" cy="16.5" r="4.5"/><path d="M17 14v2.5l1.5 1"/></symbol>
+    <symbol id="i-evidence" viewBox="0 0 24 24"><path d="M10.5 20H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/><path d="M7.5 7.5h4.5m-4.5 4h1.25"/><circle cx="15.5" cy="14" r="4.5"/><path d="m18.75 17.25 3 3"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5v1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z"/><path d="m18.5 15.5.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2M8 17h2"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+    <symbol id="i-project" viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v11H3zM3 7V4h7l2 2"/></symbol>
+    <symbol id="i-priority" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 4v4.5h-4.5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 8.1 7 9 4-.9 7-4.5 7-9V6l-7-3Z"/><path d="m9.5 12 2 2 3.5-4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 15V10a6 6 0 0 1 12 0v5l2 2H4l2-2Z"/><path d="M10 19a2 2 0 0 0 4 0"/></symbol>
+  </svg>
+
+  <!-- Toast Banner -->
+  <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden>
+    <span class="toast-dot" aria-hidden="true"></span>
+    <span id="toast-message"></span>
+  </div>
+
+  <div class="app-shell" id="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="product-sidebar" aria-label="BriefDesk 主导航">
+      <a class="desk-brand" href="#brief" id="brand-home-link" aria-label="BriefDesk 首页">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#brand-mark-monogram"/></svg>
+        <b>BriefDesk</b>
+      </a>
+
+      <nav class="desk-nav-list" aria-label="工作台视图">
+        <button type="button" class="desk-nav icon-label active" id="nav-brief" data-nav="brief" aria-current="page" title="我的简报">
+          <svg aria-hidden="true"><use href="#i-brief-assistant"/></svg>
+          <span class="nav-full">我的简报</span>
+          <span class="nav-short" aria-hidden="true">简报</span>
+          <b id="nav-brief-count">0</b>
+        </button>
+        <button type="button" class="desk-nav icon-label" id="nav-relationships" data-nav="relationships" title="客户跟进">
+          <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
+          <span class="nav-full">客户跟进</span>
+          <span class="nav-short" aria-hidden="true">跟进</span>
+          <b id="nav-people-count">0</b>
+        </button>
+        <button type="button" class="desk-nav icon-label" id="nav-governance" data-action="open-governance" title="来源连接与身份确认">
+          <svg aria-hidden="true"><use href="#i-shield"/></svg>
+          <span class="nav-full">来源与身份</span>
+          <span class="nav-short" aria-hidden="true">连接</span>
+          <b id="nav-governance-badge" hidden>0</b>
+        </button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <button type="button" class="account-settings" id="account-trigger" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel" title="实例会话与同步状态">
+        <span class="avatar account-avatar" aria-hidden="true">BD</span>
+        <span class="account-meta">
+          <b id="account-device-label">私有实例</b>
+          <small class="account-sync"><i id="sync-dot"></i><span id="sidebar-sync-text">已就绪</span></small>
+        </span>
+        <svg aria-hidden="true"><use href="#i-sliders"/></svg>
+      </button>
+
+      <!-- Account Menu Popover -->
+      <div class="account-settings-panel" id="account-menu-panel" role="dialog" aria-label="实例与账户菜单" hidden>
+        <div class="settings-title">
+          <div class="settings-account">
+            <span class="avatar account-avatar" aria-hidden="true">BD</span>
+            <span>
+              <b id="menu-device-name">私有实例</b>
+              <small id="menu-auth-state">实例模式</small>
+            </span>
+          </div>
+          <button type="button" class="icon-btn" id="account-menu-close" aria-label="关闭账户菜单">
+            <svg aria-hidden="true"><use href="#i-close"/></svg>
+          </button>
+        </div>
+        <p class="settings-last-sync"><i id="menu-sync-dot"></i><span id="menu-sync-text">最近同步：--</span></p>
+        <div class="settings-links">
+          <button type="button" class="icon-label" data-governance-tab="connections">
+            <span>来源覆盖状态</span>
+            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+          <button type="button" class="icon-label" data-governance-tab="identity">
+            <span>身份确认队列</span>
+            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+          <button type="button" class="icon-label" data-governance-tab="notifications">
+            <span>个人提醒记录</span>
+            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+          <button type="button" class="icon-label" id="menu-auth-action">
+            <span>设备会话与配对</span>
+            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Area -->
+    <div class="product-main">
+      <!-- Topbar -->
+      <header class="product-topbar">
+        <div class="topbar-left">
+          <button type="button" class="topbar-back icon-label" id="evidence-back-btn" hidden>
+            <svg aria-hidden="true"><use href="#i-chevron-left"/></svg>
+            <span id="evidence-back-label">返回我的简报</span>
+          </button>
+          <div class="topbar-context" id="topbar-context">
+            <span class="topbar-icon assistant-icon" id="topbar-icon" aria-hidden="true">
+              <svg><use href="#i-brief-assistant"/></svg>
+            </span>
+            <h1 class="topbar-section" id="topbar-title">我的简报</h1>
+          </div>
+        </div>
+
+        <div class="topbar-tools">
+          <form class="desk-search" id="brief-search-form" role="search" aria-label="搜索简报事项">
+            <svg class="search-lead-icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input type="search" id="brief-search-input" placeholder="搜索联系人、项目或关键词" autocomplete="off" aria-label="搜索简报事项">
+            <button type="button" class="search-clear" id="brief-search-clear" aria-label="清空搜索" hidden>
+              <svg aria-hidden="true"><use href="#i-close"/></svg>
+            </button>
+            <button type="submit" class="search-submit" aria-label="执行搜索">
+              <svg aria-hidden="true"><use href="#i-arrow"/></svg>
+            </button>
+          </form>
+
+          <button type="button" class="topbar-pill icon-label" id="topbar-sync-btn" title="同步所有已授权来源">
+            <svg aria-hidden="true"><use href="#i-refresh"/></svg>
+            <span id="topbar-sync-label">最近同步: --</span>
+          </button>
+
+          <button type="button" class="topbar-pill icon-label" id="topbar-governance-btn" title="查看来源连接覆盖与跨渠道身份确认">
+            <svg aria-hidden="true"><use href="#i-shield"/></svg>
+            <span>连接与身份</span>
+            <b class="pill-badge" id="topbar-governance-count" hidden>0</b>
+          </button>
+
+          <button type="button" class="topbar-pill mobile-account-btn icon-label" id="mobile-auth-btn" title="设备会话与设置">
+            <svg aria-hidden="true"><use href="#i-sliders"/></svg>
+            <span>会话</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace Screens -->
+      <main class="desk-content" id="main-content" tabindex="-1">
+        <!-- Auth Gate Notice (shown when requireAuth=true and unauthenticated) -->
+        <section class="auth-gate" id="auth-gate" hidden aria-labelledby="auth-gate-title">
+          <div class="auth-gate-card">
+            <div class="auth-gate-brand">
+              <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="#brand-mark-monogram"/></svg>
+              <span>BriefDesk 私有实例</span>
+            </div>
+            <h2 id="auth-gate-title">连接已受鉴权保护的私有实例</h2>
+            <p id="auth-gate-subtitle">当前实例启用了设备会话鉴权。请输入一次性配对码换取设备会话，或填入已有设备会话 Token。</p>
+            <p class="auth-deeplink-hint" id="auth-deeplink-hint" hidden></p>
+
+            <div class="auth-mode-tabs" role="tablist" aria-label="鉴权方式">
+              <button type="button" role="tab" id="auth-tab-pairing" aria-selected="true" class="active">配对码接入</button>
+              <button type="button" role="tab" id="auth-tab-token" aria-selected="false">会话 Token</button>
+            </div>
+
+            <form id="pairing-exchange-form" class="auth-form">
+              <label for="pairing-code-input">一次性配对码</label>
+              <input id="pairing-code-input" type="text" placeholder="例如 BD-XXXXXXXX-XXXXXXXX-..." required autocomplete="off">
+              <label for="pairing-device-input">设备名称</label>
+              <input id="pairing-device-input" type="text" value="BriefDesk Web Console" placeholder="例如 Andy MacBook Web" required>
+              <button type="submit" class="btn-primary">换取设备会话并接入</button>
+            </form>
+
+            <form id="session-token-form" class="auth-form" hidden>
+              <label for="session-token-input">设备会话 Bearer Token</label>
+              <input id="session-token-input" type="password" placeholder="bds_..." required autocomplete="off">
+              <button type="submit" class="btn-primary">验证 Token 并进入</button>
+            </form>
+
+            <p class="auth-error-msg" id="auth-error-msg" role="alert" hidden></p>
+          </div>
+        </section>
+
+        <!-- Screen 1: 我的简报 -->
+        <section class="screen-panel" id="screen-brief" aria-labelledby="topbar-title">
+          <div class="brief-controls">
+            <div class="brief-group-switch" role="group" aria-label="简报分组">
+              <button type="button" data-group="person" aria-pressed="true" class="active">联系人</button>
+              <button type="button" data-group="event" aria-pressed="false">事件</button>
+              <button type="button" data-group="project" aria-pressed="false">项目</button>
+              <button type="button" data-group="company" aria-pressed="false">公司</button>
+            </div>
+            <div class="brief-status-tabs" role="group" aria-label="事项状态">
+              <button type="button" data-status="pending" aria-pressed="true" class="active">
+                <span>待处理</span>
+                <b id="count-pending">0</b>
+              </button>
+              <button type="button" data-status="completed" aria-pressed="false">
+                <span>已完成</span>
+                <b id="count-completed">0</b>
+              </button>
+            </div>
+          </div>
+
+          <div id="brief-error-banner" class="inline-alert inline-alert-error" role="alert" hidden>
+            <span id="brief-error-text"></span>
+            <button type="button" class="btn-secondary btn-sm" id="brief-retry-btn">重试</button>
+          </div>
+
+          <div class="brief-items" id="brief-list" aria-live="polite"></div>
+        </section>
+
+        <!-- Screen 2: 客户跟进 -->
+        <section class="screen-panel" id="screen-relationships" aria-label="客户跟进" hidden>
+          <div class="contact-layout" id="contact-layout">
+            <aside class="contact-list" id="contact-list" aria-label="联系人列表">
+              <div class="contact-list-label">
+                <span>联系人</span>
+                <b id="contact-list-count">0</b>
+              </div>
+              <div id="contact-rows"></div>
+            </aside>
+
+            <div class="contact-detail-wrap" id="contact-detail-wrap">
+              <div class="contact-detail" id="contact-detail">
+                <button type="button" class="mobile-step-back icon-label" id="contact-mobile-back" hidden>
+                  <svg aria-hidden="true"><use href="#i-chevron-left"/></svg>
+                  <span>返回联系人列表</span>
+                </button>
+                <div id="contact-detail-body"></div>
+              </div>
+              <aside class="followup-brief" id="contact-followup" aria-label="下一步建议"></aside>
+            </div>
+          </div>
+        </section>
+
+        <!-- Screen 3: 判断依据 -->
+        <section class="screen-panel" id="screen-evidence" aria-label="判断依据" hidden>
+          <div class="evidence-segment-bar" role="tablist" aria-label="判断依据视图切换">
+            <button type="button" role="tab" id="evidence-tab-summary" aria-selected="true" class="active" data-evidence-pane="summary">判断摘要</button>
+            <button type="button" role="tab" id="evidence-tab-sources" aria-selected="false" data-evidence-pane="sources">原文核对</button>
+          </div>
+
+          <div class="trace-layout" id="trace-layout" data-active-pane="summary">
+            <article class="trace-conclusion" id="trace-conclusion" aria-label="判断摘要与决定"></article>
+            <article class="trace-email" id="trace-sources" aria-label="授权原文与草稿">
+              <div id="trace-sources-body"></div>
+
+              <!-- AI / User Draft Drawer -->
+              <div class="draft-backdrop" id="draft-backdrop" hidden></div>
+              <aside class="draft-drawer" id="draft-drawer" role="dialog" aria-modal="true" aria-labelledby="draft-drawer-title" hidden>
+                <div class="draft-heading">
+                  <div>
+                    <span class="draft-title icon-label" id="draft-drawer-title">
+                      <svg aria-hidden="true"><use href="#i-spark"/></svg>
+                      <span>回复草稿</span>
+                    </span>
+                    <p class="draft-note">草稿仅保存在私有实例，核对后请回到原渠道发送。</p>
+                  </div>
+                  <button type="button" class="icon-btn" id="draft-close-btn" aria-label="关闭草稿面板">
+                    <svg aria-hidden="true"><use href="#i-close"/></svg>
+                  </button>
+                </div>
+
+                <div class="draft-toolbar">
+                  <button type="button" class="btn-secondary btn-sm icon-label" id="draft-generate-btn">
+                    <svg aria-hidden="true"><use href="#i-spark"/></svg>
+                    <span>生成建议草稿</span>
+                  </button>
+                  <span class="draft-sync-hint" id="draft-sync-hint"></span>
+                </div>
+
+                <textarea id="draft-textarea" class="draft-body" aria-label="回复草稿内容" placeholder="点击「生成建议草稿」或直接输入回复草稿..."></textarea>
+
+                <div class="draft-footer">
+                  <div class="draft-status-text" id="draft-status-text" role="status" aria-live="polite"></div>
+                  <div class="draft-footer-actions">
+                    <button type="button" class="btn-secondary btn-sm icon-label" id="draft-copy-btn">
+                      <svg aria-hidden="true"><use href="#i-copy"/></svg>
+                      <span id="draft-copy-label">复制</span>
+                    </button>
+                    <button type="button" class="btn-primary btn-sm" id="draft-save-btn">保存草稿</button>
+                  </div>
+                </div>
+              </aside>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Status Bar -->
+      <footer class="product-statusbar" id="product-statusbar">
+        <span id="statusbar-coverage">来源覆盖: 加载中</span>
+        <span class="product-statusbar-note" id="statusbar-sync">最近同步: --</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation (<680px) -->
+  <nav class="mobile-bottom-nav" aria-label="移动端主导航">
+    <button type="button" class="mobile-nav-btn active" id="mobile-nav-brief" data-nav="brief" aria-current="page">
+      <svg aria-hidden="true"><use href="#i-brief-assistant"/></svg>
+      <span>我的简报</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" id="mobile-nav-relationships" data-nav="relationships">
+      <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
+      <span>客户跟进</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" id="mobile-nav-governance" data-action="open-governance">
+      <svg aria-hidden="true"><use href="#i-shield"/></svg>
+      <span>连接确认</span>
+    </button>
+  </nav>
+
+  <!-- Governance Drawer: Connections Coverage, Identity Suggestions, Notifications & Sessions -->
+  <div class="drawer-backdrop" id="governance-backdrop" hidden></div>
+  <aside class="governance-drawer" id="governance-drawer" role="dialog" aria-modal="true" aria-labelledby="governance-title" hidden>
+    <div class="governance-header">
+      <div>
+        <h2 id="governance-title">来源连接与身份确认</h2>
+        <p class="governance-subtitle">核对各渠道覆盖完整度、确认跨渠道身份归并建议并追踪提醒投递</p>
+      </div>
+      <button type="button" class="icon-btn" id="governance-close-btn" aria-label="关闭来源与身份抽屉">
+        <svg aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </div>
+
+    <div class="governance-tabs" role="tablist" aria-label="治理面板切换">
+      <button type="button" role="tab" data-gov-tab="connections" aria-selected="true" class="active">
+        来源覆盖 <b id="gov-tab-conn-count">0</b>
+      </button>
+      <button type="button" role="tab" data-gov-tab="identity" aria-selected="false">
+        身份建议 <b id="gov-tab-id-count">0</b>
+      </button>
+      <button type="button" role="tab" data-gov-tab="notifications" aria-selected="false">
+        个人提醒 <b id="gov-tab-notif-count">0</b>
+      </button>
+    </div>
+
+    <div class="governance-body" id="governance-body"></div>
+  </aside>
+
+  <!-- Calendar Confirmation Modal -->
+  <div class="modal-backdrop" id="calendar-backdrop" hidden></div>
+  <div class="modal-dialog" id="calendar-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-modal-title" hidden>
+    <div class="modal-header">
+      <h3 id="calendar-modal-title">确认加入日历日程</h3>
+      <button type="button" class="icon-btn" id="calendar-close-btn" aria-label="取消加入日历">
+        <svg aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <form id="calendar-form" class="modal-form">
+      <label for="calendar-title-input">日程标题</label>
+      <input id="calendar-title-input" type="text" required>
+      <label for="calendar-datetime-input">计划跟进时间</label>
+      <input id="calendar-datetime-input" type="datetime-local" required>
+      <label for="calendar-tz-input">时区</label>
+      <input id="calendar-tz-input" type="text" required>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="calendar-cancel-btn">取消</button>
+        <button type="submit" class="btn-primary">确认并导出日程 (.ics)</button>
+      </div>
+    </form>
+  </div>
+
+  <script type="module" src="/ui/app.mjs"></script>
+</body>
+</html>

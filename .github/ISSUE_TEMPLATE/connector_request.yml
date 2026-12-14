@@ -1,0 +1,78 @@
+name: Channel Connector Request
+description: Propose a new read-only work or monitoring channel collector (e.g., Slack, DingTalk, Notion, GitHub/GitLab)
+title: "[Connector]: "
+labels:
+  - enhancement
+  - connector
+body:
+  - type: markdown
+    attributes:
+      value: |
+        BriefDesk collectors are **strictly read-only**, persist incremental cursors atomically, respect revocation boundaries, and emit R4/R5/R6 cross-channel identity attributes. Help us evaluate a new connector by filling out the details below.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platform / Channel
+      description: Select the platform you would like BriefDesk to support (or choose Other and specify below).
+      options:
+        - Slack
+        - DingTalk (钉钉)
+        - Notion
+        - GitHub
+        - GitLab
+        - Microsoft Teams
+        - Lark (International)
+        - Linear
+        - Jira / Confluence
+        - iCloud Mail / Fastmail (JMAP)
+        - Other (specify in details below)
+    validations:
+      required: true
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use Case & Scope
+      description: What content should be ingested (e.g., selected channels, PR review threads, database comments, email folders), and how does it connect with your other BriefDesk channels?
+      placeholder: "e.g., Read-only sync of selected Slack project channels and thread replies to merge with Outlook/Gmail client threads."
+    validations:
+      required: true
+
+  - type: textarea
+    id: api_docs
+    attributes:
+      label: Official Read-Only API Documentation Links
+      description: Link to the vendor's official REST/GraphQL/Event API docs covering read-only message or item retrieval.
+      placeholder: |
+        - https://api.slack.com/methods/conversations.history
+        - https://docs.github.com/en/rest/pulls
+    validations:
+      required: true
+
+  - type: textarea
+    id: auth_and_scopes
+    attributes:
+      label: Authentication Flow & Minimum Read-Only Scopes
+      description: Describe how authentication works (OAuth 2.0, Bot Token, Fine-Grained PAT, App Password, Enterprise Webhook/Sidecar) and the minimal read-only scopes required.
+      placeholder: "e.g., OAuth 2.0 with `channels:history`, `channels:read`, `users:read.email` (no write scopes)."
+    validations:
+      required: true
+
+  - type: textarea
+    id: sync_and_identity
+    attributes:
+      label: Incremental Sync & Cross-Channel Identity Attributes (Optional)
+      description: Does the API provide an incremental cursor (`cursor`, `since`, `deltaLink`, `historyId`, `seq`) and stable user identifiers (verified work email, user ID, tenant/org ID, display name) for R4/R5/R6 identity matching?
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Community Collaboration
+      options:
+        - label: I can provide anonymized sample API payloads / fixtures to help build offline tests.
+          required: false
+        - label: I am interested in submitting a Pull Request implementing this collector (see `CONTRIBUTING.md`).
+          required: false

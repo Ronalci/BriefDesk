@@ -1,0 +1,34 @@
+{
+  "chatdata": [
+    {
+      "seq": 1,
+      "msgid": "wc_demo_001",
+      "action": "send",
+      "from": "wm_demo_client",
+      "tolist": ["emp_demo_owner"],
+      "roomid": "wr_demo_project",
+      "msgtime": 1781236800000,
+      "msgtype": "text",
+      "text": {
+        "content": "请在本周五前确认最新报价条款。"
+      }
+    },
+    {
+      "seq": 2,
+      "msgid": "wc_demo_002",
+      "action": "send",
+      "from": "wm_demo_client",
+      "tolist": ["emp_demo_owner"],
+      "roomid": "wr_demo_project",
+      "msgtime": 1781236860000,
+      "msgtype": "file",
+      "file": {
+        "filename": "Demo_Valuation_Sheet.xlsx",
+        "fileext": "xlsx",
+        "filesize": 128000,
+        "md5sum": "demo0000000000000000000000000001",
+        "sdkfileid": "demo_sdk_file_001"
+      }
+    }
+  ]
+}

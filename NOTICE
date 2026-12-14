@@ -1,0 +1,38 @@
+BriefDesk
+Copyright 2026 Huijian / BriefDesk Contributors
+
+This product includes software developed by Huijian and the BriefDesk
+open-source contributors (https://briefdesk.huijianai.cn/).
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+------------------------------------------------------------------------
+Third-Party Runtime Dependencies & Optional Integrations
+------------------------------------------------------------------------
+
+BriefDesk installs the following third-party Node.js packages via npm
+at build/install time (each remains governed by its own license):
+
+- fastify (MIT License) — HTTP API and Web console server
+- imapflow (MIT License) — Read-only IMAP mailbox synchronization
+- @larksuiteoapi/node-sdk (MIT License) — Feishu / Lark Open API client
+
+Optional Model Providers (Not Bundled):
+BriefDesk can optionally connect over HTTP to user-configured local or
+remote model endpoints, including local Ollama instances, DeepSeek API,
+Anthropic Claude API, and OpenAI-compatible inference servers. None of
+these model weights, runtimes, or cloud services are distributed with
+this repository, and their use is governed by their respective terms.
+
+Proprietary WeCom MsgAudit SDK Notice (NOT Distributed):
+The sidecar under `sidecars/wecom-msgaudit/` provides an open-source
+bridge template and offline fixture harness. Proprietary Tencent WeCom
+Message Audit SDK binaries and headers (such as `libWeWorkFinanceSdk_C.so`
+and `WeWorkFinanceSdk_C.h`) are NOT included in or distributed by this
+repository. Operators enabling native WeCom Message Audit mode must
+obtain those files directly from Tencent WeCom and comply with Tencent's
+applicable license and enterprise compliance terms.

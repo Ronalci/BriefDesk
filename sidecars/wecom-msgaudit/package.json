@@ -1,0 +1,13 @@
+{
+  "name": "briefdesk-wecom-msgaudit-sidecar",
+  "version": "0.1.0",
+  "description": "Standalone zero-dependency Linux Sidecar for WeCom MsgAudit (Session Content Archive)",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/start.mjs"
+  }
+}

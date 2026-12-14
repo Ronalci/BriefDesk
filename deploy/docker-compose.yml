@@ -1,0 +1,112 @@
+# BriefDesk Linux x86-64 Deployment (API + Worker/Collector same-image separated processes)
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: briefdesk:0.1.0
+    platform: linux/amd64
+    command: ["node", "src/server/start.mjs"]
+    restart: unless-stopped
+    ports:
+      - "${BRIEFDESK_BIND_ADDR:-127.0.0.1}:${BRIEFDESK_PORT:-3456}:3456"
+    environment:
+      NODE_ENV: production
+      BRIEFDESK_HOST: "0.0.0.0"
+      BRIEFDESK_PORT: "3456"
+      BRIEFDESK_DATA_DIR: /var/lib/briefdesk/data
+      BRIEFDESK_DB_PATH: /var/lib/briefdesk/data/briefdesk.sqlite
+      BRIEFDESK_VAULT_DIR: /var/lib/briefdesk/data/vault
+      BRIEFDESK_KEY_FILE: /var/lib/briefdesk/keys/master.key
+      BRIEFDESK_REQUIRE_AUTH: "${BRIEFDESK_REQUIRE_AUTH:-true}"
+      BRIEFDESK_ADMIN_KEY: "${BRIEFDESK_ADMIN_KEY:-}"
+      BRIEFDESK_PROVIDER: "${BRIEFDESK_PROVIDER:-anthropic}"
+      BRIEFDESK_MODEL: "${BRIEFDESK_MODEL:-deepseek-flash}"
+      BRIEFDESK_REVIEW_PROVIDER: "${BRIEFDESK_REVIEW_PROVIDER:-anthropic}"
+      BRIEFDESK_REVIEW_MODEL: "${BRIEFDESK_REVIEW_MODEL:-deepseek-v4-pro}"
+      BRIEFDESK_BASE_URL: "${BRIEFDESK_BASE_URL:-}"
+      ANTHROPIC_BASE_URL: "${ANTHROPIC_BASE_URL:-https://api.deepseek.com/anthropic}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-}"
+    volumes:
+      - briefdesk_data:/var/lib/briefdesk/data
+      - briefdesk_keys:/var/lib/briefdesk/keys
+      - briefdesk_backups:/var/lib/briefdesk/backups
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3456/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  worker:
+    image: briefdesk:0.1.0
+    platform: linux/amd64
+    command: ["node", "src/server/worker-start.mjs"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      BRIEFDESK_DATA_DIR: /var/lib/briefdesk/data
+      BRIEFDESK_DB_PATH: /var/lib/briefdesk/data/briefdesk.sqlite
+      BRIEFDESK_VAULT_DIR: /var/lib/briefdesk/data/vault
+      BRIEFDESK_KEY_FILE: /var/lib/briefdesk/keys/master.key
+      BRIEFDESK_SYNC_INTERVAL_MS: "${BRIEFDESK_SYNC_INTERVAL_MS:-60000}"
+      BRIEFDESK_WORKER_POLL_MS: "${BRIEFDESK_WORKER_POLL_MS:-2000}"
+      BRIEFDESK_SCHEDULER_ENABLED: "${BRIEFDESK_SCHEDULER_ENABLED:-false}"
+      BRIEFDESK_SCHEDULER_INTERVAL_MS: "${BRIEFDESK_SCHEDULER_INTERVAL_MS:-60000}"
+      BRIEFDESK_INSTANCE_URL: "${BRIEFDESK_INSTANCE_URL:-http://127.0.0.1:3456}"
+      BRIEFDESK_FEISHU_NOTIFY_APP_ID: "${BRIEFDESK_FEISHU_NOTIFY_APP_ID:-}"
+      BRIEFDESK_FEISHU_NOTIFY_APP_SECRET: "${BRIEFDESK_FEISHU_NOTIFY_APP_SECRET:-}"
+      BRIEFDESK_FEISHU_NOTIFY_APPROVED_OPEN_IDS: "${BRIEFDESK_FEISHU_NOTIFY_APPROVED_OPEN_IDS:-}"
+      BRIEFDESK_NOTIFY_FEISHU_APP_ID: "${BRIEFDESK_NOTIFY_FEISHU_APP_ID:-${BRIEFDESK_FEISHU_NOTIFY_APP_ID:-}}"
+      BRIEFDESK_NOTIFY_FEISHU_APP_SECRET: "${BRIEFDESK_NOTIFY_FEISHU_APP_SECRET:-${BRIEFDESK_FEISHU_NOTIFY_APP_SECRET:-}}"
+      BRIEFDESK_NOTIFY_APPROVED_OPEN_IDS: "${BRIEFDESK_NOTIFY_APPROVED_OPEN_IDS:-${BRIEFDESK_FEISHU_NOTIFY_APPROVED_OPEN_IDS:-}}"
+      BRIEFDESK_NOTIFY_DEFAULT_OPEN_ID: "${BRIEFDESK_NOTIFY_DEFAULT_OPEN_ID:-}"
+      BRIEFDESK_NOTIFY_ALLOWED_SCOPES: "${BRIEFDESK_NOTIFY_ALLOWED_SCOPES:-}"
+      BRIEFDESK_NOTIFY_ALLOWED_CONNECTIONS: "${BRIEFDESK_NOTIFY_ALLOWED_CONNECTIONS:-}"
+      BRIEFDESK_NOTIFY_FEISHU_API_ORIGIN: "${BRIEFDESK_NOTIFY_FEISHU_API_ORIGIN:-}"
+      BRIEFDESK_PROVIDER: "${BRIEFDESK_PROVIDER:-anthropic}"
+      BRIEFDESK_MODEL: "${BRIEFDESK_MODEL:-deepseek-flash}"
+      BRIEFDESK_REVIEW_PROVIDER: "${BRIEFDESK_REVIEW_PROVIDER:-anthropic}"
+      BRIEFDESK_REVIEW_MODEL: "${BRIEFDESK_REVIEW_MODEL:-deepseek-v4-pro}"
+      BRIEFDESK_BASE_URL: "${BRIEFDESK_BASE_URL:-}"
+      ANTHROPIC_BASE_URL: "${ANTHROPIC_BASE_URL:-https://api.deepseek.com/anthropic}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-}"
+    volumes:
+      - briefdesk_data:/var/lib/briefdesk/data
+      - briefdesk_keys:/var/lib/briefdesk/keys
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "import('node:sqlite').then(({DatabaseSync})=>{const d=new DatabaseSync(process.env.BRIEFDESK_DB_PATH);const r=d.prepare('PRAGMA journal_mode').get();d.close();process.exit(r?0:1);}).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  briefdesk_data:
+  briefdesk_keys:
+  briefdesk_backups:
