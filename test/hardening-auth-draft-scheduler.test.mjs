@@ -989,6 +989,9 @@ test('P0-7 & P1-11: worker publishes job+work_item+judgment_run in ONE atomic tr
     true,
   );
 
+  assert.equal(resolveSchedulerActivation({ BRIEFDESK_SCHEDULER_ENABLED: 'true' }).schedulerActive, true);
+  assert.equal(resolveSchedulerActivation({}).schedulerActive, false);
+
   // 5b. P0-7 atomic worker transaction rollback on simulated mid-publish crash
   await withTempDir(async (dir) => {
     const dbPath = join(dir, 'worker-atomic.sqlite');

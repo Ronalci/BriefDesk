@@ -214,6 +214,57 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /api/v1/mail-connections:
+    post:
+      tags: [Connections & Sync]
+      operationId: createMailConnection
+      summary: Create a mailbox connection with encrypted credentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [driver, displayName, credential]
+              properties:
+                driver: { type: string, enum: [msgraph, gmail, imap] }
+                displayName: { type: string, maxLength: 120 }
+                scopes:
+                  type: array
+                  description: Folder IDs, IMAP folder paths, or Gmail label IDs. Defaults to the inbox.
+                  minItems: 1
+                  maxItems: 20
+                  items: { type: string, maxLength: 200 }
+                credential:
+                  type: object
+                  description: OAuth access token or refresh credentials for M365 and Gmail. TLS connection parameters and app password for IMAP.
+                  properties:
+                    accessToken: { type: string, writeOnly: true }
+                    refreshToken: { type: string, writeOnly: true }
+                    clientId: { type: string }
+                    clientSecret: { type: string, writeOnly: true }
+                    tenantId: { type: string }
+                    host: { type: string }
+                    port: { type: integer, default: 993 }
+                    user: { type: string }
+                    pass: { type: string, writeOnly: true }
+      responses:
+        '201':
+          description: Connection created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, connection]
+                properties:
+                  ok: { type: boolean, const: true }
+                  connection:
+                    $ref: '#/components/schemas/ConnectionStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /api/v1/connections:
     get:
       tags: [Connections & Sync]
@@ -444,7 +495,7 @@ paths:
     get:
       tags: [Brief & Work Items]
       operationId: getBrief
-      summary: Query brief work items with optional grouping, status filter, and search
+      summary: Query brief work items and today's meetings from enabled Microsoft 365 calendars
       parameters:
         - name: groupBy
           in: query
@@ -469,7 +520,7 @@ paths:
             type: string
       responses:
         '200':
-          description: Brief items, optional groups, and status counts
+          description: Brief items, optional groups, status counts and optional calendar coverage
           content:
             application/json:
               schema:
@@ -1377,6 +1428,60 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/brief-runs:
+    get:
+      tags: [Notifications]
+      summary: List scheduled daily brief records
+      description: Returns generation, source coverage at generation time, and the current Feishu delivery status. Older delivery records may lack a generation and coverage snapshot.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+      responses:
+        '200':
+          description: Most recent daily brief records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, runs]
+                properties:
+                  ok: { type: boolean }
+                  runs:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, ruleId, dateKey, timezone, recordedAt, generationStatus, coverage, delivery]
+                      properties:
+                        id: { type: string }
+                        ruleId: { type: string }
+                        dateKey: { type: string, format: date }
+                        timezone: { type: [string, 'null'] }
+                        recordedAt: { type: string, format: date-time }
+                        generationStatus: { enum: [generated, failed, unrecorded] }
+                        coverage:
+                          type: [object, 'null']
+                          properties:
+                            sourceCount: { type: integer }
+                            gaps:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  connectionId: { type: string }
+                                  channel: { type: string }
+                                  reason: { type: string }
+                                  lastSyncedAt: { type: [string, 'null'], format: date-time }
+                        delivery:
+                          type: object
+                          properties:
+                            status: { enum: [delivered, pending, failed, unknown, blocked, not_attempted] }
+                            attempts: { type: integer }
+                            updatedAt: { type: [string, 'null'], format: date-time }
+                            reason: { type: [string, 'null'] }
+        '401':
+          description: Authentication required
+
   /api/v1/notifications:
     get:
       tags: [Notifications]
@@ -1904,6 +2009,35 @@ components:
           items:
             $ref: '#/components/schemas/CredentialMetadata'
 
+        mail:
+          $ref: '#/components/schemas/MailConnectionStatus'
+
+    MailConnectionStatus:
+      type: object
+      required: [driver, scopeKind, syncStatus, coverageStatus, scopes, lastAttemptAt, lastSuccessAt]
+      properties:
+        driver: { type: string, enum: [msgraph, gmail, imap] }
+        scopeKind: { type: string, enum: [folder, label] }
+        syncStatus:
+          type: string
+          enum: [pending, syncing, synced, attention, paused, revoked, credential_missing, disabled]
+        coverageStatus: { type: string, enum: [pending, complete, partial, gap, disabled] }
+        lastAttemptAt: { type: [string, 'null'], format: date-time }
+        lastSuccessAt: { type: [string, 'null'], format: date-time }
+        scopes:
+          type: array
+          items:
+            type: object
+            required: [key, status, issues, unparsedMessages, updatedAt]
+            properties:
+              key: { type: string }
+              status: { type: string, enum: [pending, complete, partial, gap] }
+              issues:
+                type: array
+                items: { type: string }
+              unparsedMessages: { type: integer, minimum: 0 }
+              updatedAt: { type: [string, 'null'], format: date-time }
+
     ConnectionsListResponse:
       type: object
       required: [ok, connections]
@@ -1932,6 +2066,14 @@ components:
           default: active
         scope:
           type: object
+          properties:
+            calendar:
+              type: object
+              description: Enable optional read-only Microsoft Graph calendarView sync for the connection's default calendar.
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                timezone: { type: string, default: Asia/Shanghai, description: IANA timezone used to determine today }
           additionalProperties: true
         credential:
           type: [object, string, 'null']
@@ -2233,6 +2375,44 @@ components:
           type: string
           enum: [all, pending, completed, published, pending_verification, stale, muted]
         q: { type: string }
+        calendar:
+          type: object
+          required: [sources, meetings]
+          properties:
+            sources:
+              type: array
+              items:
+                type: object
+                properties:
+                  connectionId: { type: string }
+                  name: { type: string }
+                  dateKey: { type: string, format: date }
+                  timezone: { type: string }
+                  status: { enum: [pending, complete, gap] }
+                  syncedAt: { type: [string, 'null'], format: date-time }
+                  reason: { type: [string, 'null'] }
+            meetings:
+              type: array
+              items:
+                type: object
+                required: [id, subject, startsAt, endsAt, timezone, allDay, followUps]
+                properties:
+                  id: { type: string }
+                  subject: { type: string }
+                  startsAt: { type: string, format: date-time }
+                  endsAt: { type: string, format: date-time }
+                  timezone: { type: string }
+                  allDay: { type: boolean }
+                  webUrl: { type: [string, 'null'] }
+                  followUps:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, reason]
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        reason: { const: subject_and_sender }
 
     HydratedEvidence:
       type: object

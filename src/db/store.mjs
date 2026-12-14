@@ -3400,6 +3400,7 @@ export function createStore({
     allowOutsideDedupeWindow = false,
     inFlightTimeoutMs = 60_000,
     claim = false,
+    onClaim = null,
     nowMs = Date.now(),
   }) {
     const normKey = String(idempotencyKey || '').trim();
@@ -3478,6 +3479,7 @@ export function createStore({
               record: mapNotificationRow(refreshed),
             };
           }
+          onClaim?.();
           return {
             created: false,
             idempotentReplay: false,
@@ -3527,6 +3529,7 @@ export function createStore({
       );
 
       const inserted = db.prepare(`SELECT * FROM notification_delivery WHERE id = ?`).get(id);
+      if (claim) onClaim?.();
       return {
         created: true,
         idempotentReplay: false,

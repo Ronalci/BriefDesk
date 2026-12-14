@@ -64,6 +64,24 @@ export function initSchema(db) {
       PRIMARY KEY (connection_id, scope_key)
     );
 
+    CREATE TABLE IF NOT EXISTS mail_sync_activity (
+      connection_id TEXT PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+      owner TEXT,
+      lease_until INTEGER,
+      attempted_at TEXT NOT NULL,
+      succeeded_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS msgraph_calendar_window (
+      connection_id TEXT PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
+      access_key TEXT NOT NULL,
+      date_key TEXT NOT NULL,
+      synced_at TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('complete', 'gap')),
+      reason TEXT,
+      meetings_json TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS credential (
       id TEXT PRIMARY KEY,
       connection_id TEXT NOT NULL REFERENCES connection(id) ON DELETE CASCADE,

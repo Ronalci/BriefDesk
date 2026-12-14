@@ -459,7 +459,7 @@ test('Feishu personal notifier: approved open_id DM, scope filtering, determinis
   });
 });
 
-test('Web client UI console: static assets, UI standard tokens & 4 breakpoints, 3-screen contract, drafts, decisions, connections & identity confirmation', async () => {
+test('Web client UI console: static assets, responsive workspace, account menu, drafts, decisions, connections & identity confirmation', async () => {
   // Verify browser ESM module syntax via node --check
   await execFileAsync('node', ['--check', join(REPO_ROOT, 'src/server/ui/app.mjs')]);
 
@@ -474,7 +474,7 @@ test('Web client UI console: static assets, UI standard tokens & 4 breakpoints, 
     });
 
     try {
-      // 1. HTML entry returns 200 with three-screen structure, brand mark, governance & draft panels
+      // 1. HTML entry returns 200 with the core screens, account workspace and draft panel
       const htmlRes = await app.inject({ method: 'GET', url: '/' });
       assert.equal(htmlRes.statusCode, 200);
       assert.match(htmlRes.headers['content-type'], /text\/html/);
@@ -494,10 +494,14 @@ test('Web client UI console: static assets, UI standard tokens & 4 breakpoints, 
         '回复草稿',
         '保存草稿',
         '复制',
-        '来源连接与身份确认',
+        '来源与同步',
+        '添加邮箱',
+        'screen-governance',
       ]) {
         assert.ok(htmlRes.body.includes(expectedText), `Expected HTML to contain: ${expectedText}`);
       }
+      assert.equal(htmlRes.body.includes('governance-drawer'), false);
+      assert.equal(htmlRes.body.includes('topbar-governance-btn'), false);
 
       // 2. CSS returns 200 with UI Standard color palette tokens and all 4 responsive breakpoints
       const cssRes = await app.inject({ method: 'GET', url: '/ui/styles.css' });
@@ -543,6 +547,14 @@ test('Web client UI console: static assets, UI standard tokens & 4 breakpoints, 
       assert.ok(jsRes.body.includes('返回我的简报'));
       assert.ok(jsRes.body.includes('返回客户跟进'));
       assert.ok(jsRes.body.includes('已复制'));
+      assert.ok(jsRes.body.includes('workspaceMode'));
+      assert.ok(jsRes.body.includes('isFirstRun'));
+      assert.ok(htmlRes.body.includes('先连接你的信息来源'));
+      assert.ok(htmlRes.body.includes('样例模式'));
+
+      const healthRes = await app.inject({ method: 'GET', url: '/api/v1/health' });
+      assert.equal(healthRes.json().workspaceMode, 'workspace');
+      assert.equal(healthRes.json().sampleData, false);
 
       for (const assetPath of ['/favicon.svg', '/ui/paperclip-b-mark.svg', '/ui/paperclip-b-avatar.svg', '/ui/jian.svg']) {
         const assetRes = await app.inject({ method: 'GET', url: assetPath });

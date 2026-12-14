@@ -69,12 +69,6 @@
           <span class="nav-short" aria-hidden="true">跟进</span>
           <b id="nav-people-count">0</b>
         </button>
-        <button type="button" class="desk-nav icon-label" id="nav-governance" data-action="open-governance" title="来源连接与身份确认">
-          <svg aria-hidden="true"><use href="#i-shield"/></svg>
-          <span class="nav-full">来源与身份</span>
-          <span class="nav-short" aria-hidden="true">连接</span>
-          <b id="nav-governance-badge" hidden>0</b>
-        </button>
       </nav>
 
       <div class="sidebar-spacer"></div>
@@ -85,53 +79,56 @@
           <b id="account-device-label">私有实例</b>
           <small class="account-sync"><i id="sync-dot"></i><span id="sidebar-sync-text">已就绪</span></small>
         </span>
+        <b class="account-alert-count" id="account-alert-count" hidden>0</b>
         <svg aria-hidden="true"><use href="#i-sliders"/></svg>
       </button>
-
-      <!-- Account Menu Popover -->
-      <div class="account-settings-panel" id="account-menu-panel" role="dialog" aria-label="实例与账户菜单" hidden>
-        <div class="settings-title">
-          <div class="settings-account">
-            <span class="avatar account-avatar" aria-hidden="true">BD</span>
-            <span>
-              <b id="menu-device-name">私有实例</b>
-              <small id="menu-auth-state">实例模式</small>
-            </span>
-          </div>
-          <button type="button" class="icon-btn" id="account-menu-close" aria-label="关闭账户菜单">
-            <svg aria-hidden="true"><use href="#i-close"/></svg>
-          </button>
-        </div>
-        <p class="settings-last-sync"><i id="menu-sync-dot"></i><span id="menu-sync-text">最近同步：--</span></p>
-        <div class="settings-links">
-          <button type="button" class="icon-label" data-governance-tab="connections">
-            <span>来源覆盖状态</span>
-            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
-          </button>
-          <button type="button" class="icon-label" data-governance-tab="identity">
-            <span>身份确认队列</span>
-            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
-          </button>
-          <button type="button" class="icon-label" data-governance-tab="notifications">
-            <span>个人提醒记录</span>
-            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
-          </button>
-          <button type="button" class="icon-label" id="menu-auth-action">
-            <span>设备会话与配对</span>
-            <svg aria-hidden="true"><use href="#i-chevron"/></svg>
-          </button>
-        </div>
-      </div>
     </aside>
+
+    <!-- Account menu is global so it stays above workspace content on every breakpoint. -->
+    <div class="account-settings-panel" id="account-menu-panel" role="dialog" aria-label="实例与账户菜单" hidden>
+      <div class="settings-title">
+        <div class="settings-account">
+          <span class="avatar account-avatar" aria-hidden="true">BD</span>
+          <span>
+            <b id="menu-device-name">私有实例</b>
+            <small id="menu-auth-state">实例模式</small>
+          </span>
+        </div>
+        <button type="button" class="icon-btn" id="account-menu-close" aria-label="关闭账户菜单">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <p class="settings-last-sync"><i id="menu-sync-dot"></i><span id="menu-sync-text">最近同步：--</span></p>
+      <div class="settings-links">
+        <button type="button" data-governance-tab="connections">
+          <span>来源与同步</span>
+          <b class="settings-link-count" id="menu-connections-badge" hidden>0</b>
+          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <button type="button" data-governance-tab="identity">
+          <span>身份确认</span>
+          <b class="settings-link-count" id="menu-identity-badge" hidden>0</b>
+          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <button type="button" data-governance-tab="notifications">
+          <span>简报与提醒</span>
+          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <button type="button" id="menu-auth-action">
+          <span>设备会话与配对</span>
+          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+      </div>
+    </div>
 
     <!-- Main Workspace Area -->
     <div class="product-main">
       <!-- Topbar -->
       <header class="product-topbar">
         <div class="topbar-left">
-          <button type="button" class="topbar-back icon-label" id="evidence-back-btn" hidden>
+          <button type="button" class="topbar-back icon-label" id="evidence-back-btn" aria-label="返回我的简报" hidden>
             <svg aria-hidden="true"><use href="#i-chevron-left"/></svg>
-            <span id="evidence-back-label">返回我的简报</span>
+            <span id="evidence-back-label">我的简报</span>
           </button>
           <div class="topbar-context" id="topbar-context">
             <span class="topbar-icon assistant-icon" id="topbar-icon" aria-hidden="true">
@@ -158,15 +155,9 @@
             <span id="topbar-sync-label">最近同步: --</span>
           </button>
 
-          <button type="button" class="topbar-pill icon-label" id="topbar-governance-btn" title="查看来源连接覆盖与跨渠道身份确认">
-            <svg aria-hidden="true"><use href="#i-shield"/></svg>
-            <span>连接与身份</span>
-            <b class="pill-badge" id="topbar-governance-count" hidden>0</b>
-          </button>
-
-          <button type="button" class="topbar-pill mobile-account-btn icon-label" id="mobile-auth-btn" title="设备会话与设置">
+          <button type="button" class="topbar-pill mobile-account-btn icon-label" id="mobile-auth-btn" title="设备会话与设置" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel">
             <svg aria-hidden="true"><use href="#i-sliders"/></svg>
-            <span>会话</span>
+            <span>账户</span>
           </button>
         </div>
       </header>
@@ -209,6 +200,56 @@
 
         <!-- Screen 1: 我的简报 -->
         <section class="screen-panel" id="screen-brief" aria-labelledby="topbar-title">
+          <section class="workspace-onboarding" id="workspace-onboarding" aria-labelledby="workspace-onboarding-title" hidden>
+            <div class="onboarding-heading">
+              <span class="onboarding-mark" aria-hidden="true">
+                <svg class="brand-mark" viewBox="0 0 32 32"><use href="#brand-mark-monogram"/></svg>
+              </span>
+              <span class="onboarding-eyebrow">开始使用 BriefDesk</span>
+              <h2 id="workspace-onboarding-title">先连接你的信息来源</h2>
+              <p>BriefDesk 会把你授权的邮件、群聊和公开信源整理成可追溯的每日简报。</p>
+            </div>
+            <div class="onboarding-options" aria-label="选择使用方式">
+              <article class="onboarding-option is-primary">
+                <span class="onboarding-option-index">01</span>
+                <div>
+                  <h3>创建我的工作区</h3>
+                  <p>从空白实例开始。先添加邮箱，再配置其他来源。</p>
+                </div>
+                <button type="button" class="btn-primary btn-sm" id="onboarding-connect-btn">添加第一个邮箱</button>
+              </article>
+              <article class="onboarding-option" id="sample-mode-option" hidden>
+                <span class="onboarding-option-index">02</span>
+                <div>
+                  <h3>先看看样例</h3>
+                  <p>使用虚构人物和内容体验简报、引用与来源覆盖。</p>
+                </div>
+                <a class="btn-secondary btn-sm" href="http://127.0.0.1:3457/" target="_blank" rel="noopener noreferrer">打开样例演示</a>
+              </article>
+            </div>
+            <p class="onboarding-note">连接凭证保存在当前私有实例中。同步完成后，这里才会生成你的真实事项。</p>
+          </section>
+          <section class="sample-mode-banner" id="sample-mode-banner" aria-label="样例模式" hidden>
+            <div>
+              <span class="sample-mode-badge">样例模式</span>
+              <p>以下人物、公司和事项均为虚构内容，用于体验产品。</p>
+            </div>
+            <div class="sample-mode-actions">
+              <button type="button" class="btn-secondary btn-sm" id="sample-connect-btn">连接我的来源</button>
+              <a class="sample-workspace-link" id="sample-workspace-link" href="http://127.0.0.1:3456/">进入我的工作区 <span aria-hidden="true">→</span></a>
+            </div>
+          </section>
+          <button type="button" class="brief-run-link" id="brief-run-link" hidden>
+            <span class="brief-run-main">
+              <span class="brief-run-eyebrow">今日决策简报</span>
+              <strong id="brief-run-title">我的简报</strong>
+              <span class="brief-run-context" id="brief-run-label"></span>
+            </span>
+            <span class="brief-run-action icon-label">
+              <span>查看记录</span>
+              <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+            </span>
+          </button>
           <div class="brief-controls">
             <div class="brief-group-switch" role="group" aria-label="简报分组">
               <button type="button" data-group="person" aria-pressed="true" class="active">联系人</button>
@@ -234,6 +275,10 @@
           </div>
 
           <div class="brief-items" id="brief-list" aria-live="polite"></div>
+          <section class="brief-calendar" id="brief-calendar" aria-labelledby="brief-calendar-title" hidden>
+            <h2 id="brief-calendar-title">今日会议</h2>
+            <div id="brief-calendar-content"></div>
+          </section>
         </section>
 
         <!-- Screen 2: 客户跟进 -->
@@ -258,6 +303,72 @@
               <aside class="followup-brief" id="contact-followup" aria-label="下一步建议"></aside>
             </div>
           </div>
+        </section>
+
+        <!-- Account workspace: sources, identity review and delivery records -->
+        <section class="screen-panel governance-screen" id="screen-governance" aria-labelledby="topbar-title" hidden>
+          <div class="governance-tabs" role="tablist" aria-label="账户数据切换">
+            <button type="button" role="tab" data-gov-tab="connections" aria-selected="true" class="active">
+              来源 <b id="gov-tab-conn-count">0</b>
+            </button>
+            <button type="button" role="tab" data-gov-tab="identity" aria-selected="false">
+              身份 <b id="gov-tab-id-count">0</b>
+            </button>
+            <button type="button" role="tab" data-gov-tab="notifications" aria-selected="false">
+              简报 <b id="gov-tab-notif-count">0</b>
+            </button>
+          </div>
+
+          <div class="mail-connection-form-panel" id="mail-connection-form-panel" hidden>
+            <form id="mail-connection-form" autocomplete="off">
+              <div class="mail-form-heading">
+                <div>
+                  <h3>添加邮箱</h3>
+                  <p>凭证只会加密保存在当前实例。</p>
+                </div>
+                <button type="button" class="btn-ghost btn-sm" id="mail-form-cancel">取消</button>
+              </div>
+              <div class="mail-form-grid">
+                <label>邮箱服务
+                  <select name="driver" id="mail-driver">
+                    <option value="msgraph">Microsoft 365 / Outlook</option>
+                    <option value="gmail">Gmail / Google Workspace</option>
+                    <option value="imap">通用 IMAP</option>
+                  </select>
+                </label>
+                <label>连接名称 <input name="displayName" required maxlength="120" placeholder="例如 工作邮箱"></label>
+                <label class="mail-form-wide"><span id="mail-scope-label">文件夹 ID</span>
+                  <input name="scopes" id="mail-scopes" aria-describedby="mail-scope-hint">
+                </label>
+                <p class="gov-meta mail-form-wide" id="mail-scope-hint"></p>
+              </div>
+              <fieldset id="mail-oauth-fields">
+                <legend>OAuth 凭证</legend>
+                <p class="gov-meta">填写已授权的访问令牌，或用于续期的刷新令牌与应用凭证。</p>
+                <div class="mail-form-grid">
+                  <label>访问令牌 <input name="accessToken" type="password" data-mail-secret autocomplete="new-password"></label>
+                  <label>刷新令牌 <input name="refreshToken" type="password" data-mail-secret autocomplete="new-password"></label>
+                  <label>应用客户端 ID <input name="clientId"></label>
+                  <label>应用客户端密钥 <input name="clientSecret" type="password" data-mail-secret autocomplete="new-password"></label>
+                  <label class="mail-form-wide" id="mail-tenant-label">Microsoft 租户 ID（可选） <input name="tenantId"></label>
+                </div>
+              </fieldset>
+              <fieldset id="mail-imap-fields" hidden disabled>
+                <legend>IMAP 凭证</legend>
+                <div class="mail-form-grid">
+                  <label>IMAP 服务器 <input name="host" placeholder="imap.example.com" required></label>
+                  <label>TLS 端口 <input name="port" type="number" value="993" min="1" max="65535" required></label>
+                  <label>邮箱账号 <input name="user" required></label>
+                  <label>应用密码 / 授权码 <input name="pass" type="password" data-mail-secret autocomplete="new-password" required></label>
+                </div>
+              </fieldset>
+              <p class="gov-meta" id="mail-form-error" role="alert" hidden></p>
+              <div class="gov-actions">
+                <button type="submit" class="btn-primary btn-sm" id="mail-form-submit">保存连接</button>
+              </div>
+            </form>
+          </div>
+          <div class="governance-body" id="governance-body"></div>
         </section>
 
         <!-- Screen 3: 判断依据 -->
@@ -332,39 +443,7 @@
       <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
       <span>客户跟进</span>
     </button>
-    <button type="button" class="mobile-nav-btn" id="mobile-nav-governance" data-action="open-governance">
-      <svg aria-hidden="true"><use href="#i-shield"/></svg>
-      <span>连接确认</span>
-    </button>
   </nav>
-
-  <!-- Governance Drawer: Connections Coverage, Identity Suggestions, Notifications & Sessions -->
-  <div class="drawer-backdrop" id="governance-backdrop" hidden></div>
-  <aside class="governance-drawer" id="governance-drawer" role="dialog" aria-modal="true" aria-labelledby="governance-title" hidden>
-    <div class="governance-header">
-      <div>
-        <h2 id="governance-title">来源连接与身份确认</h2>
-        <p class="governance-subtitle">核对各渠道覆盖完整度、确认跨渠道身份归并建议并追踪提醒投递</p>
-      </div>
-      <button type="button" class="icon-btn" id="governance-close-btn" aria-label="关闭来源与身份抽屉">
-        <svg aria-hidden="true"><use href="#i-close"/></svg>
-      </button>
-    </div>
-
-    <div class="governance-tabs" role="tablist" aria-label="治理面板切换">
-      <button type="button" role="tab" data-gov-tab="connections" aria-selected="true" class="active">
-        来源覆盖 <b id="gov-tab-conn-count">0</b>
-      </button>
-      <button type="button" role="tab" data-gov-tab="identity" aria-selected="false">
-        身份建议 <b id="gov-tab-id-count">0</b>
-      </button>
-      <button type="button" role="tab" data-gov-tab="notifications" aria-selected="false">
-        个人提醒 <b id="gov-tab-notif-count">0</b>
-      </button>
-    </div>
-
-    <div class="governance-body" id="governance-body"></div>
-  </aside>
 
   <!-- Calendar Confirmation Modal -->
   <div class="modal-backdrop" id="calendar-backdrop" hidden></div>

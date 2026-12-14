@@ -24,9 +24,7 @@ export function resolveSchedulerActivation(env = process.env) {
   );
   const schedulerExplicitlyDisabled = EXPLICIT_DISABLE_VALUES.has(raw);
   const schedulerRequested = EXPLICIT_ENABLE_VALUES.has(raw);
-  const schedulerActive = schedulerExplicitlyDisabled
-    ? false
-    : Boolean((schedulerRequested || hasNotifierCreds) && hasNotifierCreds);
+  const schedulerActive = !schedulerExplicitlyDisabled && (schedulerRequested || hasNotifierCreds);
 
   return {
     hasNotifierCreds,
@@ -135,12 +133,13 @@ export function startWorkerDaemon() {
   }
 
   async function tickScheduler() {
-    if (stopping || !schedulerActive || !notifier) return;
+    if (stopping || !schedulerActive) return;
     try {
       const report = await runNotificationSchedule({ store, notifier, now: () => Date.now() });
-      if (report.digestsSent.length > 0 || report.remindersSent.length > 0 || report.errors.length > 0) {
+      const errors = report.errors.filter(({ error }) => error !== 'notifier_not_configured');
+      if (report.digestsSent.length > 0 || report.remindersSent.length > 0 || errors.length > 0) {
         console.log(
-          `[scheduler] rules=${report.evaluatedRules} digests=${report.digestsSent.length} reminders=${report.remindersSent.length} errors=${report.errors.length}`,
+          `[scheduler] rules=${report.evaluatedRules} digests=${report.digestsSent.length} reminders=${report.remindersSent.length} errors=${errors.length}`,
         );
       }
     } catch (error) {
@@ -191,7 +190,7 @@ export function startWorkerDaemon() {
     `BriefDesk Worker/Collector 已启动 (workerId=${workerId}, provider=${provider.name}, syncIntervalMs=${syncIntervalMs}, scheduler=${schedulerActive ? `on(${schedulerIntervalMs}ms)` : 'off'})`,
   );
   if (schedulerRequested && !notifier) {
-    console.warn('[scheduler] BRIEFDESK_SCHEDULER_ENABLED 已开启，但未配置飞书通知凭证，通知调度保持安全空转。');
+    console.warn('[scheduler] BRIEFDESK_SCHEDULER_ENABLED 已开启，但未配置飞书通知凭证，本地生成简报记录，飞书投递暂不可用。');
   }
   activeTickPromise = tickWorker();
   if (schedulerActive) {

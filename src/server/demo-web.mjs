@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStore } from '../db/store.mjs';
+import { syncMsGraphCalendar } from '../collectors/msgraph-calendar.mjs';
 import { createProvider } from '../model/provider.mjs';
-import { listNotificationRules, upsertNotificationRule } from '../notify/scheduler.mjs';
+import { createFeishuNotifier } from '../notify/feishu-notifier.mjs';
+import { listNotificationRules, runNotificationSchedule, upsertNotificationRule } from '../notify/scheduler.mjs';
 import { buildApp } from './app.mjs';
 import { processNextJob } from './worker.mjs';
 
@@ -67,7 +69,7 @@ function formatHostForUrl(host) {
   return clean;
 }
 
-function buildScenarioPayloads() {
+function buildScenarioPayloads({ seedDate }) {
   return [
     {
       dedupeKey: 'demo:judge:cobalt',
@@ -205,7 +207,7 @@ function buildScenarioPayloads() {
               version: 1,
               channel: 'email',
               sender: 'Colette Lin',
-              date: '2026-06-05',
+              date: seedDate,
               facts: ['Colette 再次邮件催促本周发出修订版条款清单以便董事会审阅'],
               requests: ['Please send the revised term sheet this week so the board can review it.'],
               conditions: [],
@@ -297,7 +299,7 @@ function buildScenarioPayloads() {
               version: 1,
               channel: 'email',
               sender: 'Jean Park',
-              date: '2026-06-05',
+              date: seedDate,
               facts: ['尽调报告提出 3 项待确认事项：前五大客户集中度与续约、股权与期权池比例、外包软件知识产权转让'],
               requests: [
                 '补充主要客户合同到期时间与近两年续约情况',
@@ -400,7 +402,7 @@ function buildScenarioPayloads() {
               version: 1,
               channel: 'public',
               sender: 'NEVERDIA IR 官网公告',
-              date: '2026-06-05',
+              date: seedDate,
               facts: ['NEVERDIA 官网预告上半年营业收入同比增长 8%–12%（为营收增速口径，非净利润）'],
               requests: [],
               conditions: [],
@@ -460,8 +462,15 @@ export async function seedDemoWorkspace(store) {
     throw new Error('store is required');
   }
 
-  const seedTimeMs = Date.parse('2026-06-05T09:15:00+08:00');
+  const seedTimeMs = Date.now();
   const seedIso = new Date(seedTimeMs).toISOString();
+  const seedDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(seedTimeMs);
+  const minutesBefore = (minutes) => new Date(seedTimeMs - minutes * 60_000).toISOString();
 
   // 1. Seed organizations (idempotent)
   const upsertOrg = store.db.prepare(
@@ -481,14 +490,18 @@ export async function seedDemoWorkspace(store) {
     JSON.stringify(['澄湾', 'Chengwan']),
   );
 
-  // 2. Seed 4 realistic connections
+  // 2. Seed six sample connections
   const demoConnections = [
     {
       id: 'conn_demo_outlook',
       channel: 'email',
       tenantKey: 'demo-corp',
       displayName: 'Outlook 企业邮箱',
-      scope: { folders: ['INBOX'], lookbackDays: 14, note: '仅同步收件箱（不含已发送文件夹）' },
+      scope: {
+        provider: 'msgraph', folders: ['INBOX'], lookbackDays: 14,
+        note: '仅同步收件箱（不含已发送文件夹）', calendar: { enabled: true, timezone: 'Asia/Shanghai' },
+      },
+      credential: { kind: 'msgraph_oauth', accessToken: 'offline-demo-calendar' },
       status: 'active',
     },
     {
@@ -515,10 +528,31 @@ export async function seedDemoWorkspace(store) {
       scope: { feeds: ['NEVERDIA IR', '巨潮资讯', 'Reuters', 'Bloomberg'] },
       status: 'active',
     },
+    {
+      id: 'conn_demo_gmail',
+      channel: 'gmail',
+      displayName: 'Gmail 演示邮箱',
+      scope: { provider: 'gmail', labelIds: ['INBOX', 'SENT'] },
+      credential: { kind: 'gmail_oauth', accessToken: 'offline-demo-gmail' },
+    },
+    {
+      id: 'conn_demo_imap',
+      channel: 'email',
+      displayName: 'IMAP 演示邮箱',
+      scope: { provider: 'imap', folders: ['INBOX', 'Archive'] },
+      credential: { kind: 'imap', host: 'mail.example.invalid', user: 'demo', pass: 'offline-demo-imap' },
+    },
   ];
   for (const conn of demoConnections) {
     store.upsertConnectionConfig({ ...conn, nowMs: seedTimeMs });
   }
+
+  store.setSyncCursor({ connectionId: 'conn_demo_outlook', scopeKey: 'INBOX', value: {}, nowMs: seedTimeMs });
+  store.setSyncCursor({
+    connectionId: 'conn_demo_gmail', scopeKey: 'INBOX', value: { historyGap: true },
+    coverageStatus: 'partial', nowMs: seedTimeMs,
+  });
+  store.setSyncCursor({ connectionId: 'conn_demo_imap', scopeKey: 'INBOX', value: {}, nowMs: seedTimeMs });
 
   // 3. Ingest Scenario 1: Colin Ryan · Project Cobalt (Outlook + Feishu merged via R2 directory email)
   const colinEmailIngest = await store.ingestSources({
@@ -616,7 +650,7 @@ export async function seedDemoWorkspace(store) {
         nativeId: 'demo-atlas-email-20260605',
         version: 1,
         channel: 'email',
-        occurredAt: '2026-06-05T08:50:00+08:00',
+        occurredAt: minutesBefore(25),
         allowedScope: 'default',
         sender: {
           channel: 'email',
@@ -707,7 +741,7 @@ export async function seedDemoWorkspace(store) {
         nativeId: 'demo-beacon-dd-20260605',
         version: 1,
         channel: 'email',
-        occurredAt: '2026-06-05T09:10:00+08:00',
+        occurredAt: minutesBefore(5),
         allowedScope: 'default',
         sender: {
           channel: 'email',
@@ -753,7 +787,7 @@ export async function seedDemoWorkspace(store) {
         nativeId: 'demo-neverdia-maya-20260605',
         version: 1,
         channel: 'email',
-        occurredAt: '2026-06-05T07:25:00+08:00',
+        occurredAt: minutesBefore(110),
         allowedScope: 'default',
         sender: {
           channel: 'email',
@@ -783,7 +817,7 @@ export async function seedDemoWorkspace(store) {
         nativeId: 'neverdia-ir-filing-20260605',
         version: 1,
         channel: 'public',
-        occurredAt: '2026-06-05T07:30:00+08:00',
+        occurredAt: minutesBefore(105),
         allowedScope: 'default',
         sender: {
           channel: 'public',
@@ -802,7 +836,7 @@ export async function seedDemoWorkspace(store) {
         nativeId: 'neverdia-reprint-cninfo-20260605',
         version: 1,
         channel: 'public',
-        occurredAt: '2026-06-05T07:42:00+08:00',
+        occurredAt: minutesBefore(93),
         allowedScope: 'default',
         sender: {
           channel: 'public',
@@ -818,7 +852,7 @@ export async function seedDemoWorkspace(store) {
         nativeId: 'neverdia-reprint-reuters-20260605',
         version: 1,
         channel: 'public',
-        occurredAt: '2026-06-05T07:55:00+08:00',
+        occurredAt: minutesBefore(80),
         allowedScope: 'default',
         sender: {
           channel: 'public',
@@ -834,7 +868,7 @@ export async function seedDemoWorkspace(store) {
         nativeId: 'neverdia-reprint-bloomberg-20260605',
         version: 1,
         channel: 'public',
-        occurredAt: '2026-06-05T08:10:00+08:00',
+        occurredAt: minutesBefore(65),
         allowedScope: 'default',
         sender: {
           channel: 'public',
@@ -846,7 +880,7 @@ export async function seedDemoWorkspace(store) {
         text: NEVERDIA_BLOOMBERG_TEXT,
       },
     ],
-    cursor: { scopeKey: 'ir_and_news_feeds', value: 'cursor:2026-06-05T08:10:00Z', coverageStatus: 'complete' },
+    cursor: { scopeKey: 'ir_and_news_feeds', value: `cursor:${minutesBefore(65)}`, coverageStatus: 'complete' },
     jobDedupeKey: 'demo:judge:neverdia',
     enqueueIfAllDuplicate: false,
     nowMs: seedTimeMs,
@@ -876,7 +910,7 @@ export async function seedDemoWorkspace(store) {
   upsertAffiliation.run('aff_demo_maya', mayaPersonId, 'org_demo_neverdia', 'Head of Investor Relations', '2024-01-01');
 
   // 8. Enrich pending scenario jobs with full cross-channel payloads & run real 3-stage processNextJob
-  const scenarioPayloads = buildScenarioPayloads();
+  const scenarioPayloads = buildScenarioPayloads({ seedDate });
   const updateJobPayload = store.db.prepare(
     `UPDATE job_queue SET payload_json = ? WHERE dedupe_key = ? AND status = 'pending'`,
   );
@@ -902,7 +936,7 @@ export async function seedDemoWorkspace(store) {
 
   // 9. Seed unlinked WeCom external message with honest `partial` coverage + 1 pending identity suggestion
   //    (Seeded after Colin's Cobalt judgment run so Cobalt stays `published` while visitors can test
-  //     「确认同一人 / 不是同一人」live in the Web Console Governance Drawer.)
+  //     「确认同一人 / 不是同一人」live in the account workspace.)
   const wecomIngest = await store.ingestSources({
     connection: demoConnections[2],
     project: { id: 'proj_demo_cobalt', name: 'Project Cobalt', aliases: ['Cobalt', 'Cobalt 结构方案'] },
@@ -989,6 +1023,35 @@ export async function seedDemoWorkspace(store) {
     includeOverdue: true,
     dedupeWindowMs: 24 * 60 * 60 * 1000,
   }, { nowMs: seedTimeMs });
+
+  // Seed a digest timeline using the real scheduler and a local mock delivery.
+  const notifier = createFeishuNotifier({
+    store,
+    approvedOpenIds: [notificationRule.recipientOpenId],
+    now: () => seedTimeMs,
+    sendFeishuMessage: async () => ({ message_id: 'demo_brief_message' }),
+  });
+  await runNotificationSchedule({
+    store, notifier, nowMs: seedTimeMs, ruleIds: [notificationRule.id],
+  });
+
+  // Exercise the calendar projection with an offline Graph calendarView response.
+  await syncMsGraphCalendar({
+    store, connectionId: 'conn_demo_outlook', graphBaseUrl: 'https://graph.microsoft.com/v1.0',
+    nowMs: Date.now(),
+    getAccessToken: () => 'offline-demo-calendar',
+    async getPage(url) {
+      const startOfDay = Date.parse(new URL(url).searchParams.get('startDateTime'));
+      return { value: [{
+        id: 'demo-cobalt-meeting',
+        subject: 'Project Cobalt — Structure Analysis & Dilution Matrix',
+        start: { dateTime: new Date(startOfDay + 14 * 3600000).toISOString(), timeZone: 'UTC' },
+        end: { dateTime: new Date(startOfDay + 14.5 * 3600000).toISOString(), timeZone: 'UTC' },
+        sensitivity: 'normal',
+        attendees: [{ emailAddress: { address: 'colin.ryan@cobalt.com' } }],
+      }] };
+    },
+  });
 
   // 11. Record one baseline mock preflight if none exists yet (idempotent)
   if (!store.getLatestModelPreflight()) {
@@ -1112,6 +1175,7 @@ export async function startDemoWebServer({
     requireAuth: false,
     logger,
     serveUi: true,
+    workspaceMode: 'demo',
   });
 
   let closed = false;
@@ -1246,8 +1310,8 @@ function formatStartupBanner(result) {
     '        2. Colette Lin · Project Atlas   (客户期限「本周」vs 系统建议 10:30 · published)',
     '        3. Jean Park   · Project Beacon  (尽调报告 3 项待核查 · pending_verification)',
     '        4. Maya Chen   · NEVERDIA        (1 份官方公告 + 3 家媒体转述去重 · published)',
-    '    • 4 个来源连接 (Outlook / 飞书 / 企微[partial 覆盖缺口提示] / 公开信源)',
-    '    • 1 条待确认跨渠道身份建议 (Colin R. · 企微 ↔ Colin Ryan，可在「治理抽屉 → 身份确认」实时体验)',
+    '    • 6 个来源连接（Microsoft 365、Gmail、IMAP、飞书、企业微信、公开信源）',
+    '    • 1 条待确认跨渠道身份建议 (Colin R. · 企微 ↔ Colin Ryan，可在「头像菜单 → 来源与同步 → 身份」体验)',
     '    • 1 条默认推送规则 (Asia/Shanghai · 09:00 · 仅工作日 · 静默时段 22:00–08:00)',
     '    • 离线 Mock AI 回复草稿生成 (点击任意事项「判断依据 → AI 生成回复草稿」，无需 API Key)',
     '',

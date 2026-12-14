@@ -10,6 +10,7 @@ import {
   ensureSchedulerSchema,
   getLocalTimeParts,
   isInQuietHours,
+  listDailyBriefRuns,
   listNotificationRules,
   localDateTimeToUtcMs,
   parseDeadlineInfo,
@@ -256,6 +257,108 @@ test('Daily brief digest: grouping, idempotency across retries/restarts, workday
     assert.ok(sentMessages[2].text.includes('飞书投研群'));
 
     store.close();
+  });
+});
+
+test('daily brief history persists generation and coverage during Feishu failure, retries and restarts', async () => {
+  await withTempDir(async (dir) => {
+    const dbPath = join(dir, 'brief-runs.sqlite');
+    const vaultDir = join(dir, 'vault');
+    const store = createStore({ dbPath, vaultDir });
+    const app = buildApp({ store, requireAuth: true, adminKey: 'test-brief-admin' });
+    const nowMs = Date.parse('2026-12-14T09:15:00+08:00');
+    const rule = upsertNotificationRule(store, {
+      id: 'brief-morning',
+      timezone: 'Asia/Shanghai',
+      recipientOpenId: 'ou_owner_1',
+      dailyBriefTime: '09:00',
+      allowedConnectionIds: ['approved-mail'],
+    });
+    const current = () => listDailyBriefRuns(store)[0];
+
+    try {
+      store.upsertConnectionConfig({ id: 'approved-mail', channel: 'email', status: 'error' });
+      store.upsertConnectionConfig({ id: 'other-chat', channel: 'feishu', status: 'error' });
+      await runNotificationSchedule({ store, dryRun: true, nowMs });
+      assert.deepEqual(listDailyBriefRuns(store), []);
+
+      const listConnections = store.listConnections;
+      store.listConnections = () => { throw new Error('connection status unavailable'); };
+      await runNotificationSchedule({ store, nowMs });
+      assert.equal(current().generationStatus, 'failed');
+      assert.equal(current().coverage, null);
+      assert.equal(current().delivery.status, 'not_attempted');
+      store.listConnections = listConnections;
+
+      await runNotificationSchedule({ store, nowMs: nowMs + 100 });
+      assert.equal(current().generationStatus, 'generated');
+      assert.equal(current().coverage.sourceCount, 1);
+      assert.deepEqual(current().coverage.gaps.map(({ connectionId }) => connectionId), ['approved-mail']);
+      assert.equal(current().delivery.reason, 'notifier_not_configured');
+
+      let attempts = 0;
+      const notifier = createFeishuNotifier({
+        store,
+        approvedOpenIds: ['ou_owner_1'],
+        now: () => nowMs,
+        async sendFeishuMessage() {
+          attempts += 1;
+          if (attempts <= 3) assert.equal(current().delivery.status, 'pending');
+          if (attempts === 1) return { ok: false, status: 400, definiteFailure: true };
+          if (attempts === 2) return { ok: false, status: 503, uncertain: true };
+          return { message_id: 'om_brief_ok' };
+        },
+      });
+      await runNotificationSchedule({ store, notifier, nowMs: nowMs + 200 });
+      assert.equal(current().delivery.status, 'failed');
+      store.setSyncCursor({
+        connectionId: 'approved-mail', scopeKey: 'inbox', value: 'id:1',
+        coverageStatus: 'complete', connectionStatus: 'active', nowMs: nowMs + 250,
+      });
+      assert.equal(current().coverage.gaps.length, 1, 'coverage is a persisted generation snapshot');
+      await runNotificationSchedule({ store, notifier, nowMs: nowMs + 300 });
+      assert.equal(current().delivery.status, 'unknown');
+      assert.equal(current().delivery.attempts, 2);
+      assert.deepEqual(current().coverage.gaps, []);
+      assert.equal(current().recordedAt, new Date(nowMs + 300).toISOString());
+      await runNotificationSchedule({ store, notifier, nowMs: nowMs + 400 });
+      assert.equal(attempts, 2, 'an uncertain receipt is not automatically sent again');
+      const delivery = store.getNotificationByKey(current().id);
+      await notifier.send({
+        idempotencyKey: delivery.idempotencyKey,
+        recipientOpenId: delivery.recipientOpenId,
+        ruleKey: delivery.ruleKey,
+        nowMs: nowMs + 500,
+      });
+      assert.equal(current().delivery.status, 'delivered');
+      assert.equal(current().delivery.attempts, 3);
+      assert.equal(listDailyBriefRuns(store).length, 1);
+
+      await notifier.send({
+        idempotencyKey: 'sched:digest:brief-morning:ou_owner_1:2026-12-11',
+        recipientOpenId: 'ou_owner_1',
+        ruleKey: 'daily_brief:' + rule.id,
+        title: 'Older digest',
+        nowMs: nowMs - 3 * 86400000,
+      });
+      assert.equal(listDailyBriefRuns(store)[1].generationStatus, 'unrecorded');
+      assert.equal(listDailyBriefRuns(store)[1].coverage, null);
+
+      const url = '/api/v1/brief-runs?limit=1';
+      assert.equal((await app.inject({ url })).statusCode, 401);
+      const response = await app.inject({ url, headers: { 'x-briefdesk-admin-key': 'test-brief-admin' } });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json().runs, [current()]);
+      const reopened = createStore({ dbPath, vaultDir });
+      try {
+        assert.deepEqual(listDailyBriefRuns(reopened, { limit: 1 }), [current()]);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      await app.close();
+      store.close();
+    }
   });
 });
 

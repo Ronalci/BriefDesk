@@ -1,5 +1,6 @@
 import { normalizeNativeId } from '../db/store.mjs';
 import { writeRawBlob } from '../db/vault.mjs';
+import { syncMsGraphCalendar } from './msgraph-calendar.mjs';
 import {
   buildEmailIdentityObj,
   htmlToPlainText,
@@ -714,7 +715,7 @@ export function createMsGraphCollector({
     return authState.accessToken;
   }
 
-  async function graphGet(urlStr, { authState, responseType = 'json', allowNotFound = false, nowMs = now() } = {}) {
+  async function graphGet(urlStr, { authState, responseType = 'json', allowNotFound = false, calendar = false, nowMs = now() } = {}) {
     assertMsGraphProviderConfig(authState);
     for (let authAttempt = 0; authAttempt < 2; authAttempt += 1) {
       const accessToken = await ensureValidToken(authState, {
@@ -728,9 +729,11 @@ export function createMsGraphCollector({
             method: 'GET',
             headers: {
               Authorization: `Bearer ${accessToken}`,
+              ...(calendar ? { Prefer: 'outlook.timezone="UTC"' } : {}),
               Accept: responseType === 'buffer' ? 'message/rfc822, application/octet-stream, */*' : 'application/json',
             },
             signal: AbortSignal.timeout(requestTimeoutMs),
+            ...(calendar ? { redirect: 'error' } : {}),
           });
 
           if (allowNotFound && (response.status === 404 || response.status === 405 || response.status === 501)) {
@@ -1122,6 +1125,19 @@ export function createMsGraphCollector({
     const results = [];
     for (const folder of folders) {
       results.push(await syncFolder(folder, options));
+    }
+    if (connectionConfig.scope?.calendar?.enabled === true && !results.some((result) => result.revoked)) {
+      const nowMs = now();
+      let authState;
+      const calendarResult = await syncMsGraphCalendar({
+        store, connectionId, graphBaseUrl, nowMs,
+        async getPage(url) {
+          authState ??= loadAuthState(nowMs);
+          return graphGet(url, { authState, calendar: true, nowMs });
+        },
+        getAccessToken: () => authState?.accessToken,
+      });
+      if (calendarResult) results.push(calendarResult);
     }
     return results;
   }

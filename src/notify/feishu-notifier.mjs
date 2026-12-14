@@ -601,6 +601,7 @@ export function createFeishuNotifier({
     recipientOpenId = defaultRecipientOpenId,
     workItemId = null,
     digestWorkItemIds = null,
+    onClaim = null,
     ruleKey = 'manual',
     title = null,
     bodyPreview = null,
@@ -657,6 +658,7 @@ export function createFeishuNotifier({
       allowOutsideDedupeWindow,
       inFlightTimeoutMs: Math.max(requestTimeoutMs * 2, 30_000),
       claim: true,
+      onClaim,
       nowMs,
     });
 

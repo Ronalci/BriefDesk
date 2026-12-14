@@ -314,7 +314,93 @@ export function ensureSchedulerSchema(db) {
       created_at TEXT NOT NULL,
       PRIMARY KEY (rule_id, date_key)
     );
+
+    CREATE TABLE IF NOT EXISTS daily_brief_run (
+      idempotency_key TEXT PRIMARY KEY,
+      rule_id TEXT NOT NULL,
+      date_key TEXT NOT NULL,
+      timezone TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      generation_status TEXT NOT NULL CHECK (generation_status IN ('generated', 'failed')),
+      scoped_connections INTEGER NOT NULL,
+      coverage_gaps_json TEXT NOT NULL,
+      delivery_block TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_daily_brief_run_generated
+      ON daily_brief_run(recorded_at DESC);
   `);
+}
+
+export function listDailyBriefRuns(store, { limit = 30 } = {}) {
+  ensureSchedulerSchema(store.db);
+  const safeLimit = Math.min(100, Math.max(1, Math.trunc(Number(limit) || 30)));
+  const rows = store.db.prepare(
+    `SELECT r.idempotency_key, r.rule_id, r.date_key, r.timezone, r.recorded_at, r.generation_status,
+            r.scoped_connections, r.coverage_gaps_json, r.delivery_block,
+            d.status AS delivery_status, d.attempts, d.updated_at AS delivery_updated_at,
+            r.recorded_at AS sort_at
+     FROM daily_brief_run r
+     LEFT JOIN notification_delivery d ON d.idempotency_key = r.idempotency_key
+     UNION ALL
+     SELECT d.idempotency_key, substr(d.rule_key, 13), substr(d.idempotency_key, -10),
+            NULL, d.created_at, 'unrecorded', NULL, NULL, NULL, d.status, d.attempts, d.updated_at, d.created_at
+     FROM notification_delivery d
+     WHERE d.rule_key LIKE 'daily_brief:%' AND d.idempotency_key LIKE 'sched:digest:%'
+       AND NOT EXISTS (SELECT 1 FROM daily_brief_run r WHERE r.idempotency_key = d.idempotency_key)
+     ORDER BY sort_at DESC, idempotency_key DESC LIMIT ?`,
+  ).all(safeLimit);
+  return rows.map((row) => {
+    const gaps = safeParseJson(row.coverage_gaps_json, []);
+    return {
+      id: row.idempotency_key,
+      ruleId: row.rule_id,
+      dateKey: row.date_key,
+      timezone: row.timezone,
+      recordedAt: row.recorded_at,
+      generationStatus: row.generation_status,
+      coverage: row.generation_status === 'generated' ? { sourceCount: row.scoped_connections, gaps } : null,
+      delivery: {
+        status: row.delivery_status || (row.delivery_block ? 'blocked' : 'not_attempted'),
+        attempts: row.attempts || 0,
+        updatedAt: row.delivery_updated_at,
+        reason: row.delivery_status ? null : row.delivery_block,
+      },
+    };
+  });
+}
+
+function prepareDailyBriefRun(store, { idempotencyKey, rule, dateKey, coverage, recordedAt, generationStatus = 'generated' }) {
+  const gaps = (coverage?.gaps ?? []).map(({ connectionId, channel, reason, lastSyncedAt }) => ({
+    connectionId, channel, reason, lastSyncedAt,
+  }));
+  const gapJson = JSON.stringify(gaps);
+  const sourceCount = coverage?.totalConnections ?? 0;
+  store.db.prepare(
+    `INSERT INTO daily_brief_run
+     (idempotency_key, rule_id, date_key, timezone, recorded_at, generation_status, scoped_connections, coverage_gaps_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(idempotency_key) DO UPDATE SET
+       recorded_at = excluded.recorded_at, generation_status = excluded.generation_status,
+       timezone = excluded.timezone, scoped_connections = excluded.scoped_connections,
+       coverage_gaps_json = excluded.coverage_gaps_json, delivery_block = NULL
+     WHERE daily_brief_run.generation_status = 'failed' AND excluded.generation_status = 'generated'`,
+  ).run(idempotencyKey, rule.id, dateKey, rule.timezone, recordedAt, generationStatus, sourceCount, gapJson);
+  return {
+    // The notifier invokes this inside the transaction that claims the delivery, including retries.
+    onClaim() {
+      store.db.prepare(
+        `UPDATE daily_brief_run SET recorded_at = ?, timezone = ?, scoped_connections = ?,
+         coverage_gaps_json = ?, delivery_block = NULL WHERE idempotency_key = ?`,
+      ).run(recordedAt, rule.timezone, sourceCount, gapJson, idempotencyKey);
+    },
+    block(reason) {
+      store.db.prepare(
+        `UPDATE daily_brief_run SET delivery_block = ?
+         WHERE idempotency_key = ? AND delivery_block IS NOT ?
+           AND NOT EXISTS (SELECT 1 FROM notification_delivery WHERE idempotency_key = ?)`,
+      ).run(reason, idempotencyKey, reason, idempotencyKey);
+    },
+  };
 }
 
 function mapRuleRow(row) {
@@ -723,11 +809,11 @@ export function inspectCoverageGaps(store, { allowedConnectionIds = null, nowMs 
   const allowSet = allowedConnectionIds !== null && allowedConnectionIds !== undefined
     ? new Set(allowedConnectionIds)
     : null;
-  const scoped = allowSet !== null ? connections.filter((c) => allowSet.has(c.id)) : connections;
+  const scoped = connections.filter((conn) =>
+    conn.status !== 'paused' && (allowSet === null || allowSet.has(conn.id)));
 
   const gaps = [];
   for (const conn of scoped) {
-    if (conn.status === 'paused') continue;
     let reason = null;
     if (conn.status === 'revoked') {
       reason = '授权已撤销';
@@ -1030,7 +1116,11 @@ export async function runNotificationSchedule({
     const local = getLocalTimeParts(nowMs, rule.timezone);
     const inQuietHours = !overrideQuietHours && isInQuietHours(local.minutesOfDay, rule.quietHoursStart, rule.quietHoursEnd);
     const effectivePolicy = resolveEffectivePolicy(rule, notifierPolicy);
-    const activeItems = await loadActiveWorkItemsForRule(store, rule, effectivePolicy);
+    let loadError = null;
+    const activeItems = await loadActiveWorkItemsForRule(store, rule, effectivePolicy).catch((error) => {
+      loadError = error;
+      return [];
+    });
 
     // ── 1. Daily Brief Digest (including deferred overnight quiet-hours digests) ──
     if (rule.dailyBriefTime) {
@@ -1145,16 +1235,33 @@ export async function runNotificationSchedule({
           continue;
         }
 
-        const groups = classifyDigestGroups(activeItems, {
-          nowMs,
-          timezone: rule.timezone,
-          localDateKey: targetDateKey,
-        });
-        const coverage = inspectCoverageGaps(store, {
-          allowedConnectionIds: effectivePolicy.effectiveConnsList,
-          nowMs,
-        });
-        const digest = buildDailyBriefContent({ dateKey: targetDateKey, groups, coverage });
+        let groups;
+        let coverage;
+        let digest;
+        const recordedAt = new Date(getCurrentMs()).toISOString();
+        try {
+          if (loadError) throw loadError;
+          groups = classifyDigestGroups(activeItems, {
+            nowMs,
+            timezone: rule.timezone,
+            localDateKey: targetDateKey,
+          });
+          coverage = inspectCoverageGaps(store, {
+            allowedConnectionIds: effectivePolicy.effectiveConnsList,
+            nowMs,
+          });
+          digest = buildDailyBriefContent({ dateKey: targetDateKey, groups, coverage });
+        } catch {
+          if (!dryRun) {
+            prepareDailyBriefRun(store, {
+              idempotencyKey, rule, dateKey: targetDateKey, recordedAt, generationStatus: 'failed',
+            });
+          }
+          report.errors.push({
+            type: 'daily_brief', ruleId: rule.id, idempotencyKey, error: 'daily_brief_generation_failed',
+          });
+          continue;
+        }
 
         if (dryRun) {
           report.digestsSent.push({
@@ -1180,7 +1287,11 @@ export async function runNotificationSchedule({
           continue;
         }
 
+        const briefRun = prepareDailyBriefRun(store, {
+          idempotencyKey, rule, dateKey: targetDateKey, coverage, recordedAt,
+        });
         if (!notifier) {
+          briefRun.block('notifier_not_configured');
           report.errors.push({
             type: 'daily_brief',
             ruleId: rule.id,
@@ -1198,6 +1309,7 @@ export async function runNotificationSchedule({
           notifierPolicy,
         });
         if (!liveCheck.ok) {
+          briefRun.block(liveCheck.reason);
           if (liveCheck.reason === 'quiet_hours') {
             report.skippedQuietHours.push({
               type: 'daily_brief',
@@ -1220,11 +1332,17 @@ export async function runNotificationSchedule({
           continue;
         }
 
+        // A rule edited during generation may have a different recipient or source scope.
+        if (liveCheck.liveRule.updatedAt !== rule.updatedAt) {
+          briefRun.block('rule_changed');
+          continue;
+        }
         try {
           const res = await notifier.send({
             idempotencyKey,
             recipientOpenId: liveCheck.liveRule.recipientOpenId,
             workItemId: null,
+            onClaim: briefRun.onClaim,
             digestWorkItemIds: activeItems.map((i) => i.id),
             ruleKey: `daily_brief:${rule.id}`,
             title: digest.title,
@@ -1266,6 +1384,7 @@ export async function runNotificationSchedule({
               delivery: res.delivery,
             });
           } else {
+            if (!res.delivery) briefRun.block('dispatch_failed');
             report.errors.push({
               type: 'daily_brief',
               ruleId: rule.id,
@@ -1276,6 +1395,7 @@ export async function runNotificationSchedule({
             });
           }
         } catch (error) {
+          briefRun.block(error?.code === 'recipient_not_approved' ? 'recipient_not_approved' : 'dispatch_failed');
           report.errors.push({
             type: 'daily_brief',
             ruleId: rule.id,
@@ -1287,6 +1407,10 @@ export async function runNotificationSchedule({
     }
 
     // ── 2. Instant Reminders ────────────────────────────────────────────────
+    if (loadError) {
+      report.errors.push({ type: 'instant_reminder', ruleId: rule.id, error: 'reminder_sources_unavailable' });
+      continue;
+    }
     for (const item of activeItems) {
       const trigger = evaluateInstantTrigger(item, rule, { nowMs, local });
       if (!trigger) continue;

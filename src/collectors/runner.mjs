@@ -2,6 +2,7 @@ import { createFeishuCollector } from './feishu-collector.mjs';
 import { createGmailCollector } from './gmail-collector.mjs';
 import { createImapCollector } from './imap-collector.mjs';
 import { createMsGraphCollector } from './msgraph-collector.mjs';
+import { claimMailSync, mailDriver } from './mail-connections.mjs';
 import { createWecomCollector } from './wecom-collector.mjs';
 
 function defaultSleep(ms) {
@@ -568,7 +569,15 @@ export function createCollectorRunner({
     }
 
     inFlightConnections.add(connectionId);
+    let releaseMailSync;
+    let outcome;
     try {
+      if (resolved.dbMeta && mailDriver(resolved.collectorType)) {
+        releaseMailSync = claimMailSync(store, connectionId);
+        if (!releaseMailSync) {
+          return { ok: false, found: true, skipped: true, reason: 'sync_in_progress', connectionId, channel: resolved.spec.channel };
+        }
+      }
       // Allow msgraph/gmail/wecom collectors to handle expired credentials via refresh_token,
       // while failing fast on revoked/tampered credentials if no collector overrides it.
       if (resolved.credLoadError && (resolved.credLoadError.code === 'credential_decryption_failed' || resolved.credLoadError.revoked)) {
@@ -586,6 +595,7 @@ export function createCollectorRunner({
       }
 
       const summary = summarizeCollectorOutcome(connectionId, resolved.spec.channel, rawResult);
+      outcome = summary;
       if (typeof onSyncConnection === 'function') {
         await onSyncConnection(summary);
       }
@@ -650,6 +660,7 @@ export function createCollectorRunner({
       return failureSummary;
     } finally {
       inFlightConnections.delete(connectionId);
+      releaseMailSync?.(outcome);
     }
   }
 

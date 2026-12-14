@@ -4,6 +4,8 @@
 !/.env.example
 .envrc
 .envrc.*
+# 私有设计标准与内部文档
+docs-private/
 projects.json
 credentials.json
 secrets.json

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
-import { createCollectorRunner } from '../collectors/runner.mjs';
+import { createCollectorRunner, resolveCollectorType } from '../collectors/runner.mjs';
+import { describeMailConnection, mailDriver, normalizeMailRegistration } from '../collectors/mail-connections.mjs';
+import { projectCalendarBrief } from '../collectors/msgraph-calendar.mjs';
 import { hasSensitiveData, redactSecrets } from '../db/credentials.mjs';
 import { createStore } from '../db/store.mjs';
 import { readEvidenceFile } from '../db/vault.mjs';
@@ -18,12 +20,14 @@ import { collectMonitoring } from '../monitoring/collector.mjs';
 import { createMonitoringStore } from '../monitoring/store.mjs';
 import { createFeishuNotifier } from '../notify/feishu-notifier.mjs';
 import {
+  getLocalTimeParts,
+  listDailyBriefRuns,
   listNotificationRules,
   runNotificationSchedule,
   upsertNotificationRules,
 } from '../notify/scheduler.mjs';
 import { generateReplyDraft } from '../pipeline/draft.mjs';
-import { registerAuthGuard } from './auth.mjs';
+import { extractBearerToken, registerAuthGuard } from './auth.mjs';
 import { runConnectionProbe, runModelPreflight } from './preflight.mjs';
 import { processNextJob } from './worker.mjs';
 
@@ -148,6 +152,7 @@ export function buildApp({
   monitoringFetch = fetch,
   monitoringNow = Date.now,
   serveUi = true,
+  workspaceMode = 'workspace',
 } = {}) {
   if (!externalStore && !vaultDir) throw new Error('vaultDir is required');
 
@@ -189,13 +194,16 @@ export function buildApp({
 
   // ── Health & Diagnostics ──────────────────────────────────────────────────
   app.get('/api/v1/health', async () => {
+    const stats = store.getStats();
     return {
       ok: true,
       service: 'briefdesk-api',
       requireAuth: Boolean(requireAuth),
+      workspaceMode: workspaceMode === 'demo' ? 'demo' : 'workspace',
+      sampleData: workspaceMode === 'demo',
       model: { provider: provider.name, model: provider.model },
       modelPreflight: store.getLatestModelPreflight(),
-      ...store.getStats(),
+      ...stats,
     };
   });
 
@@ -292,17 +300,35 @@ export function buildApp({
   });
 
   // ── Connections & Sync Coverage Status ────────────────────────────────────
+  function presentConnection(conn) {
+    if (!conn) return null;
+    const driver = mailDriver(resolveCollectorType(conn, null, { kind: conn.credentialKind }));
+    const mail = describeMailConnection(store, conn, driver);
+    return redactSecrets(mail ? { ...conn, mail } : conn);
+  }
+
+  app.post('/api/v1/mail-connections', async (request, reply) => {
+    let entry;
+    try {
+      entry = normalizeMailRegistration(request.body);
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error.message });
+    }
+    const conn = store.upsertConnectionConfig({ id: 'conn_' + randomUUID().slice(0, 12), ...entry });
+    return reply.code(201).send({ ok: true, connection: presentConnection(conn) });
+  });
+
   app.get('/api/v1/connections', async () => {
     return {
       ok: true,
-      connections: redactSecrets(store.listConnections()),
+      connections: store.listConnections().map(presentConnection),
     };
   });
 
   app.get('/api/v1/connections/:id', async (request, reply) => {
     const conn = store.listConnections().find((c) => c.id === request.params.id);
     if (!conn) return reply.code(404).send({ ok: false, error: 'connection_not_found' });
-    return { ok: true, connection: redactSecrets(conn) };
+    return { ok: true, connection: presentConnection(conn) };
   });
 
   app.post('/api/v1/connections', async (request, reply) => {
@@ -335,6 +361,7 @@ export function buildApp({
       'userId',
       'lookbackDays',
       'provider',
+      'calendar',
     ]) {
       if (body[scopeField] !== undefined && baseScope[scopeField] === undefined) {
         baseScope[scopeField] = body[scopeField];
@@ -344,6 +371,19 @@ export function buildApp({
     const credential = extractCredentialFromRequestBody(body, channel);
 
     try {
+      if (baseScope.calendar !== undefined) {
+        const config = baseScope.calendar;
+        if (!config || typeof config !== 'object' || Array.isArray(config) || typeof config.enabled !== 'boolean') {
+          throw new Error('invalid_calendar_config');
+        }
+        if (config.enabled && resolveCollectorType({ channel, scope: baseScope }, credential) !== 'msgraph') {
+          throw new Error('calendar_requires_msgraph');
+        }
+        if (config.timezone !== undefined) {
+          if (typeof config.timezone !== 'string' || !config.timezone.trim()) throw new Error('invalid_calendar_timezone');
+          config.timezone = getLocalTimeParts(Date.now(), config.timezone).timezone;
+        }
+      }
       const result = store.upsertConnectionConfig({
         id,
         channel,
@@ -357,7 +397,7 @@ export function buildApp({
       return reply.code(200).send({
         ok: true,
         created,
-        connection: redactSecrets(connection),
+        connection: presentConnection(connection),
       });
     } catch (error) {
       return reply.code(400).send({
@@ -394,7 +434,7 @@ export function buildApp({
       });
     }
     const connection = store.listConnectionMetadata({ connectionId: request.params.id })[0] || null;
-    return reply.code(200).send(redactSecrets({ ...result, connection }));
+    return reply.code(200).send(redactSecrets({ ...result, connection: presentConnection(connection) }));
   });
 
   app.post('/api/v1/sync', async (request, reply) => {
@@ -405,7 +445,7 @@ export function buildApp({
     return reply.code(200).send(
       redactSecrets({
         ...summary,
-        connections: store.listConnections(),
+        connections: store.listConnections().map(presentConnection),
       }),
     );
   });
@@ -449,7 +489,14 @@ export function buildApp({
         status: query.status || 'all',
         q: query.q || '',
       });
-      return { ok: true, ...result };
+      const calendar = await projectCalendarBrief(store, result.items);
+      if (calendar && requireAuth && request.auth?.type === 'session') {
+        const token = extractBearerToken(request.headers.authorization);
+        if (!store.verifySessionToken({ token }).valid) {
+          return reply.code(401).send({ ok: false, error: 'session_revoked_or_invalid' });
+        }
+      }
+      return { ok: true, ...result, ...(calendar ? { calendar } : {}) };
     } catch (error) {
       return reply.code(400).send({
         ok: false,
@@ -1085,6 +1132,11 @@ export function buildApp({
   });
 
   // ── Personal Notification Adapter (Feishu DM, Idempotent & Unknown Tracking) ──
+  app.get('/api/v1/brief-runs', async (request) => ({
+    ok: true,
+    runs: listDailyBriefRuns(store, { limit: request.query?.limit }),
+  }));
+
   app.get('/api/v1/notifications', async (request, reply) => {
     const q = request.query || {};
     try {

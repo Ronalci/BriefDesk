@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="600" viewBox="0 0 1440 600" role="img" aria-labelledby="title desc">
+  <title id="title">From approved sources to a verified decision</title>
+  <desc id="desc">Email, chat, calendar and public feeds enter a self-hosted BriefDesk workspace. The resulting brief includes priorities, verbatim citations and source gaps. A person verifies the original evidence and decides what to do next.</desc>
+  <defs>
+    <style>
+      text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; fill: #292a27; }
+      .title { font-size: 32px; font-weight: 650; letter-spacing: -0.4px; }
+      .subtitle { font-size: 17px; fill: #73766e; }
+      .section { font-size: 14px; font-weight: 650; letter-spacing: 1.5px; fill: #77796f; }
+      .card-title { font-size: 21px; font-weight: 600; }
+      .card-copy { font-size: 16px; fill: #73766e; }
+      .brief-title { font-size: 24px; font-weight: 650; }
+      .brief-row { font-size: 18px; font-weight: 550; }
+      .brief-copy { font-size: 15px; fill: #73766e; }
+      .tag { font-size: 13px; font-weight: 600; }
+      .line { stroke: #d9d9d1; stroke-width: 1.5; }
+      .arrow { fill: none; stroke: #a5a79e; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0 0L8 4.5L0 9" fill="none" stroke="#a5a79e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect width="1440" height="600" rx="20" fill="#fbfbf8"/>
+  <text x="52" y="66" class="title">From scattered information to a decision you can verify</text>
+  <text x="52" y="99" class="subtitle">获批来源进入私有工作区，结论保留依据，行动由你决定。</text>
+
+  <text x="52" y="157" class="section">APPROVED SOURCES · 获批来源</text>
+  <g transform="translate(52 180)">
+    <rect width="280" height="76" rx="12" fill="#fff" stroke="#dedfd7"/>
+    <rect x="18" y="20" width="36" height="36" rx="9" fill="#edf3f8"/>
+    <path d="M27 30h18v14H27zM27 30l9 7l9-7" fill="none" stroke="#57788f" stroke-width="1.7" stroke-linejoin="round"/>
+    <text x="70" y="32" class="card-title">Email</text>
+    <text x="70" y="56" class="card-copy">Requests &amp; commitments · 请求与承诺</text>
+  </g>
+  <g transform="translate(52 269)">
+    <rect width="280" height="76" rx="12" fill="#fff" stroke="#dedfd7"/>
+    <rect x="18" y="20" width="36" height="36" rx="9" fill="#edf5ef"/>
+    <path d="M27 29h19v13H35l-6 5v-5h-2z" fill="none" stroke="#658371" stroke-width="1.7" stroke-linejoin="round"/>
+    <text x="70" y="32" class="card-title">Chat</text>
+    <text x="70" y="56" class="card-copy">Updates &amp; changes · 进展与变更</text>
+  </g>
+  <g transform="translate(52 358)">
+    <rect width="280" height="76" rx="12" fill="#fff" stroke="#dedfd7"/>
+    <rect x="18" y="20" width="36" height="36" rx="9" fill="#f3f0e8"/>
+    <path d="M28 32h17v15H28zM28 37h17M33 28v7M40 28v7" fill="none" stroke="#8e7c50" stroke-width="1.7" stroke-linecap="round"/>
+    <text x="70" y="32" class="card-title">Calendar</text>
+    <text x="70" y="56" class="card-copy">Today’s context · 今日日程</text>
+  </g>
+  <g transform="translate(52 447)">
+    <rect width="280" height="76" rx="12" fill="#fff" stroke="#dedfd7"/>
+    <rect x="18" y="20" width="36" height="36" rx="9" fill="#f8efea"/>
+    <circle cx="36" cy="38" r="10" fill="none" stroke="#aa7059" stroke-width="1.7"/>
+    <path d="M26 38h20M36 28c5 5 5 15 0 20c-5-5-5-15 0-20" fill="none" stroke="#aa7059" stroke-width="1.4"/>
+    <text x="70" y="32" class="card-title">Public feeds</text>
+    <text x="70" y="56" class="card-copy">External signals · 外部动态</text>
+  </g>
+
+  <path d="M351 351H402" class="arrow" marker-end="url(#arrow)"/>
+  <g transform="translate(424 180)">
+    <rect width="510" height="343" rx="15" fill="#fff" stroke="#d6d7cf"/>
+    <rect width="510" height="62" rx="15" fill="#f4f3ee"/>
+    <path d="M0 62h510" class="line"/>
+    <text x="26" y="38" class="brief-title">Today’s decision brief</text>
+    <rect x="370" y="18" width="113" height="27" rx="13.5" fill="#e9eee6"/>
+    <text x="426.5" y="36" text-anchor="middle" class="tag" fill="#586b50">SELF-HOSTED</text>
+    <g transform="translate(26 86)">
+      <circle cx="9" cy="9" r="9" fill="#b64c30"/>
+      <text x="9" y="14" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">1</text>
+      <text x="31" y="15" class="brief-row">Follow up with Colin</text>
+      <text x="31" y="42" class="brief-copy">Priority, next step and why it matters now</text>
+      <rect x="31" y="56" width="137" height="25" rx="6" fill="#f5efe2"/>
+      <text x="99.5" y="73" text-anchor="middle" class="tag" fill="#8d7138">2 VERBATIM CITATIONS</text>
+    </g>
+    <path d="M26 187H484" class="line"/>
+    <g transform="translate(26 208)">
+      <circle cx="9" cy="9" r="9" fill="#85887e"/>
+      <text x="9" y="14" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">2</text>
+      <text x="31" y="15" class="brief-row">Review Project Beacon</text>
+      <text x="31" y="42" class="brief-copy">Pending verification · source gap remains visible</text>
+      <rect x="31" y="56" width="178" height="25" rx="6" fill="#f6f1e5"/>
+      <text x="120" y="73" text-anchor="middle" class="tag" fill="#8d7138">EVIDENCE STILL MISSING</text>
+    </g>
+    <text x="26" y="320" class="brief-copy">Originals, versions and permissions stay attached.</text>
+  </g>
+
+  <path d="M952 351H1003" class="arrow" marker-end="url(#arrow)"/>
+  <g transform="translate(1025 180)">
+    <rect width="363" height="343" rx="15" fill="#f4f3ee" stroke="#d6d7cf"/>
+    <text x="26" y="42" class="section">YOUR DECISION · 你的判断</text>
+    <g transform="translate(26 72)">
+      <circle cx="20" cy="20" r="20" fill="#e8e8df"/>
+      <path d="M12 20l6 6l11-13" fill="none" stroke="#626f57" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="55" y="16" class="card-title">Verify the original</text>
+      <text x="55" y="41" class="card-copy">核对原文与来源缺口</text>
+    </g>
+    <g transform="translate(26 151)">
+      <circle cx="20" cy="20" r="20" fill="#e8e8df"/>
+      <path d="M12 27l16-14M17 12h11v11" fill="none" stroke="#626f57" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="55" y="16" class="card-title">Decide what happens next</text>
+      <text x="55" y="41" class="card-copy">推进、延后、完成或继续核实</text>
+    </g>
+    <g transform="translate(26 230)">
+      <circle cx="20" cy="20" r="20" fill="#e8e8df"/>
+      <path d="M11 14h18v13H20l-6 5v-5h-3z" fill="none" stroke="#626f57" stroke-width="1.8" stroke-linejoin="round"/>
+      <text x="55" y="16" class="card-title">Reply in the original channel</text>
+      <text x="55" y="41" class="card-copy">草稿由你审核，不会自动代发</text>
+    </g>
+  </g>
+</svg>

@@ -34,21 +34,34 @@ test('demo-web: boots on loopback with pre-seeded scenarios, verbatim evidence, 
   assert.equal(health.ok, true);
   assert.equal(health.journalMode, 'wal');
   assert.equal(health.requireAuth, false);
+  assert.equal(health.workspaceMode, 'demo');
+  assert.equal(health.sampleData, true);
   assert.equal(health.counts.workItems, 4);
   assert.equal(health.counts.judgmentRuns, 4);
   assert.equal(health.counts.jobsPending, 0);
 
-  // 3. GET /api/v1/connections returns all 4 demo connections including 1 partial coverage notice
+  const briefRunsResponse = await fetch(baseUrl + '/api/v1/brief-runs');
+  assert.equal(briefRunsResponse.status, 200);
+  const { runs } = await briefRunsResponse.json();
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].generationStatus, 'generated');
+  assert.equal(runs[0].delivery.status, 'delivered');
+  assert.ok(runs[0].coverage.gaps.some((gap) => gap.channel === 'wecom'));
+
+  // 3. GET /api/v1/connections returns the demo connections and sample mailbox gaps
   const connRes = await fetch(`${baseUrl}/api/v1/connections`);
   assert.equal(connRes.status, 200);
   const connPayload = await connRes.json();
   assert.equal(connPayload.ok, true);
   const connIds = connPayload.connections.map((c) => c.id);
-  for (const expectedId of ['conn_demo_outlook', 'conn_demo_feishu', 'conn_demo_wecom', 'conn_demo_public']) {
+  for (const expectedId of ['conn_demo_outlook', 'conn_demo_feishu', 'conn_demo_wecom', 'conn_demo_public', 'conn_demo_gmail', 'conn_demo_imap']) {
     assert.ok(connIds.includes(expectedId), `expected connection ${expectedId}`);
   }
   const wecomConn = connPayload.connections.find((c) => c.id === 'conn_demo_wecom');
   assert.equal(wecomConn.coverageStatus, 'partial');
+  const gmail = connPayload.connections.find((c) => c.id === 'conn_demo_gmail').mail;
+  assert.equal(gmail.scopes[0].status, 'partial');
+  assert.ok(gmail.scopes[0].issues.includes('history_gap'));
 
   // 4. GET /api/v1/brief returns >= 4 seeded work items covering Cobalt, Atlas, Beacon, NEVERDIA with valid counts
   const briefRes = await fetch(`${baseUrl}/api/v1/brief`);
@@ -67,6 +80,8 @@ test('demo-web: boots on loopback with pre-seeded scenarios, verbatim evidence, 
   const neverdiaItem = brief.items.find((it) => /NEVERDIA/i.test(`${it.project_name} ${it.title}`));
 
   assert.ok(cobaltItem, 'expected Project Cobalt work item');
+  assert.equal(brief.calendar.meetings[0].followUps[0].id, cobaltItem.id);
+  assert.equal(brief.calendar.meetings[0].followUps[0].reason, 'subject_and_sender');
   assert.ok(atlasItem, 'expected Project Atlas work item');
   assert.ok(beaconItem, 'expected Project Beacon work item');
   assert.ok(neverdiaItem, 'expected NEVERDIA work item');
