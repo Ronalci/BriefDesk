@@ -164,6 +164,28 @@ export function resolvePersonCompany(db, personId, projectOrgId = null) {
   return null;
 }
 
+export function resolveActivePersonCompanies(db) {
+  const rows = db.prepare(
+    `WITH RECURSIVE ${briefIdentityCte()}
+     SELECT p.id AS person_id, pc.company
+     FROM person p
+     JOIN person_company pc ON pc.person_id = p.id
+     WHERE p.merged_into IS NULL`,
+  ).all(...PUBLIC_EMAIL_DOMAINS_FOR_ORG);
+
+  const companies = new Map();
+  for (const row of rows) {
+    if (!row.company) continue;
+    const separator = row.company.indexOf('\x1f');
+    if (separator <= 0 || separator === row.company.length - 1) continue;
+    companies.set(row.person_id, {
+      id: row.company.slice(0, separator),
+      name: row.company.slice(separator + 1),
+    });
+  }
+  return companies;
+}
+
 export function hydrateBriefRow(db, row) {
   const candidate = safeParseJson(row.candidate_json) || {};
   const review = row.review_json ? safeParseJson(row.review_json) : null;

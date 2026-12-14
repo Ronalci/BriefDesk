@@ -314,6 +314,46 @@ test('source revocation and scope filters remove evidence and its derived brief 
   assert.equal(afterRetraction.result.isError, true);
 });
 
+test('MCP person timeline reuses visible archived sender names without a redundant vault read', async (t) => {
+  const { store, token, ingest } = await createFixture(t);
+  const personId = await ingest({
+    id: 'sv_visible_name',
+    text: VISIBLE_QUOTE,
+    sender: { ...SENDER, displayName: 'Visible Sender' },
+    occurredAt: '2026-12-02T12:00:00Z',
+  });
+  await ingest({
+    id: 'sv_hidden_newer',
+    text: 'private-hidden-body',
+    sender: { ...SENDER, displayName: 'Hidden Sender Alias' },
+    allowedScope: 'confidential',
+    occurredAt: '2026-12-03T12:00:00Z',
+  });
+  const storedIdentity = store.db.prepare(
+    'SELECT display_name FROM identity WHERE channel = ? AND native_id = ?',
+  ).get('email', 'colin@example.test');
+  assert.equal(storedIdentity.display_name, 'Hidden Sender Alias');
+
+  let vaultDirReads = 0;
+  const observableStore = {
+    ...store,
+    get vaultDir() {
+      vaultDirReads += 1;
+      return store.vaultDir;
+    },
+  };
+  const { handleRequest } = createMcpServer({ store: observableStore, sessionToken: token });
+  await handleRequest(request(1, 'initialize', INIT_PARAMS));
+  const response = await handleRequest(call(2, 'briefdesk_get_person_timeline', { personId }));
+  const result = data(response);
+
+  assert.deepEqual(result.timeline.map(({ sourceVersionId }) => sourceVersionId), ['sv_visible_name']);
+  assert.equal(result.person.displayName, 'Visible Sender');
+  assert.equal(result.person.identities[0].displayName, 'Visible Sender');
+  assert.equal(vaultDirReads, 0);
+  assert.doesNotMatch(JSON.stringify(response), /Hidden Sender Alias|private-hidden-body/);
+});
+
 test('instance, session and per-call source ID lists intersect, and an empty list exposes no sources', async (t) => {
   const { store, token, ingest, addWorkItem } = await createFixture(t);
   const ids = ['sv_keep', 'sv_instance_only', 'sv_session_only', 'sv_call_only'];

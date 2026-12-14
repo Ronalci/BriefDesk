@@ -1,5 +1,14 @@
-import { hydrateBriefRow, resolvePersonCompany as resolvePersonCompanyInDb } from '../brief-query.mjs';
+import {
+  hydrateBriefRow,
+  resolveActivePersonCompanies,
+  resolvePersonCompany as resolvePersonCompanyInDb,
+} from '../brief-query.mjs';
 import { readEvidenceFile } from '../vault.mjs';
+import {
+  EVIDENCE_READ_CONCURRENCY,
+  mapWithConcurrency,
+  timelineSenderNames,
+} from './shared.mjs';
 
 export function createTimelineModule({ db, vaultDir, identity, drafts }) {
   const { getPerson, resolvePersonId } = identity;
@@ -29,15 +38,16 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         ).all(...identIds)
       : [];
 
-    const svIds = sourceRows.map((s) => s.id);
     const workItemLinksBySv = new Map();
-    if (svIds.length > 0) {
+    if (identIds.length > 0) {
       const evLinks = db.prepare(
         `SELECT DISTINCT e.source_version_id, wi.id, wi.title, wi.status, wi.updated_at
          FROM evidence e
          JOIN work_item wi ON wi.id = e.work_item_id
-         WHERE e.source_version_id IN (${svIds.map(() => '?').join(',')})`,
-      ).all(...svIds);
+         JOIN source_version sv ON sv.id = e.source_version_id
+         WHERE sv.sender_identity_id IN (${identIds.map(() => '?').join(',')})
+           AND sv.retracted = 0`,
+      ).all(...identIds);
       for (const link of evLinks) {
         if (!workItemLinksBySv.has(link.source_version_id)) {
           workItemLinksBySv.set(link.source_version_id, []);
@@ -51,20 +61,38 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       }
     }
 
+    const sourceReads = await mapWithConcurrency(
+      sourceRows,
+      EVIDENCE_READ_CONCURRENCY,
+      async (row) => {
+        const isUnauthorized =
+          row.connection_status === 'revoked' || row.allowed_scope === 'revoked';
+        if (isUnauthorized) return { status: 'unauthorized' };
+        try {
+          const raw = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
+          return { status: 'available', raw };
+        } catch {
+          return { status: 'missing' };
+        }
+      },
+    );
+
     const sourceNotices = [];
     const seenNotices = new Set();
     const timeline = [];
 
-    for (const row of sourceRows) {
-      const isUnauthorized = row.connection_status === 'revoked' || row.allowed_scope === 'revoked';
-      let availability = 'available';
+    for (let index = 0; index < sourceRows.length; index += 1) {
+      const row = sourceRows[index];
+      const read = sourceReads[index];
+      const isUnauthorized = read.status === 'unauthorized';
+      const availability = read.status;
       let availabilityNotice = null;
       let summary = null;
       let subject = null;
       let externalUrl = null;
+      let senderDisplayName = null;
 
       if (isUnauthorized) {
-        availability = 'unauthorized';
         availabilityNotice = `来源「${row.connection_name || row.connection_id}」未授权或已被撤权，原文已隐藏。`;
         const noticeKey = `unauth:${row.connection_id}`;
         if (!seenNotices.has(noticeKey)) {
@@ -76,35 +104,33 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
             message: availabilityNotice,
           });
         }
+      } else if (availability === 'missing') {
+        availabilityNotice = '原文文件缺失或完整性校验失败，暂无法查看原文。';
+        const noticeKey = `missing:${row.id}`;
+        if (!seenNotices.has(noticeKey)) {
+          seenNotices.add(noticeKey);
+          sourceNotices.push({
+            type: 'missing_source',
+            sourceVersionId: row.id,
+            connectionId: row.connection_id,
+            sourceName: row.connection_name || row.connection_id,
+            message: availabilityNotice,
+          });
+        }
       } else {
-        try {
-          const raw = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
-          const cleanText = String(raw?.text || '').replace(/\s+/g, ' ').trim();
-          summary = cleanText.length > 160 ? `${cleanText.slice(0, 160)}...` : cleanText;
-          subject = raw?.metadata?.subject || null;
-          externalUrl = raw?.metadata?.externalUrl || raw?.metadata?.url || null;
-          if (raw?.metadata?.linkExpired) {
-            availabilityNotice = '外部原文链接已失效，仅保留本地归档原文。';
-          }
-        } catch {
-          availability = 'missing';
-          availabilityNotice = '原文文件缺失或完整性校验失败，暂无法查看原文。';
-          const noticeKey = `missing:${row.id}`;
-          if (!seenNotices.has(noticeKey)) {
-            seenNotices.add(noticeKey);
-            sourceNotices.push({
-              type: 'missing_source',
-              sourceVersionId: row.id,
-              connectionId: row.connection_id,
-              sourceName: row.connection_name || row.connection_id,
-              message: availabilityNotice,
-            });
-          }
+        const raw = read.raw;
+        const cleanText = String(raw?.text || '').replace(/\s+/g, ' ').trim();
+        summary = cleanText.length > 160 ? `${cleanText.slice(0, 160)}...` : cleanText;
+        subject = raw?.metadata?.subject || null;
+        externalUrl = raw?.metadata?.externalUrl || raw?.metadata?.url || null;
+        senderDisplayName = raw?.sender?.displayName;
+        if (raw?.metadata?.linkExpired) {
+          availabilityNotice = '外部原文链接已失效，仅保留本地归档原文。';
         }
       }
 
       const hasUnparsedAttachments = Boolean(row.has_unparsed_attachments);
-      timeline.push({
+      const entry = {
         id: row.id,
         sourceVersionId: row.id,
         channel: row.channel,
@@ -127,7 +153,11 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         hasUnparsedAttachments,
         attachmentNotice: hasUnparsedAttachments ? '包含未解析附件，请在原渠道查看完整附件。' : null,
         relatedWorkItems: workItemLinksBySv.get(row.id) || [],
-      });
+      };
+      if (availability === 'available') {
+        timelineSenderNames.set(entry, senderDisplayName);
+      }
+      timeline.push(entry);
     }
 
     // Strict reverse-chronological order with deterministic tie-breaker
@@ -244,10 +274,12 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       const otherPeople = db.prepare(
         `SELECT id, display_name, priority FROM person WHERE merged_into IS NULL AND id != ?`,
       ).all(resolvedId);
+      const otherCompanies = resolveActivePersonCompanies(db);
+      const targetCompanyName = company.name.toLowerCase();
       for (const other of otherPeople) {
         if (relatedMap.has(other.id)) continue;
-        const otherCompany = resolvePersonCompany(other.id, null);
-        if (otherCompany?.name && otherCompany.name.toLowerCase() === company.name.toLowerCase()) {
+        const otherCompany = otherCompanies.get(other.id);
+        if (otherCompany?.name && otherCompany.name.toLowerCase() === targetCompanyName) {
           relatedMap.set(other.id, {
             id: other.id,
             displayName: other.display_name,
@@ -301,73 +333,75 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
        WHERE e.work_item_id = ?`,
     ).all(workItemId);
 
-    const hydratedEvidence = [];
-    for (const row of evidenceRows) {
-      const isUnauthorized =
-        row.connection_status === 'revoked' ||
-        row.allowed_scope === 'revoked' ||
-        row.allowed_scope === 'restricted' ||
-        row.allowed_scope === 'confidential';
-      if (isUnauthorized) {
-        hydratedEvidence.push({
-          id: row.id,
-          sourceVersionId: row.source_version_id,
-          channel: row.channel,
-          nativeId: row.native_id,
-          version: row.version,
-          occurredAt: row.occurred_at,
-          sourceName: row.connection_name || row.connection_id,
-          retracted: Boolean(row.retracted),
-          authorized: false,
-          availability: 'unauthorized',
-          availabilityNotice: `来源「${row.connection_name || row.connection_id}」未授权或已被撤权，受限原文已隐藏。`,
-          quote: null,
-          originalText: null,
-          sender: null,
-          metadata: {},
-        });
-        continue;
-      }
+    const hydratedEvidence = await mapWithConcurrency(
+      evidenceRows,
+      EVIDENCE_READ_CONCURRENCY,
+      async (row) => {
+        const isUnauthorized =
+          row.connection_status === 'revoked' ||
+          row.allowed_scope === 'revoked' ||
+          row.allowed_scope === 'restricted' ||
+          row.allowed_scope === 'confidential';
+        if (isUnauthorized) {
+          return {
+            id: row.id,
+            sourceVersionId: row.source_version_id,
+            channel: row.channel,
+            nativeId: row.native_id,
+            version: row.version,
+            occurredAt: row.occurred_at,
+            sourceName: row.connection_name || row.connection_id,
+            retracted: Boolean(row.retracted),
+            authorized: false,
+            availability: 'unauthorized',
+            availabilityNotice: `来源「${row.connection_name || row.connection_id}」未授权或已被撤权，受限原文已隐藏。`,
+            quote: null,
+            originalText: null,
+            sender: null,
+            metadata: {},
+          };
+        }
 
-      try {
-        const original = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
-        hydratedEvidence.push({
-          id: row.id,
-          sourceVersionId: row.source_version_id,
-          channel: row.channel,
-          nativeId: row.native_id,
-          version: row.version,
-          occurredAt: row.occurred_at,
-          sourceName: row.connection_name || row.connection_id,
-          retracted: Boolean(row.retracted),
-          authorized: true,
-          availability: 'available',
-          availabilityNotice: null,
-          quote: row.quote,
-          originalText: original.text,
-          sender: original.sender,
-          metadata: original.metadata || {},
-        });
-      } catch {
-        hydratedEvidence.push({
-          id: row.id,
-          sourceVersionId: row.source_version_id,
-          channel: row.channel,
-          nativeId: row.native_id,
-          version: row.version,
-          occurredAt: row.occurred_at,
-          sourceName: row.connection_name || row.connection_id,
-          retracted: Boolean(row.retracted),
-          authorized: true,
-          availability: 'missing',
-          availabilityNotice: '原文文件缺失或校验失败，保留已提取引文。',
-          quote: row.quote,
-          originalText: null,
-          sender: null,
-          metadata: {},
-        });
-      }
-    }
+        try {
+          const original = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
+          return {
+            id: row.id,
+            sourceVersionId: row.source_version_id,
+            channel: row.channel,
+            nativeId: row.native_id,
+            version: row.version,
+            occurredAt: row.occurred_at,
+            sourceName: row.connection_name || row.connection_id,
+            retracted: Boolean(row.retracted),
+            authorized: true,
+            availability: 'available',
+            availabilityNotice: null,
+            quote: row.quote,
+            originalText: original.text,
+            sender: original.sender,
+            metadata: original.metadata || {},
+          };
+        } catch {
+          return {
+            id: row.id,
+            sourceVersionId: row.source_version_id,
+            channel: row.channel,
+            nativeId: row.native_id,
+            version: row.version,
+            occurredAt: row.occurred_at,
+            sourceName: row.connection_name || row.connection_id,
+            retracted: Boolean(row.retracted),
+            authorized: true,
+            availability: 'missing',
+            availabilityNotice: '原文文件缺失或校验失败，保留已提取引文。',
+            quote: row.quote,
+            originalText: null,
+            sender: null,
+            metadata: {},
+          };
+        }
+      },
+    );
 
     const decisions = db.prepare(
       `SELECT * FROM decision WHERE work_item_id = ? ORDER BY created_at DESC`,
@@ -410,10 +444,9 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       ).all(...sourceVersionIds);
     }
 
-    const loaded = [];
-    for (const row of rows) {
+    return mapWithConcurrency(rows, EVIDENCE_READ_CONCURRENCY, async (row) => {
       const raw = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
-      loaded.push({
+      return {
         id: row.id,
         nativeId: row.native_id,
         version: row.version,
@@ -426,9 +459,8 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         retracted: Boolean(row.retracted),
         text: raw.text,
         metadata: raw.metadata || {},
-      });
-    }
-    return loaded;
+      };
+    });
   }
 
   return {

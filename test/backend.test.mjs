@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { resolveActivePersonCompanies, resolvePersonCompany } from '../src/db/brief-query.mjs';
+import { mapWithConcurrency } from '../src/db/store/shared.mjs';
 import { createStore } from '../src/db/store.mjs';
 import { buildApp } from '../src/server/app.mjs';
 
@@ -320,6 +322,138 @@ test('Identity P0 rules classify shared mailboxes (R5) and bots (R6) without cre
       assert.equal(res.identities[1].kind, 'bot');
       assert.equal(res.identities[1].personId, null);
       assert.equal(store.getStats().counts.people, 0);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+test('mapWithConcurrency preserves order, bounds active work, and propagates errors', async () => {
+  const delays = [18, 4, 12, 2, 9, 1, 6];
+  let active = 0;
+  let maxActive = 0;
+  const result = await mapWithConcurrency(delays, 3, async (delay, index) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    active -= 1;
+    return index * 2;
+  });
+
+  assert.equal(maxActive, 3);
+  assert.deepEqual(result, delays.map((_, index) => index * 2));
+  assert.deepEqual(await mapWithConcurrency([], 3, async () => 'unused'), []);
+  await assert.rejects(
+    mapWithConcurrency([1, 2], 2, async () => {
+      throw new Error('read failed');
+    }),
+    /read failed/,
+  );
+});
+
+test('resolveActivePersonCompanies matches per-person company resolution for every active contact', async () => {
+  await withTempDir(async (dir) => {
+    const store = createStore({
+      dbPath: join(dir, 'companies.sqlite'),
+      vaultDir: join(dir, 'vault'),
+    });
+
+    try {
+      const ingested = await store.ingestSources({
+        connection: { id: 'conn_mail', channel: 'email' },
+        sources: [
+          {
+            nativeId: 'msg-alice',
+            channel: 'email',
+            occurredAt: '2026-06-01T08:00:00+08:00',
+            sender: {
+              channel: 'email',
+              nativeId: 'alice@cobalt.example',
+              displayName: 'Alice',
+              attrs: [{ type: 'company', rawValue: 'Cobalt Capital', authority: 'observed', source: 'signature' }],
+            },
+            text: 'Alice',
+          },
+          {
+            nativeId: 'msg-bernard',
+            channel: 'email',
+            occurredAt: '2026-06-01T08:01:00+08:00',
+            sender: {
+              channel: 'email',
+              nativeId: 'bernard@cobalt.example',
+              displayName: 'Bernard',
+              attrs: [{ type: 'company', rawValue: 'cobalt capital', authority: 'observed', source: 'signature' }],
+            },
+            text: 'Bernard',
+          },
+          {
+            nativeId: 'msg-carol',
+            channel: 'email',
+            occurredAt: '2026-06-01T08:02:00+08:00',
+            sender: { channel: 'email', nativeId: 'carol@beacon.example', displayName: 'Carol' },
+            text: 'Carol',
+          },
+          {
+            nativeId: 'msg-dave',
+            channel: 'email',
+            occurredAt: '2026-06-01T08:03:00+08:00',
+            sender: { channel: 'email', nativeId: 'dave@gmail.com', displayName: 'Dave' },
+            text: 'Dave',
+          },
+          {
+            nativeId: 'msg-erin',
+            channel: 'email',
+            occurredAt: '2026-06-01T08:04:00+08:00',
+            sender: {
+              channel: 'email',
+              nativeId: 'erin@old.example',
+              displayName: 'Erin',
+              attrs: [{ type: 'company', rawValue: 'Ignored Signature', authority: 'observed', source: 'signature' }],
+            },
+            text: 'Erin',
+          },
+          {
+            nativeId: 'msg-merged',
+            channel: 'email',
+            occurredAt: '2026-06-01T08:05:00+08:00',
+            sender: {
+              channel: 'email',
+              nativeId: 'merged@other.example',
+              displayName: 'Merged',
+              attrs: [{ type: 'company', rawValue: 'Cobalt Capital', authority: 'observed', source: 'signature' }],
+            },
+            text: 'Merged',
+          },
+        ],
+      });
+
+      const [alice, , carol, dave, erin, merged] = ingested.sources.map((source) => source.personId);
+      store.db.prepare(
+        `INSERT INTO organization (id, name, domains_json, aliases_json)
+         VALUES ('org_acme', 'Acme Holdings', '[]', '[]')`,
+      ).run();
+      store.db.prepare(
+        `INSERT INTO affiliation (id, person_id, organization_id, title, valid_from, valid_to)
+         VALUES ('aff_erin', ?, 'org_acme', 'Partner', '2026-01-01T00:00:00.000Z', NULL)`,
+      ).run(erin);
+      assert.equal(store.mergePeople({ targetPersonId: alice, sourcePersonId: merged }).merged, true);
+
+      const activeIds = store.db.prepare(
+        'SELECT id FROM person WHERE merged_into IS NULL ORDER BY id',
+      ).all().map((row) => row.id);
+      const companies = resolveActivePersonCompanies(store.db);
+      for (const id of activeIds) {
+        assert.deepEqual(
+          companies.get(id) || null,
+          resolvePersonCompany(store.db, id, null),
+        );
+      }
+
+      assert.deepEqual(companies.get(alice), { id: 'company:cobalt capital', name: 'Cobalt Capital' });
+      assert.deepEqual(companies.get(carol), { id: 'domain:beacon.example', name: 'beacon.example' });
+      assert.deepEqual(companies.get(erin), { id: 'org_acme', name: 'Acme Holdings' });
+      assert.equal(companies.get(dave), undefined);
+      assert.equal(companies.has(merged), false);
     } finally {
       store.close();
     }

@@ -4,6 +4,11 @@ import {
   resolvePersonCompany as resolvePersonCompanyInDb,
   resolvePersonId as resolvePersonIdInDb,
 } from '../db/brief-query.mjs';
+import {
+  EVIDENCE_READ_CONCURRENCY,
+  mapWithConcurrency,
+  timelineSenderNames,
+} from '../db/store/shared.mjs';
 import { verifyCitationsAndPermissions } from '../pipeline/checks.mjs';
 import { validateSchema } from '../pipeline/schemas.mjs';
 import { constantTimeEqual, hashSecret, verifySessionToken } from '../server/auth.mjs';
@@ -181,66 +186,69 @@ export function createReadOnlyStore({ db, vaultDir }) {
        WHERE e.work_item_id = ?`,
     ).all(workItemId);
 
-    const hydratedEvidence = [];
-    for (const row of evidenceRows) {
-      const isUnauthorized = row.connection_status === 'revoked' || row.allowed_scope === 'revoked';
-      if (isUnauthorized) {
-        hydratedEvidence.push({
-          id: row.id,
-          sourceVersionId: row.source_version_id,
-          channel: row.channel,
-          nativeId: row.native_id,
-          version: row.version,
-          occurredAt: row.occurred_at,
-          sourceName: row.connection_name || row.connection_id,
-          retracted: Boolean(row.retracted),
-          authorized: false,
-          availability: 'unauthorized',
-          quote: null,
-          originalText: null,
-          sender: null,
-          metadata: {},
-        });
-        continue;
-      }
+    const hydratedEvidence = await mapWithConcurrency(
+      evidenceRows,
+      EVIDENCE_READ_CONCURRENCY,
+      async (row) => {
+        const isUnauthorized =
+          row.connection_status === 'revoked' || row.allowed_scope === 'revoked';
+        if (isUnauthorized) {
+          return {
+            id: row.id,
+            sourceVersionId: row.source_version_id,
+            channel: row.channel,
+            nativeId: row.native_id,
+            version: row.version,
+            occurredAt: row.occurred_at,
+            sourceName: row.connection_name || row.connection_id,
+            retracted: Boolean(row.retracted),
+            authorized: false,
+            availability: 'unauthorized',
+            quote: null,
+            originalText: null,
+            sender: null,
+            metadata: {},
+          };
+        }
 
-      try {
-        const original = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
-        hydratedEvidence.push({
-          id: row.id,
-          sourceVersionId: row.source_version_id,
-          channel: row.channel,
-          nativeId: row.native_id,
-          version: row.version,
-          occurredAt: row.occurred_at,
-          sourceName: row.connection_name || row.connection_id,
-          retracted: Boolean(row.retracted),
-          authorized: true,
-          availability: 'available',
-          quote: row.quote,
-          originalText: original.text,
-          sender: original.sender,
-          metadata: original.metadata || {},
-        });
-      } catch {
-        hydratedEvidence.push({
-          id: row.id,
-          sourceVersionId: row.source_version_id,
-          channel: row.channel,
-          nativeId: row.native_id,
-          version: row.version,
-          occurredAt: row.occurred_at,
-          sourceName: row.connection_name || row.connection_id,
-          retracted: Boolean(row.retracted),
-          authorized: true,
-          availability: 'missing',
-          quote: row.quote,
-          originalText: null,
-          sender: null,
-          metadata: {},
-        });
-      }
-    }
+        try {
+          const original = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
+          return {
+            id: row.id,
+            sourceVersionId: row.source_version_id,
+            channel: row.channel,
+            nativeId: row.native_id,
+            version: row.version,
+            occurredAt: row.occurred_at,
+            sourceName: row.connection_name || row.connection_id,
+            retracted: Boolean(row.retracted),
+            authorized: true,
+            availability: 'available',
+            quote: row.quote,
+            originalText: original.text,
+            sender: original.sender,
+            metadata: original.metadata || {},
+          };
+        } catch {
+          return {
+            id: row.id,
+            sourceVersionId: row.source_version_id,
+            channel: row.channel,
+            nativeId: row.native_id,
+            version: row.version,
+            occurredAt: row.occurred_at,
+            sourceName: row.connection_name || row.connection_id,
+            retracted: Boolean(row.retracted),
+            authorized: true,
+            availability: 'missing',
+            quote: row.quote,
+            originalText: null,
+            sender: null,
+            metadata: {},
+          };
+        }
+      },
+    );
 
     const company = resolvePersonCompany(item.person_id, item.project_org_id);
     return {
@@ -284,29 +292,43 @@ export function createReadOnlyStore({ db, vaultDir }) {
         ).all(...identIds)
       : [];
 
+    const sourceReads = await mapWithConcurrency(
+      sourceRows,
+      EVIDENCE_READ_CONCURRENCY,
+      async (row) => {
+        const isUnauthorized =
+          row.connection_status === 'revoked' || row.allowed_scope === 'revoked';
+        if (isUnauthorized) return { status: 'unauthorized' };
+        try {
+          const raw = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
+          return { status: 'available', raw };
+        } catch {
+          return { status: 'missing' };
+        }
+      },
+    );
+
     const timeline = [];
-    for (const row of sourceRows) {
-      const isUnauthorized = row.connection_status === 'revoked' || row.allowed_scope === 'revoked';
-      let availability = 'available';
+    for (let index = 0; index < sourceRows.length; index += 1) {
+      const row = sourceRows[index];
+      const read = sourceReads[index];
+      const isUnauthorized = read.status === 'unauthorized';
+      const availability = read.status;
       let summary = null;
       let subject = null;
       let externalUrl = null;
+      let senderDisplayName = null;
 
-      if (isUnauthorized) {
-        availability = 'unauthorized';
-      } else {
-        try {
-          const raw = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
-          const cleanText = String(raw?.text || '').replace(/\s+/g, ' ').trim();
-          summary = cleanText.length > 160 ? `${cleanText.slice(0, 160)}...` : cleanText;
-          subject = raw?.metadata?.subject || null;
-          externalUrl = raw?.metadata?.externalUrl || raw?.metadata?.url || null;
-        } catch {
-          availability = 'missing';
-        }
+      if (availability === 'available') {
+        const raw = read.raw;
+        const cleanText = String(raw?.text || '').replace(/\s+/g, ' ').trim();
+        summary = cleanText.length > 160 ? `${cleanText.slice(0, 160)}...` : cleanText;
+        subject = raw?.metadata?.subject || null;
+        externalUrl = raw?.metadata?.externalUrl || raw?.metadata?.url || null;
+        senderDisplayName = raw?.sender?.displayName;
       }
 
-      timeline.push({
+      const entry = {
         id: row.id,
         sourceVersionId: row.id,
         channel: row.channel,
@@ -319,7 +341,11 @@ export function createReadOnlyStore({ db, vaultDir }) {
         subject,
         summary,
         hasUnparsedAttachments: Boolean(row.has_unparsed_attachments),
-      });
+      };
+      if (availability === 'available') {
+        timelineSenderNames.set(entry, senderDisplayName);
+      }
+      timeline.push(entry);
     }
 
     timeline.sort((a, b) => {
@@ -627,33 +653,48 @@ function createReadTools(store) {
     const detail = await store.getPersonTimeline(personId);
     if (!detail) return null;
 
-    const nameReads = new Map();
     const entries = [];
+    const directNames = [];
+    const fallbackNameReads = new Map();
+    const namesQueued = new Set();
     for (const entry of detail.timeline) {
       const { sourceVersionId } = entry;
       const source = sourceFor(sourceVersionId);
       if (!entry.authorized || !source) continue;
       const identityId = source.sender_identity_id;
       entries.push({ entry, identityId });
-      if (entry.availability === 'available' && !nameReads.has(identityId)) {
-        // The latest name in the identity table may come from a hidden source.
-        const name = readEvidenceFile(store.vaultDir, source.file_path, source.content_hash)
-          .then(({ sender }) => ({
-            identityId,
-            sourceVersionId,
-            displayName: typeof sender?.displayName === 'string' ? sender.displayName : null,
-          }))
-          .catch(() => null);
-        nameReads.set(identityId, name);
+      if (entry.availability !== 'available' || namesQueued.has(identityId)) continue;
+      namesQueued.add(identityId);
+
+      // The latest name in the identity table may come from a hidden source.
+      if (timelineSenderNames.has(entry)) {
+        const storedName = timelineSenderNames.get(entry);
+        directNames.push({
+          identityId,
+          sourceVersionId,
+          displayName: typeof storedName === 'string' ? storedName : null,
+        });
+        continue;
       }
+
+      const name = readEvidenceFile(store.vaultDir, source.file_path, source.content_hash)
+        .then(({ sender }) => ({
+          identityId,
+          sourceVersionId,
+          displayName: typeof sender?.displayName === 'string' ? sender.displayName : null,
+        }))
+        .catch(() => null);
+      fallbackNameReads.set(identityId, name);
     }
 
-    const names = await Promise.all(nameReads.values());
+    const fallbackNames = fallbackNameReads.size > 0
+      ? await Promise.all(fallbackNameReads.values())
+      : [];
     const liveEntries = entries.filter(({ entry }) => sourceFor(entry.sourceVersionId));
     if (liveEntries.length === 0) return null;
     const liveIds = new Set(liveEntries.map(({ identityId }) => identityId));
-    const liveNames = new Map(names
-      .filter((entry) => entry && sourceFor(entry.sourceVersionId))
+    const liveNames = new Map([...directNames, ...fallbackNames]
+      .filter((name) => name && sourceFor(name.sourceVersionId))
       .map(({ identityId, displayName }) => [identityId, displayName]));
     const identities = detail.person.identities
       .filter(({ id }) => liveIds.has(id))
