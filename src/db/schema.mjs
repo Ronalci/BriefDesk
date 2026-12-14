@@ -3,12 +3,14 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { assertSupportedSchemaVersion } from './migrations.mjs';
 import { ensureSchedulerSchema } from '../notify/scheduler.mjs';
+import { ensureBriefIndexes } from './brief-query.mjs';
 
 export function ensureCoreSchema(db) {
   ensureSchedulerSchema(db);
+  ensureBriefIndexes(db);
 }
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export function openDatabase(dbPath) {
   if (dbPath !== ':memory:') {

@@ -24,6 +24,7 @@ import {
 } from './credentials.mjs';
 import { openDatabase, withImmediateTransaction } from './schema.mjs';
 import { readEvidenceFile, sha256, writeEvidenceFile } from './vault.mjs';
+import { countBriefItems, queryBriefRows } from './brief-query.mjs';
 
 const SHARED_EMAIL_PREFIXES = new Set([
   'ir', 'info', 'team', 'support', 'sales', 'hello', 'contact', 'admin', 'hr', 'legal', 'finance',
@@ -1364,95 +1365,7 @@ export function createStore({
   }
 
   function listBriefItems() {
-    const publicEmailDomains = [...PUBLIC_EMAIL_DOMAINS_FOR_ORG];
-    const placeholders = publicEmailDomains.map(() => '?').join(',');
-    return db.prepare(
-      `WITH RECURSIVE active_person(id, merged_into) AS (
-         SELECT id, merged_into FROM person
-         UNION ALL
-         SELECT p.id, p.merged_into FROM person p
-         JOIN active_person ap ON ap.merged_into = p.id
-       ),
-       resolved_person AS (
-         SELECT DISTINCT person.id AS source_id, ap.id
-         FROM person JOIN active_person ap ON ap.id = person.id
-         WHERE ap.merged_into IS NULL
-       ),
-       resolved_email AS (
-         SELECT rp.source_id AS person_id,
-                (SELECT i.native_id
-                 FROM identity_link il JOIN identity i ON i.id = il.identity_id
-                 WHERE il.person_id = rp.id AND il.status IN ('auto', 'confirmed')
-                   AND i.channel = 'email'
-                 LIMIT 1) AS native_id
-         FROM resolved_person rp
-       ),
-       person_company AS (
-         SELECT rp.source_id AS person_id,
-                COALESCE(
-                  (SELECT o.id || char(31) || o.name
-                   FROM affiliation a JOIN organization o ON o.id = a.organization_id
-                   WHERE a.person_id = rp.id AND o.name <> ''
-                   ORDER BY CASE WHEN a.valid_to IS NULL THEN 0 ELSE 1 END, a.valid_from DESC
-                   LIMIT 1),
-                  (SELECT 'company:' || lower(trim(ia.raw_value)) || char(31) || trim(ia.raw_value)
-                   FROM identity_link il JOIN identity_attr ia ON ia.identity_id = il.identity_id
-                   WHERE il.person_id = rp.id AND il.status IN ('auto', 'confirmed')
-                     AND ia.type IN ('company', 'corp_name', 'remark_corp_name', 'organization', 'org')
-                   ORDER BY CASE ia.authority WHEN 'authoritative' THEN 0 WHEN 'observed' THEN 1 ELSE 2 END,
-                            ia.observed_at DESC
-                   LIMIT 1),
-                  (SELECT 'domain:' || lower(substr(re.native_id, instr(re.native_id, '@') + 1)) ||
-                          char(31) || lower(substr(re.native_id, instr(re.native_id, '@') + 1))
-                   FROM resolved_email re
-                   WHERE re.person_id = rp.id AND instr(re.native_id, '@') > 0
-                     AND length(substr(re.native_id, instr(re.native_id, '@') + 1)) > 0
-                     AND lower(substr(re.native_id, instr(re.native_id, '@') + 1)) NOT IN (${placeholders})
-                   LIMIT 1)
-                ) AS company
-         FROM resolved_person rp
-       ),
-       latest_event AS (
-         SELECT e.work_item_id, ev.id AS event_id, ev.title AS event_title,
-                row_number() OVER (
-                  PARTITION BY e.work_item_id ORDER BY ev.occurred_at DESC, ev.id ASC
-                ) AS position
-         FROM evidence e JOIN event ev ON ev.source_version_id = e.source_version_id
-       ),
-       item_channels AS (
-         SELECT work_item_id, json_group_array(channel) AS channels_json
-         FROM (
-           SELECT DISTINCT e.work_item_id, sv.channel
-           FROM evidence e
-           JOIN source_version sv ON sv.id = e.source_version_id
-         )
-         GROUP BY work_item_id
-       )
-       SELECT wi.*, p.display_name AS person_name, pr.name AS project_name,
-              pr.organization_id AS project_org_id,
-              substr(pc.value, 1, instr(pc.value, char(31)) - 1) AS company_id,
-              substr(pc.value, instr(pc.value, char(31)) + 1) AS company_name,
-              le.event_id AS latest_event_id, le.event_title AS latest_event_title,
-              ic.channels_json, wd.id AS draft_id, wd.updated_at AS draft_updated_at
-       FROM work_item wi
-       LEFT JOIN person p ON p.id = wi.person_id
-       LEFT JOIN project pr ON pr.id = wi.project_id
-       LEFT JOIN organization pr_org ON pr_org.id = pr.organization_id
-       LEFT JOIN (
-         SELECT wi_inner.id AS work_item_id,
-                CASE WHEN pr_org_inner.name IS NOT NULL AND pr_org_inner.name <> ''
-                     THEN pr_inner.organization_id || char(31) || pr_org_inner.name
-                     ELSE pc_inner.company END AS value
-         FROM work_item wi_inner
-         LEFT JOIN project pr_inner ON pr_inner.id = wi_inner.project_id
-         LEFT JOIN organization pr_org_inner ON pr_org_inner.id = pr_inner.organization_id
-         LEFT JOIN person_company pc_inner ON pc_inner.person_id = wi_inner.person_id
-       ) pc ON pc.work_item_id = wi.id
-       LEFT JOIN latest_event le ON le.work_item_id = wi.id AND le.position = 1
-       LEFT JOIN item_channels ic ON ic.work_item_id = wi.id
-       LEFT JOIN work_item_draft wd ON wd.work_item_id = wi.id
-       ORDER BY wi.updated_at DESC, wi.id ASC`,
-    ).all(...publicEmailDomains).map(enrichBriefRow);
+    return queryBriefRows(db, enrichBriefRow);
   }
 
   function queryBrief({ groupBy = null, status = 'all', q = '', limit = null, cursor = null } = {}) {
@@ -1476,67 +1389,23 @@ export function createStore({
       }
     }
 
-    const allItems = listBriefItems();
-    const queryFiltered = keyword
-      ? allItems.filter((item) => {
-          const haystack = [
-            item.title,
-            item.summary,
-            item.person_name,
-            item.project_name,
-            item.company_name,
-            item.candidate?.person,
-            item.candidate?.project,
-            item.candidate?.recommendation,
-            item.candidate?.nextStep,
-          ]
-            .filter(Boolean)
-            .join('\n')
-            .toLowerCase();
-          return haystack.includes(keyword);
-        })
-      : allItems;
-
-    const counts = {
-      total: queryFiltered.length,
-      pending: 0,
-      completed: 0,
-      published: 0,
-      pending_verification: 0,
-      stale: 0,
-      muted: 0,
-    };
-    for (const item of queryFiltered) {
-      if (item.status === 'published') counts.published += 1;
-      else if (item.status === 'pending_verification') counts.pending_verification += 1;
-      else if (item.status === 'stale') counts.stale += 1;
-      else if (item.status === 'completed') counts.completed += 1;
-      else if (item.status === 'muted') counts.muted += 1;
-
-      if (item.status === 'published' || item.status === 'pending_verification' || item.status === 'stale') {
-        counts.pending += 1;
-      }
-    }
-
-    const filteredItems = queryFiltered.filter((item) => {
-      if (normalizedStatus === 'all') return true;
-      if (normalizedStatus === 'pending') {
-        return item.status === 'published' || item.status === 'pending_verification' || item.status === 'stale';
-      }
-      return item.status === normalizedStatus;
-    });
-    let items = filteredItems;
-    let nextCursor = null;
+    let safeLimit = null;
     if (limit !== null && limit !== undefined) {
       const numericLimit = Number(limit);
       if (!Number.isInteger(numericLimit) || numericLimit < 1 || numericLimit > 500) {
         throw new Error('invalid_limit');
       }
-      const safeLimit = numericLimit;
-      if (page) {
-        items = items.filter((item) => item.updated_at < page.updatedAt
-          || (item.updated_at === page.updatedAt && item.id > page.id));
-      }
+      safeLimit = numericLimit;
+    }
+    const counts = countBriefItems(db, keyword);
+    let items = queryBriefRows(db, enrichBriefRow, {
+      keyword,
+      status: normalizedStatus,
+      page,
+      limit: safeLimit === null ? null : safeLimit + 1,
+    });
+    let nextCursor = null;
+    if (safeLimit !== null) {
       if (items.length > safeLimit) {
         const last = items[safeLimit - 1];
         nextCursor = Buffer.from(JSON.stringify({ updatedAt: last.updated_at, id: last.id }))

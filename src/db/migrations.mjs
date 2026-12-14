@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createEncryptedBackup } from './backup.mjs';
 import { ensureCoreSchema, initSchema, SCHEMA_VERSION } from './schema.mjs';
+import { ensureBriefIndexes } from './brief-query.mjs';
 
 function quoteShellArg(value) {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
@@ -63,6 +64,15 @@ function createModuleSchemas(db) {
   ensureCoreSchema(db);
 }
 
+function hasIndex(db, name) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?").get(name));
+}
+
+function createBriefIndexes(db) {
+  ensureBriefIndexes(db);
+  db.prepare("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'").run();
+}
+
 // Keep historical migration names stable: existing installations use them to
 // verify that a backup was created by a compatible release.
 export const MIGRATIONS = Object.freeze([
@@ -92,6 +102,19 @@ export const MIGRATIONS = Object.freeze([
       'notification_pending_digest',
       'daily_brief_run',
     ].every((table) => hasTable(db, table)),
+  }),
+  Object.freeze({
+    version: 4,
+    name: 'brief-query-indexes',
+    irreversible: false,
+    rollback: '可删除本迁移新增的四个索引；升级前加密备份仍可用于完整恢复。',
+    up: createBriefIndexes,
+    present: (db) => [
+      'idx_work_item_brief_order',
+      'idx_work_item_brief_status',
+      'idx_evidence_work_item_source',
+      'idx_event_source_version_occurred',
+    ].every((index) => hasIndex(db, index)),
   }),
 ]);
 

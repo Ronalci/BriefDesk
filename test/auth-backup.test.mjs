@@ -416,7 +416,13 @@ test('Client closure APIs: brief filter/group/search/counts, person reverse time
         status: 'published',
         title: 'Colin Cobalt 结构分析跟进',
         summary: '比较溢价、票息与下行保护',
-        candidate: { title: 'Colin Cobalt 结构分析跟进', person: 'Colin Ryan', project: 'Project Cobalt' },
+        candidate: {
+          title: 'Colin Cobalt 结构分析跟进',
+          person: 'Colin Ryan',
+          project: 'Project Cobalt',
+          recommendation: 'Contact Élodie about the draft',
+          nextStep: 'Confirm Friday delivery',
+        },
         citations: [{ sourceVersionId: 'sv_colin_1', quote: '希望比较溢价与票息，期待本周初版方案。' }],
         nowMs: 1000,
       });
@@ -464,6 +470,19 @@ test('Client closure APIs: brief filter/group/search/counts, person reverse time
       assert.equal(briefCompleted.statusCode, 200);
       assert.equal(briefCompleted.json().items.length, 1);
 
+      const companySearch = await app.inject({ method: 'GET', url: '/api/v1/brief?q=Cobalt%20Capital' });
+      assert.equal(companySearch.statusCode, 200);
+      assert.equal(companySearch.json().items.length, 2);
+      assert.ok(companySearch.json().items.some(({ id }) => id === wiCobaltPending.id));
+      assert.equal(companySearch.json().counts.total, 2);
+
+      for (const keyword of ['ÉLODIE', 'friday delivery']) {
+        const result = await app.inject({ method: 'GET', url: `/api/v1/brief?q=${encodeURIComponent(keyword)}` });
+        assert.equal(result.statusCode, 200);
+        assert.deepEqual(result.json().items.map(({ id }) => id), [wiCobaltPending.id]);
+        assert.equal(result.json().counts.total, 1);
+      }
+
       const briefPage = await app.inject({ method: 'GET', url: '/api/v1/brief?limit=2' });
       assert.equal(briefPage.statusCode, 200);
       assert.equal(briefPage.json().items.length, 2);
@@ -509,6 +528,13 @@ test('Client closure APIs: brief filter/group/search/counts, person reverse time
         assert.ok(Array.isArray(grouped.json().groups));
         assert.ok(grouped.json().groups.length >= 2);
       }
+
+      const pagedCompanyGroups = await app.inject({ method: 'GET', url: '/api/v1/brief?groupBy=company&limit=1' });
+      assert.equal(pagedCompanyGroups.statusCode, 200);
+      assert.equal(pagedCompanyGroups.json().items.length, 1);
+      assert.equal(pagedCompanyGroups.json().groups.length, 1);
+      assert.equal(pagedCompanyGroups.json().groups[0].items.length, 1);
+      assert.equal(pagedCompanyGroups.json().counts.total, 3);
 
       // 2. Test /api/v1/people/:id & /api/v1/people/:id/timeline
       const personDetail = await app.inject({ method: 'GET', url: `/api/v1/people/${colinPersonId}` });

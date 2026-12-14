@@ -462,7 +462,14 @@ export async function seedDemoWorkspace(store) {
     throw new Error('store is required');
   }
 
-  const seedTimeMs = Date.now();
+  const now = new Date();
+  const shanghaiDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const seedTimeMs = Date.parse(`${shanghaiDate}T10:30:00+08:00`);
   const seedIso = new Date(seedTimeMs).toISOString();
   const seedDate = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
