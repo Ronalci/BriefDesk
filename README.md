@@ -99,18 +99,6 @@ BriefDesk draws on [Agent Management Science (AMS)](https://agent-sciences.org/b
   <sub>Organization inspired by <a href="https://agent-sciences.org/blog/ams/">AMS</a>. The stages and checks shown here are implemented in BriefDesk.</sub>
 </p>
 
-```mermaid
-flowchart LR
-  S["Approved sources<br/>Mail · Calendar · Chat · Feeds"] --> E["1. Source-isolated extraction<br/>Facts, requests, dates and quotes"]
-  E --> M["2. Synthesis<br/>Preserve conflicts, unknowns and scope"]
-  M --> C["3. Programmatic checks<br/>Citations, versions and permissions"]
-  C --> R{"High risk?<br/>Date conflict / identity ambiguity /<br/>new external commitment"}
-  R -- "Routine, low risk" --> P["Publish brief card"]
-  R -- "Risk triggered" --> V["4. Isolated review<br/>Candidate claims + authorized originals"]
-  V -- "Pass / at most 1 revision" --> P
-  V -- "Insufficient or disputed evidence" --> H["Pending verification<br/>with a concrete check"]
-```
-
 - **Extract each source independently.** A chat follow-up cannot silently rewrite the conditions in an email.
 - **Check hard facts in code.** Citations must exist in the original. Stale versions, retracted messages and revoked permissions cannot support a published claim.
 - **Review high-risk items separately.** The reviewer receives candidate claims and authorized originals, with at most one targeted revision. Insufficient evidence remains pending verification.

@@ -1,147 +1,144 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="810" viewBox="0 0 1440 810" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="860" viewBox="0 0 1440 860" role="img" aria-labelledby="title desc">
   <title id="title">An AMS-inspired brief pipeline, illustrated with Project Cobalt</title>
-  <desc id="desc">Independent extraction reads an Outlook request, a Feishu follow-up and sent-mail coverage. Synthesis produces a candidate brief. Programmatic checks verify quotes, versions and permissions. Low-risk cards publish directly. High-risk cards go to an isolated reviewer, with at most one targeted revision. Missing evidence remains pending verification.</desc>
+  <desc id="desc">Independent source extraction produces a candidate brief. Code checks quotes, versions and permissions. Low-risk items publish directly. High-risk items go to isolated review, with at most one targeted revision. Failed checks or missing evidence remain pending verification.</desc>
   <defs>
     <style>
-      text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; fill: #292a27; }
-      .title { font-size: 31px; font-weight: 650; letter-spacing: -0.4px; }
-      .subtitle { font-size: 17px; fill: #73766e; }
-      .section { font-size: 14px; font-weight: 650; letter-spacing: 1.5px; fill: #77796f; }
-      .step { font-size: 13px; font-weight: 700; letter-spacing: 1.2px; }
-      .role { font-size: 23px; font-weight: 650; }
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; fill: #292a27; }
+      .title { font-size: 32px; font-weight: 600; }
+      .subtitle { font-size: 18px; fill: #73766e; }
+      .section { font-size: 14px; font-weight: 600; letter-spacing: 1.2px; fill: #77796f; }
+      .step { font-size: 13px; font-weight: 600; letter-spacing: 0.9px; }
+      .name { font-size: 23px; font-weight: 600; }
       .copy { font-size: 16px; fill: #6f7269; }
-      .quote { font-size: 16px; fill: #45483f; }
       .small { font-size: 14px; fill: #77796f; }
       .tag { font-size: 13px; font-weight: 600; }
+      .icon { fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
       .arrow { fill: none; stroke: #a5a79e; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       .return { fill: none; stroke: #b88752; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 6 5; }
-      .line { stroke: #dcddd5; stroke-width: 1.5; }
     </style>
-    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
-      <path d="M0 0L8 4.5L0 9" fill="none" stroke="#a5a79e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1L8 5L1 9" fill="none" stroke="#a5a79e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="return-arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
-      <path d="M0 0L8 4.5L0 9" fill="none" stroke="#b88752" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <marker id="return-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1L8 5L1 9" fill="none" stroke="#b88752" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <g id="extractor">
-      <rect x="-16" y="-8" width="32" height="8" rx="4" fill="#587e91"/>
-      <rect x="-13" y="-19" width="26" height="19" rx="7" fill="#587e91"/>
-      <circle cx="-5" cy="-9" r="2.3" fill="#fff"/>
-      <circle cx="5" cy="-9" r="2.3" fill="#fff"/>
-      <rect x="-19" y="-35" width="38" height="24" rx="4" fill="#fff" stroke="#8da8b6" stroke-width="1.5"/>
-      <path d="M-19-35L0-22L19-35" fill="none" stroke="#8da8b6" stroke-width="1.5"/>
-    </g>
-    <g id="reviewer">
-      <rect x="-16" y="-8" width="32" height="8" rx="4" fill="#8a7097"/>
-      <rect x="-13" y="-19" width="26" height="19" rx="7" fill="#8a7097"/>
-      <circle cx="-5" cy="-9" r="2.3" fill="#fff"/>
-      <circle cx="5" cy="-9" r="2.3" fill="#fff"/>
-      <path d="M-23-6A23 23 0 0 1 23-6L15-11H-15Z" fill="#fff" stroke="#b8a6c1" stroke-width="1.3"/>
-      <circle cx="-19" cy="-4" r="4" fill="#fff" stroke="#b8a6c1"/>
-      <circle cx="19" cy="-4" r="4" fill="#fff" stroke="#b8a6c1"/>
-      <circle cx="-18" cy="-12" r="4" fill="#fff" stroke="#b8a6c1"/>
-      <circle cx="18" cy="-12" r="4" fill="#fff" stroke="#b8a6c1"/>
-    </g>
   </defs>
-  <rect width="1440" height="810" rx="20" fill="#fbfbf8"/>
-  <text x="52" y="66" class="title">A brief is a claim to verify, not just text to generate</text>
-  <text x="52" y="99" class="subtitle">以 Project Cobalt 为例，将 AMS 的探索、验证、独立判定和返回修正映射到 BriefDesk。</text>
+  <rect width="1440" height="860" rx="20" fill="#fbfbf8"/>
+  <text x="48" y="62" class="title">A brief is a claim to verify, not just text to generate</text>
+  <text x="48" y="96" class="subtitle">以 Project Cobalt 为例，将 AMS 的分工、验证和独立判定落到 BriefDesk。</text>
 
-  <text x="52" y="151" class="section">BRIEFDESK JUDGMENT PIPELINE · 实际判断流程</text>
-  <text x="1045" y="151" class="step" fill="#b88752">ON REVISION · 复核要求修正时</text>
+  <path d="M1196 172V132Q1196 124 1188 124H514Q506 124 506 132V172" class="return" marker-end="url(#return-arrow)"/>
+  <rect x="740" y="112" width="222" height="25" rx="12.5" fill="#fbfbf8"/>
+  <text x="851" y="130" text-anchor="middle" class="tag" fill="#9a6d32">AT MOST ONE REVISION</text>
 
-  <path d="M1218 240V178Q1218 168 1208 168H690Q680 168 680 178V240" class="return" marker-end="url(#return-arrow)"/>
-  <rect x="848" y="156" width="206" height="26" rx="13" fill="#fbfbf8"/>
-  <text x="951" y="174" text-anchor="middle" class="small" fill="#9a6d32">At most one targeted revision</text>
+  <path d="M332 328H360M652 328H680M972 328H1000" class="arrow" marker-end="url(#arrow)"/>
 
-  <path d="M296 305H324" class="arrow" marker-end="url(#arrow)"/>
-  <path d="M582 305H610" class="arrow" marker-end="url(#arrow)"/>
-  <path d="M868 305H896" class="arrow" marker-end="url(#arrow)"/>
-
-  <g transform="translate(52 240)">
-    <rect width="244" height="275" rx="11" fill="#fff" stroke="#d9dad2"/>
-    <text x="18" y="31" class="step" fill="#587e91">EXPLORE · 分源提取</text>
-    <text x="18" y="64" class="role">Independent readers</text>
-    <g transform="translate(35 120)"><use href="#extractor"/></g>
-    <g transform="translate(122 120)"><use href="#extractor"/></g>
-    <g transform="translate(209 120)"><use href="#extractor"/></g>
-    <path d="M60 111H84M147 111H171" class="line" stroke-dasharray="3 4"/>
-    <text x="18" y="172" class="copy">Outlook · original request</text>
-    <text x="18" y="199" class="copy">Feishu · follow-up</text>
-    <text x="18" y="226" class="copy">Sent mail · coverage gap</text>
-    <text x="18" y="254" class="small">One authorized source per reader.</text>
+  <g transform="translate(48 172)">
+    <rect width="284" height="314" rx="13" fill="#fff" stroke="#d9dad2"/>
+    <text x="20" y="34" class="step" fill="#587e91">01 · EXPLORE / 分源提取</text>
+    <text x="20" y="70" class="name">Independent readers</text>
+    <g transform="translate(20 98)">
+      <rect width="36" height="36" rx="9" fill="#edf3f8"/>
+      <path d="M10 12h16v13H10zM10 12l8 6l8-6" class="icon" stroke="#57788f"/>
+      <text x="50" y="24" class="copy">Outlook · original request</text>
+    </g>
+    <g transform="translate(20 151)">
+      <rect width="36" height="36" rx="9" fill="#edf5ef"/>
+      <path d="M10 10h16v12H17l-5 5v-5h-2z" class="icon" stroke="#658371"/>
+      <text x="50" y="24" class="copy">Feishu · follow-up</text>
+    </g>
+    <g transform="translate(20 204)">
+      <rect width="36" height="36" rx="9" fill="#f3f0e8"/>
+      <path d="M10 10h16v17H10zM14 16h8M14 21h8" class="icon" stroke="#8e7c50"/>
+      <text x="50" y="24" class="copy">Sent mail · coverage gap</text>
+    </g>
+    <text x="20" y="283" class="small">One authorized source per reader.</text>
   </g>
 
-  <g transform="translate(324 240)">
-    <rect width="258" height="275" rx="11" fill="#fff" stroke="#d9dad2"/>
-    <text x="18" y="31" class="step" fill="#a04c35">SYNTHESIZE · 形成候选简报</text>
-    <text x="18" y="64" class="role">Candidate brief</text>
-    <rect x="18" y="88" width="222" height="132" rx="8" fill="#f7f5ef"/>
-    <rect x="31" y="102" width="88" height="19" rx="4" fill="#d9d6cc"/>
-    <rect x="31" y="133" width="190" height="8" rx="4" fill="#d9d6cc"/>
-    <rect x="31" y="151" width="164" height="8" rx="4" fill="#d9d6cc"/>
-    <rect x="31" y="177" width="101" height="24" rx="5" fill="#eee1b9"/>
-    <path d="M143 182l5 5l10-12" fill="none" stroke="#8d7138" stroke-width="1.8"/>
-    <text x="18" y="248" class="small">Keep the request, follow-up and</text>
-    <text x="18" y="268" class="small">unknown reply status attached.</text>
+  <g transform="translate(360 172)">
+    <rect width="292" height="314" rx="13" fill="#fff" stroke="#d9dad2"/>
+    <text x="20" y="34" class="step" fill="#a04c35">02 · SYNTHESIZE / 形成简报</text>
+    <text x="20" y="70" class="name">Candidate brief</text>
+    <rect x="20" y="100" width="252" height="116" rx="8" fill="#f7f5ef"/>
+    <rect x="34" y="116" width="100" height="14" rx="4" fill="#d9d6cc"/>
+    <rect x="34" y="148" width="211" height="8" rx="4" fill="#d9d6cc"/>
+    <rect x="34" y="166" width="180" height="8" rx="4" fill="#d9d6cc"/>
+    <rect x="34" y="188" width="102" height="16" rx="5" fill="#eee1b9"/>
+    <text x="20" y="251" class="small">Keep the request and follow-up.</text>
+    <text x="20" y="275" class="small">Keep the reply status unknown.</text>
   </g>
 
-  <g transform="translate(610 240)">
-    <rect width="258" height="275" rx="11" fill="#f3f3ed" stroke="#cfd1c6"/>
-    <text x="18" y="31" class="step" fill="#687c58">PROVE · 程序硬校验</text>
-    <text x="18" y="64" class="role">Check the evidence</text>
-    <rect x="24" y="96" width="32" height="42" rx="4" fill="#fff" stroke="#aeb5a4"/>
-    <path d="M31 106h18M31 115h18M31 124h12" class="arrow"/>
-    <path d="M42 138l6 6l12-14" fill="none" stroke="#687c58" stroke-width="2.2"/>
-    <text x="72" y="112" class="copy">✓ Quote exists</text>
-    <text x="72" y="137" class="copy">✓ Version is current</text>
-    <text x="24" y="181" class="copy">✓ Permission remains valid</text>
-    <path d="M24 202H234" class="line"/>
-    <text x="24" y="232" class="small">The proposed 14:00 processing time</text>
-    <text x="24" y="253" class="small">cannot become Colin’s deadline.</text>
+  <g transform="translate(680 172)">
+    <rect width="292" height="314" rx="13" fill="#f3f3ed" stroke="#cfd1c6"/>
+    <text x="20" y="34" class="step" fill="#687c58">03 · CHECK / 程序硬校验</text>
+    <text x="20" y="70" class="name">Evidence boundaries</text>
+    <g transform="translate(20 105)">
+      <circle cx="10" cy="10" r="10" fill="#e3e9dc"/>
+      <path d="M5 10l4 4l7-9" class="icon" stroke="#687c58"/>
+      <text x="34" y="16" class="copy">Quote exists in original</text>
+    </g>
+    <g transform="translate(20 153)">
+      <circle cx="10" cy="10" r="10" fill="#e3e9dc"/>
+      <path d="M5 10l4 4l7-9" class="icon" stroke="#687c58"/>
+      <text x="34" y="16" class="copy">Source version is current</text>
+    </g>
+    <g transform="translate(20 201)">
+      <circle cx="10" cy="10" r="10" fill="#e3e9dc"/>
+      <path d="M5 10l4 4l7-9" class="icon" stroke="#687c58"/>
+      <text x="34" y="16" class="copy">Permission is still valid</text>
+    </g>
+    <text x="20" y="266" class="small">A suggested processing time</text>
+    <text x="20" y="290" class="small">is not a customer deadline.</text>
   </g>
 
-  <g transform="translate(896 240)">
-    <rect width="322" height="275" rx="11" fill="#f5eff5" stroke="#d8cbdc"/>
-    <text x="18" y="31" class="step" fill="#8a7097">JUDGE · 高风险时独立复核</text>
-    <text x="18" y="64" class="role">Isolated reviewer</text>
-    <g transform="translate(56 128)"><use href="#reviewer"/></g>
-    <path d="M91 102h41v49H91z" fill="#fff" stroke="#b8a6c1" stroke-width="1.5"/>
-    <path d="M99 115h25M99 126h25M99 137h17" fill="none" stroke="#b8a6c1" stroke-width="1.5"/>
-    <path d="M155 121l10 10l19-23" fill="none" stroke="#8a7097" stroke-width="2.2"/>
-    <text x="18" y="189" class="copy">Candidate claims + authorized originals</text>
-    <text x="18" y="216" class="copy">Deadline conflicts · identity · commitments</text>
-    <text x="18" y="248" class="small">The reviewer is separated</text>
-    <text x="18" y="268" class="small">from the drafting context.</text>
+  <g transform="translate(1000 172)">
+    <rect width="392" height="314" rx="13" fill="#f5eff5" stroke="#d8cbdc"/>
+    <text x="20" y="34" class="step" fill="#8a7097">04 · JUDGE / 高风险独立复核</text>
+    <text x="20" y="70" class="name">Isolated reviewer</text>
+    <g transform="translate(20 104)">
+      <rect width="44" height="44" rx="11" fill="#e9e0ed"/>
+      <circle cx="22" cy="19" r="8" class="icon" stroke="#8a7097"/>
+      <path d="M10 37c2-8 7-11 12-11s10 3 12 11" class="icon" stroke="#8a7097"/>
+      <text x="60" y="18" class="copy">Candidate claims + authorized originals</text>
+      <text x="60" y="43" class="copy">Risk triggers guide the review</text>
+    </g>
+    <g transform="translate(20 177)">
+      <rect width="44" height="44" rx="11" fill="#e9e0ed"/>
+      <path d="M12 12h20v20H12zM17 18h10M17 24h10" class="icon" stroke="#8a7097"/>
+      <text x="60" y="18" class="copy">Separated from drafting context</text>
+      <text x="60" y="43" class="copy">Independent decision rights</text>
+    </g>
+    <text x="20" y="275" class="small">Deadline conflicts · identity · commitments</text>
   </g>
 
-  <path d="M1070 240V192Q1070 182 1080 182H1344Q1354 182 1354 192V570" class="arrow" marker-end="url(#arrow)"/>
-  <rect x="1224" y="212" width="88" height="27" rx="13.5" fill="#edf3e9"/>
-  <text x="1268" y="230" text-anchor="middle" class="tag" fill="#5f7555">LOW RISK</text>
-  <path d="M1218 354H1354" class="arrow" marker-end="url(#arrow)"/>
-  <text x="1286" y="337" text-anchor="middle" class="small">pass</text>
-
-  <g transform="translate(1220 570)">
-    <circle r="14" fill="#e6eee0" stroke="#b8c8ac"/>
-    <path d="M-6 0l4 5l9-11" fill="none" stroke="#687c58" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="-136" y="6" class="role" font-size="22">Publish</text>
-    <text x="-136" y="34" class="small">简报保留原文入口</text>
+  <path d="M826 486V518H266V542" class="arrow" marker-end="url(#arrow)"/>
+  <path d="M1196 486V510H310Q298 510 298 522V532Q298 542 288 542H266" class="arrow" marker-end="url(#arrow)"/>
+  <rect x="1025" y="497" width="115" height="27" rx="13.5" fill="#fbfbf8"/>
+  <text x="1082.5" y="516" text-anchor="middle" class="tag" fill="#8a7097">UNRESOLVED</text>
+  <g transform="translate(48 542)">
+    <rect width="436" height="108" rx="13" fill="#f8f1e3" stroke="#dfd1b4"/>
+    <text x="20" y="39" class="name">Pending verification / 待核实</text>
+    <text x="20" y="71" class="copy">Failed checks or missing evidence</text>
+    <text x="20" y="94" class="small">Reply status stays unknown without sent-mail access.</text>
   </g>
 
-  <path d="M610 515V570H402" class="arrow" marker-end="url(#arrow)"/>
-  <path d="M896 515V615H402V584" class="arrow" marker-end="url(#arrow)"/>
-  <g transform="translate(52 544)">
-    <rect width="328" height="83" rx="11" fill="#f8f1e3" stroke="#dfd1b4"/>
-    <text x="18" y="34" class="role" font-size="22">Pending verification · 待核实</text>
-    <text x="18" y="62" class="small">No sent-mail access means reply status stays unknown.</text>
+  <path d="M1392 328H1416V596H980" class="arrow" marker-end="url(#arrow)"/>
+  <path d="M1240 486V596H980" class="arrow" marker-end="url(#arrow)"/>
+  <rect x="1225" y="583" width="64" height="27" rx="13.5" fill="#fbfbf8"/>
+  <text x="1257" y="602" text-anchor="middle" class="tag" fill="#687c58">PASS</text>
+  <rect x="1305" y="514" width="84" height="27" rx="13.5" fill="#edf3e9"/>
+  <text x="1347" y="533" text-anchor="middle" class="tag" fill="#5f7555">LOW RISK</text>
+  <g transform="translate(508 542)">
+    <rect width="448" height="108" rx="13" fill="#eef3e9" stroke="#cbd8c2"/>
+    <text x="20" y="39" class="name">Publish brief / 发布简报</text>
+    <text x="20" y="71" class="copy">Checks pass · low risk or review passes</text>
+    <text x="20" y="94" class="small">Citations and source gaps remain visible.</text>
   </g>
 
-  <path d="M52 670H1388" class="line"/>
-  <g transform="translate(52 700)">
-    <text x="0" y="0" class="section">THE COBALT EXAMPLE · 样例</text>
-    <text x="0" y="35" class="quote">邮件 · “如果本周能给初版，我会先约团队过一轮。”</text>
-    <text x="0" y="65" class="quote">飞书 · “Cobalt 结构分析初版大概什么时候方便给到我们团队？”</text>
-    <text x="744" y="35" class="quote">Brief · Follow up now; the reply status remains unknown.</text>
-    <text x="744" y="65" class="quote">System · Suggested processing time is not a customer deadline.</text>
-  </g>
+  <path d="M48 702H1392" stroke="#dcddd5"/>
+  <text x="48" y="738" class="section">THE COBALT EXAMPLE / 样例</text>
+  <text x="48" y="777" class="copy">邮件 · “如果本周能给初版，我会先约团队过一轮。”</text>
+  <text x="48" y="810" class="copy">飞书 · “Cobalt 结构分析初版大概什么时候方便给到我们团队？”</text>
+  <text x="756" y="777" class="copy">简报 · Follow up now; reply status remains unknown.</text>
+  <text x="756" y="810" class="copy">系统 · Suggested time is not a customer deadline.</text>
 </svg>
