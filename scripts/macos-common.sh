@@ -203,7 +203,7 @@ sync_release() {
   local destination="$1"
   run_cmd rsync -a --delete --no-owner --no-group --chmod=go-w \
     --exclude '.git' --exclude 'data' --exclude 'backups' --exclude '.env' \
-    "$SOURCE_DIR/src" "$SOURCE_DIR/eval" "$SOURCE_DIR/brand" \
+    "$SOURCE_DIR/src" "$SOURCE_DIR/eval" \
     "$SOURCE_DIR/package.json" "$SOURCE_DIR/package-lock.json" "$destination/"
   if [[ -d "$SOURCE_DIR/node_modules" ]]; then
     run_cmd rsync -a --delete --no-owner --no-group --chmod=go-w "$SOURCE_DIR/node_modules" "$destination/"

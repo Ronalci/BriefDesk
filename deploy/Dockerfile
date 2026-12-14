@@ -26,7 +26,6 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --chown=briefdesk:briefdesk src ./src
 COPY --chown=briefdesk:briefdesk eval/*.mjs ./eval/
-COPY --chown=briefdesk:briefdesk brand/paperclip-b-mark.svg brand/paperclip-b-avatar.svg brand/jian.svg ./brand/
 
 USER briefdesk
 

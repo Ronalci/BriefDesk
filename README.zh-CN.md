@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/paperclip-b-avatar.svg" alt="BriefDesk" width="60" height="60" />
+  <img src="src/server/ui/assets/paperclip-b-avatar.svg" alt="BriefDesk" width="60" height="60" />
 </p>
 
 <h1 align="center">BriefDesk</h1>
@@ -185,6 +185,8 @@ TLS、固定基础镜像、Mac mini LaunchDaemon、升级、加密备份与恢�
 ## 开源协议与企业支持
 
 BriefDesk 核心代码采用 **[Apache-2.0](LICENSE)** 协议。个人和公司可以自托管、审计代码和二次开发。
+
+BriefDesk 名称、标志及「小简」形象属于项目品牌资产。你可以修改软件，但不得将修改版标为官方版本，或暗示获得 BriefDesk 团队背书。详见 [NOTICE](NOTICE)。
 
 企业私有化部署、预配置一体机、实施运维和模型评测支持，可通过[官网](https://briefdesk.huijianai.cn/)联系 BriefDesk 团队。
 

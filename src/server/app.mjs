@@ -1378,10 +1378,10 @@ export function buildApp({
       ['/index.html', { rel: './ui/index.html', type: 'text/html; charset=utf-8' }],
       ['/ui/styles.css', { rel: './ui/styles.css', type: 'text/css; charset=utf-8' }],
       ['/ui/app.mjs', { rel: './ui/app.mjs', type: 'application/javascript; charset=utf-8' }],
-      ['/favicon.svg', { rel: '../../brand/paperclip-b-avatar.svg', type: 'image/svg+xml; charset=utf-8' }],
-      ['/ui/paperclip-b-mark.svg', { rel: '../../brand/paperclip-b-mark.svg', type: 'image/svg+xml; charset=utf-8' }],
-      ['/ui/paperclip-b-avatar.svg', { rel: '../../brand/paperclip-b-avatar.svg', type: 'image/svg+xml; charset=utf-8' }],
-      ['/ui/jian.svg', { rel: '../../brand/jian.svg', type: 'image/svg+xml; charset=utf-8' }],
+      ['/favicon.svg', { rel: './ui/assets/paperclip-b-avatar.svg', type: 'image/svg+xml; charset=utf-8' }],
+      ['/ui/paperclip-b-mark.svg', { rel: './ui/assets/paperclip-b-mark.svg', type: 'image/svg+xml; charset=utf-8' }],
+      ['/ui/paperclip-b-avatar.svg', { rel: './ui/assets/paperclip-b-avatar.svg', type: 'image/svg+xml; charset=utf-8' }],
+      ['/ui/jian.svg', { rel: './ui/assets/jian.svg', type: 'image/svg+xml; charset=utf-8' }],
     ]);
 
     for (const [routePath, asset] of uiRoutes.entries()) {

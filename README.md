@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/paperclip-b-avatar.svg" alt="BriefDesk" width="60" height="60" />
+  <img src="src/server/ui/assets/paperclip-b-avatar.svg" alt="BriefDesk" width="60" height="60" />
 </p>
 
 <h1 align="center">BriefDesk</h1>
@@ -185,6 +185,8 @@ See the [deployment guide](deploy/README.md) for TLS, pinned base images, Mac mi
 ## License and enterprise support
 
 The BriefDesk core is available under **[Apache-2.0](LICENSE)**. Individuals and companies can self-host, audit and extend it.
+
+The BriefDesk name, logos and “小简” character are project brand assets. You may modify the software, but may not present a modified version as an official release or imply endorsement by the BriefDesk team. See [NOTICE](NOTICE).
 
 For enterprise private deployments, preconfigured appliances, implementation, operations and model evaluation support, contact the BriefDesk team through the [website](https://briefdesk.huijianai.cn/).
 

@@ -612,7 +612,7 @@ test('P0-13 and P1-10 | macOS upgrade preflights ownership/runtime/recovery, bac
   await fs.mkdir(join(source, 'deploy'));
   await Promise.all(templates.map((path, index) => fs.copyFile(path, join(source, 'deploy', `${[daemon, worker][index]}.plist`))));
   for (const name of ['src', 'node_modules']) await fs.symlink(join(root, name), join(source, name));
-  for (const name of ['brand', 'eval']) await fs.mkdir(join(source, name));
+  await fs.mkdir(join(source, 'eval'));
   for (const name of ['package.json', 'package-lock.json']) await fs.copyFile(join(root, name), join(source, name));
 
   const dbPath = join(paths.data, 'briefdesk.sqlite');
