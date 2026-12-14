@@ -256,7 +256,7 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     assert.equal(preview.ok, true);
     assert.equal(preview.dryRun, true);
     assert.equal(preview.backupPath, null);
-    assert.equal(preview.status.schemaVersion, 4);
+    assert.equal(preview.status.schemaVersion, 5);
     assert.equal(preview.status.currentVersion, 0);
     assert.equal(preview.status.targetVersion, MIGRATIONS.at(-1).version);
     assert.equal(preview.status.pending.length, 1);
@@ -355,7 +355,7 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     try {
       const rolledStatus = getMigrationStatus(rolledBackDb);
       assert.equal(rolledStatus.currentVersion, 0);
-      assert.equal(rolledStatus.schemaVersion, 4);
+      assert.equal(rolledStatus.schemaVersion, 5);
       assert.equal(
         rolledBackDb.prepare('SELECT COUNT(*) AS c FROM connection').get().c,
         1,
@@ -372,7 +372,7 @@ test('startup recognizes existing module schemas and rejects databases from a ne
     const store = createStore({ dbPath, vaultDir: join(dir, 'vault') });
     const before = getMigrationStatus(store.db);
     assert.equal(before.pending.length, 1);
-    assert.deepEqual(before.adoptions.map(({ version }) => version), [2, 3, 4]);
+    assert.deepEqual(before.adoptions.map(({ version }) => version), [2, 3, 4, 5]);
     store.close();
 
     const adopted = await runMigrations({
@@ -397,7 +397,7 @@ test('startup recognizes existing module schemas and rejects databases from a ne
   });
 });
 
-test('existing v3 installations adopt brief indexes through the recorded v4 migration', async () => {
+test('existing v3 installations adopt brief and core query indexes through recorded migrations', async () => {
   await withTempDir(async (dir) => {
     const { dbPath, vaultDir, keyFilePath, backupDir } = await seedInstance(dir);
     const db = new DatabaseSync(dbPath);
@@ -407,6 +407,11 @@ test('existing v3 installations adopt brief indexes through the recorded v4 migr
         DROP INDEX idx_work_item_brief_status;
         DROP INDEX idx_evidence_work_item_source;
         DROP INDEX idx_event_source_version_occurred;
+        DROP INDEX idx_identity_link_person_status;
+        DROP INDEX idx_source_version_sender_active;
+        DROP INDEX idx_source_version_project_active;
+        DROP INDEX idx_work_item_person_updated;
+        DROP INDEX idx_work_item_project;
         CREATE TABLE migration_history (
           version INTEGER PRIMARY KEY,
           name TEXT NOT NULL,
@@ -423,7 +428,7 @@ test('existing v3 installations adopt brief indexes through the recorded v4 migr
       `);
       const before = getMigrationStatus(db);
       assert.equal(before.currentVersion, 3);
-      assert.deepEqual(before.pending.map(({ version }) => version), [4]);
+      assert.deepEqual(before.pending.map(({ version }) => version), [4, 5]);
     } finally {
       db.close();
     }
@@ -435,9 +440,9 @@ test('existing v3 installations adopt brief indexes through the recorded v4 migr
       backupDir,
       recoveryKey: 'Brief-Index-Migration-Recovery-Key-2026!',
     });
-    assert.equal(migrated.status.currentVersion, 4);
-    assert.equal(migrated.status.schemaVersion, 4);
-    assert.deepEqual(migrated.appliedMigrations.map(({ version }) => version), [4]);
+    assert.equal(migrated.status.currentVersion, 5);
+    assert.equal(migrated.status.schemaVersion, 5);
+    assert.deepEqual(migrated.appliedMigrations.map(({ version }) => version), [4, 5]);
     assert.ok(migrated.backupPath && existsSync(migrated.backupPath));
     const store = createStore({ dbPath, vaultDir, keyFilePath });
     try {
@@ -445,10 +450,76 @@ test('existing v3 installations adopt brief indexes through the recorded v4 migr
         `SELECT name FROM sqlite_schema
          WHERE type = 'index' AND name IN (
            'idx_work_item_brief_order', 'idx_work_item_brief_status',
-           'idx_evidence_work_item_source', 'idx_event_source_version_occurred'
+           'idx_evidence_work_item_source', 'idx_event_source_version_occurred',
+           'idx_identity_link_person_status', 'idx_source_version_sender_active',
+           'idx_source_version_project_active', 'idx_work_item_person_updated',
+           'idx_work_item_project'
          )`,
       ).all();
-      assert.equal(indexes.length, 4);
+      assert.equal(indexes.length, 9);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+test('existing v4 installations adopt core query indexes through the recorded v5 migration', async () => {
+  await withTempDir(async (dir) => {
+    const { dbPath, vaultDir, keyFilePath, backupDir } = await seedInstance(dir);
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        DROP INDEX idx_identity_link_person_status;
+        DROP INDEX idx_source_version_sender_active;
+        DROP INDEX idx_source_version_project_active;
+        DROP INDEX idx_work_item_person_updated;
+        DROP INDEX idx_work_item_project;
+        CREATE TABLE migration_history (
+          version INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          irreversible INTEGER NOT NULL CHECK (irreversible IN (0, 1)),
+          applied_at TEXT NOT NULL,
+          backup_path TEXT NOT NULL
+        );
+        INSERT INTO migration_history (version, name, irreversible, applied_at, backup_path)
+        VALUES
+          (1, 'baseline-schema-v3', 1, '2026-12-14T00:00:00.000Z', 'pre-existing-schema'),
+          (2, 'draft-metadata', 1, '2026-12-14T00:00:00.000Z', 'pre-existing-schema'),
+          (3, 'monitoring-and-scheduler', 1, '2026-12-14T00:00:00.000Z', 'pre-existing-schema'),
+          (4, 'brief-query-indexes', 0, '2026-12-14T00:00:00.000Z', 'pre-existing-schema');
+        UPDATE schema_meta SET value = '4' WHERE key = 'schema_version';
+      `);
+      const before = getMigrationStatus(db);
+      assert.equal(before.currentVersion, 4);
+      assert.equal(before.schemaVersion, 4);
+      assert.deepEqual(before.pending.map(({ version }) => version), [5]);
+    } finally {
+      db.close();
+    }
+
+    const migrated = await runMigrations({
+      dbPath,
+      vaultDir,
+      keyFilePath,
+      backupDir,
+      recoveryKey: 'Core-Query-Index-Migration-Recovery-Key-2026!',
+    });
+    assert.equal(migrated.status.currentVersion, 5);
+    assert.equal(migrated.status.schemaVersion, 5);
+    assert.deepEqual(migrated.appliedMigrations.map(({ version }) => version), [5]);
+    assert.ok(migrated.backupPath && existsSync(migrated.backupPath));
+
+    const store = createStore({ dbPath, vaultDir, keyFilePath });
+    try {
+      const indexes = store.db.prepare(
+        `SELECT name FROM sqlite_schema
+         WHERE type = 'index' AND name IN (
+           'idx_identity_link_person_status', 'idx_source_version_sender_active',
+           'idx_source_version_project_active', 'idx_work_item_person_updated',
+           'idx_work_item_project'
+         )`,
+      ).all();
+      assert.equal(indexes.length, 5);
     } finally {
       store.close();
     }

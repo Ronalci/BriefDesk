@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createEncryptedBackup } from './backup.mjs';
 import { ensureCoreSchema, initSchema, SCHEMA_VERSION } from './schema.mjs';
 import { ensureBriefIndexes } from './brief-query.mjs';
+import { CORE_QUERY_INDEX_NAMES, ensureQueryIndexes } from './query-indexes.mjs';
 
 function quoteShellArg(value) {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
@@ -73,6 +74,11 @@ function createBriefIndexes(db) {
   db.prepare("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'").run();
 }
 
+function createQueryIndexes(db) {
+  ensureQueryIndexes(db);
+  db.prepare("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'").run();
+}
+
 // Keep historical migration names stable: existing installations use them to
 // verify that a backup was created by a compatible release.
 export const MIGRATIONS = Object.freeze([
@@ -115,6 +121,14 @@ export const MIGRATIONS = Object.freeze([
       'idx_evidence_work_item_source',
       'idx_event_source_version_occurred',
     ].every((index) => hasIndex(db, index)),
+  }),
+  Object.freeze({
+    version: 5,
+    name: 'core-query-indexes',
+    irreversible: false,
+    rollback: '可删除本迁移新增的五个索引；升级前加密备份仍可用于完整恢复。',
+    up: createQueryIndexes,
+    present: (db) => CORE_QUERY_INDEX_NAMES.every((index) => hasIndex(db, index)),
   }),
 ]);
 

@@ -708,25 +708,32 @@ export function createIdentityModule({ db }) {
 
     const selected = ranked.slice(0, safeLimit);
     const selectedPersonIds = selected.map(({ p }) => p.id);
-    const selectedTargetIds = [...new Set(selected.map(({ targetId }) => targetId).filter(Boolean))];
+    const identityTargetIds = new Map();
+    for (const { targetId, identities } of selected) {
+      if (!targetId) continue;
+      for (const identity of identities) {
+        if (!identityTargetIds.has(identity.id)) identityTargetIds.set(identity.id, targetId);
+      }
+    }
+    const selectedIdentityIds = [...identityTargetIds.keys()];
     const sourceProjectsByPerson = new Map();
     const workItemProjectsByPerson = new Map();
     const workItemsByPerson = new Map();
     const pendingSuggestionsByPerson = new Map();
 
-    if (selectedTargetIds.length > 0) {
+    if (selectedIdentityIds.length > 0) {
       const projectRows = db.prepare(
-        `SELECT DISTINCT il.person_id AS target_person_id, pr.id, pr.name
-         FROM identity_link il
-         JOIN source_version sv ON sv.sender_identity_id = il.identity_id
+        `SELECT DISTINCT sv.sender_identity_id, pr.id, pr.name
+         FROM source_version sv
          JOIN project pr ON pr.id = sv.project_id
-         WHERE il.person_id IN (${selectedTargetIds.map(() => '?').join(',')})
-           AND il.status IN ('auto', 'confirmed') AND sv.retracted = 0
-         ORDER BY il.person_id, pr.id, pr.name`,
-      ).all(...selectedTargetIds);
+         WHERE sv.sender_identity_id IN (${selectedIdentityIds.map(() => '?').join(',')})
+           AND sv.retracted = 0
+         ORDER BY pr.id, pr.name, sv.sender_identity_id`,
+      ).all(...selectedIdentityIds);
       for (const row of projectRows) {
-        const targetId = row.target_person_id;
-        delete row.target_person_id;
+        const identityId = row.sender_identity_id;
+        delete row.sender_identity_id;
+        const targetId = identityTargetIds.get(identityId);
         if (!sourceProjectsByPerson.has(targetId)) {
           sourceProjectsByPerson.set(targetId, []);
         }
