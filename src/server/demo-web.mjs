@@ -457,12 +457,11 @@ function buildScenarioPayloads({ seedDate }) {
  * - 1 pending cross-channel WeCom identity suggestion with explainable score breakdown
  * - 1 default notification schedule rule (Asia/Shanghai, 09:00, workdays only, 22:00-08:00 quiet hours)
  */
-export async function seedDemoWorkspace(store) {
+export async function seedDemoWorkspace(store, { now = new Date() } = {}) {
   if (!store || !store.db) {
     throw new Error('store is required');
   }
 
-  const now = new Date();
   const shanghaiDate = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
     year: 'numeric',
@@ -933,6 +932,7 @@ export async function seedDemoWorkspace(store) {
       provider: mockProvider,
       reviewProvider: mockProvider,
       workerId: 'demo-seed-worker',
+      nowMs: seedTimeMs,
     });
     if (!outcome.processed) {
       if (outcome.reason === 'queue_empty') break;
@@ -1045,7 +1045,7 @@ export async function seedDemoWorkspace(store) {
   // Exercise the calendar projection with an offline Graph calendarView response.
   await syncMsGraphCalendar({
     store, connectionId: 'conn_demo_outlook', graphBaseUrl: 'https://graph.microsoft.com/v1.0',
-    nowMs: Date.now(),
+    nowMs: seedTimeMs,
     getAccessToken: () => 'offline-demo-calendar',
     async getPage(url) {
       const startOfDay = Date.parse(new URL(url).searchParams.get('startDateTime'));

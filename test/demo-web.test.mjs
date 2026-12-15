@@ -217,3 +217,30 @@ test('demo-web: seedDemoWorkspace is idempotent and refuses non-loopback binding
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('demo-web: seeds completed scenarios before the 10:30 Shanghai snapshot time', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'briefdesk-demo-early-'));
+  try {
+    const store = createStore({
+      dbPath: join(dir, 'briefdesk.sqlite'),
+      vaultDir: join(dir, 'vault'),
+    });
+    try {
+      const summary = await seedDemoWorkspace(store, {
+        now: new Date('2026-12-15T01:00:00.000Z'),
+      });
+
+      assert.equal(summary.processedJobs, 4);
+      assert.equal(summary.counts.workItems, 4);
+      assert.equal(summary.counts.judgmentRuns, 4);
+      const pendingJobs = store.db
+        .prepare(`SELECT COUNT(*) AS count FROM job_queue WHERE status = 'pending'`)
+        .get();
+      assert.equal(pendingJobs.count, 0);
+    } finally {
+      store.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
