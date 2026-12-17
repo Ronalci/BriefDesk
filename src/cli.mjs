@@ -70,6 +70,21 @@ const USAGE = `BriefDesk CLI
   --revoke <sessionId>     撤销指定设备会话（pair）
 `;
 
+const BOOLEAN_FLAGS = new Set([
+  'help',
+  'json',
+  'dry-run',
+  'confirm',
+  'purge-data',
+  'process-jobs',
+  'connections',
+  'all-connections',
+  'list-sessions',
+  'no-master-key',
+  'verify-only',
+  'overwrite',
+]);
+
 export function parseCliArgs(argv) {
   const positionals = [];
   const flags = {};
@@ -94,6 +109,10 @@ export function parseCliArgs(argv) {
     }
 
     const k = token.slice(2);
+    if (BOOLEAN_FLAGS.has(k)) {
+      flags[k] = true;
+      continue;
+    }
     const next = argv[i + 1];
     if (next !== undefined && !next.startsWith('-')) {
       flags[k] = next;
@@ -337,20 +356,29 @@ export async function runCli(argv = process.argv.slice(2)) {
         const reviewProvider = buildReviewProviderFromFlags(flags, provider);
         let more = true;
         while (more) {
-          const outcome = await processNextJob({
-            store,
-            provider,
-            reviewProvider,
-            workerId: 'cli-sync-worker',
-          });
-          if (outcome.processed) {
-            processedJobs.push({
-              jobId: outcome.jobId,
-              workItemId: outcome.workItem?.id || null,
-              status: outcome.workItem?.status || null,
+          try {
+            const outcome = await processNextJob({
+              store,
+              provider,
+              reviewProvider,
+              workerId: 'cli-sync-worker',
             });
-          } else {
-            more = false;
+            if (outcome.processed) {
+              processedJobs.push({
+                jobId: outcome.jobId,
+                workItemId: outcome.workItem?.id || null,
+                status: outcome.workItem?.status || null,
+              });
+            } else {
+              more = false;
+            }
+          } catch (jobErr) {
+            processedJobs.push({
+              jobId: null,
+              workItemId: null,
+              status: 'error',
+              error: jobErr instanceof Error ? jobErr.message : String(jobErr),
+            });
           }
         }
       }

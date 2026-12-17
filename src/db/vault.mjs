@@ -1,21 +1,42 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 export function sha256(input) {
   return createHash('sha256').update(input).digest('hex');
 }
 
+const ensuredDirs = new Set();
+
+function resolveVaultPath(vaultDir, relativePath) {
+  if (!vaultDir || !relativePath || typeof relativePath !== 'string') {
+    throw new Error('无效的文件库路径');
+  }
+  const root = resolve(vaultDir);
+  const fullPath = resolve(root, relativePath);
+  const rel = relative(root, fullPath);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error(`非法文件库路径穿越: ${relativePath}`);
+  }
+  return fullPath;
+}
+
+async function ensureDirOnce(dirPath) {
+  if (ensuredDirs.has(dirPath)) return;
+  await mkdir(dirPath, { recursive: true });
+  if (ensuredDirs.size > 4096) ensuredDirs.clear();
+  ensuredDirs.add(dirPath);
+}
+
 async function writeContentAddressedFile(vaultDir, relativePath, data, contentHash) {
-  const fullPath = join(vaultDir, relativePath);
-  await mkdir(dirname(fullPath), { recursive: true });
+  const fullPath = resolveVaultPath(vaultDir, relativePath);
+  await ensureDirOnce(dirname(fullPath));
 
   // Fast path: already persisted with identical hash
   try {
     const existing = await readFile(fullPath);
     if (sha256(existing) === contentHash) {
-      const info = await stat(fullPath);
-      return { contentHash, relativePath, fullPath, bytes: info.size, reused: true };
+      return { contentHash, relativePath, fullPath, bytes: existing.length, reused: true };
     }
   } catch {
     // Not present yet; proceed to atomic write
@@ -34,8 +55,7 @@ async function writeContentAddressedFile(vaultDir, relativePath, data, contentHa
   await fh.close();
 
   await rename(tmpPath, fullPath);
-  const info = await stat(fullPath);
-  return { contentHash, relativePath, fullPath, bytes: info.size, reused: false };
+  return { contentHash, relativePath, fullPath, bytes: data.length, reused: false };
 }
 
 /**
@@ -63,7 +83,7 @@ export async function writeRawBlob(vaultDir, content, ext = 'eml') {
 }
 
 export async function readRawBlob(vaultDir, relativePath, expectedHash = null) {
-  const fullPath = join(vaultDir, relativePath);
+  const fullPath = resolveVaultPath(vaultDir, relativePath);
   const data = await readFile(fullPath);
   if (expectedHash && sha256(data) !== expectedHash) {
     throw new Error(`文件库原始附件校验失败: ${relativePath}`);
@@ -72,10 +92,10 @@ export async function readRawBlob(vaultDir, relativePath, expectedHash = null) {
 }
 
 export async function readEvidenceFile(vaultDir, relativePath, expectedHash = null) {
-  const fullPath = join(vaultDir, relativePath);
-  const text = await readFile(fullPath, 'utf8');
-  if (expectedHash && sha256(Buffer.from(text, 'utf8')) !== expectedHash) {
+  const fullPath = resolveVaultPath(vaultDir, relativePath);
+  const data = await readFile(fullPath);
+  if (expectedHash && sha256(data) !== expectedHash) {
     throw new Error(`文件库完整性校验失败: ${relativePath}`);
   }
-  return JSON.parse(text);
+  return JSON.parse(data.toString('utf8'));
 }

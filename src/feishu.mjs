@@ -171,14 +171,30 @@ export function feishuClient({
     }
   }
 
+  async function getBotInfo() {
+    const result = await onBehalfOfApp('/open-apis/bot/v3/info');
+    return result.bot || null;
+  }
+
   return {
     authorize,
+    getBotInfo,
 
     async readBotOpenId() {
-      const result = await onBehalfOfApp('/open-apis/bot/v3/info');
-      const id = result.bot?.open_id;
+      const id = (await getBotInfo())?.open_id;
       if (!id) throw new Error('飞书未返回机器人 Open ID，请检查应用的机器人能力');
       return id;
+    },
+
+    async getTenantInfo() {
+      const result = await onBehalfOfApp('/open-apis/tenant/v2/tenant/query');
+      const tenant = result.data?.tenant || result.tenant || null;
+      if (!tenant) return null;
+      return {
+        name: tenant.name || null,
+        displayName: tenant.display_name || null,
+        tenantKey: tenant.tenant_key || null,
+      };
     },
 
     async getUserInfo(userId, userIdType = 'open_id') {
@@ -195,6 +211,34 @@ export function feishuClient({
         }
         throw error;
       }
+    },
+
+    async getChatInfo(chatId) {
+      if (!chatId) return null;
+      const result = await onBehalfOfApp(`/open-apis/im/v1/chats/${encodeURIComponent(chatId)}`, {
+        query: { user_id_type: 'open_id' },
+      });
+      return result.data?.chat || result.data || null;
+    },
+
+    async getWikiNode(token) {
+      if (!token) return null;
+      const result = await onBehalfOfApp('/open-apis/wiki/v2/spaces/get_node', {
+        query: { token },
+      });
+      return result.data?.node || null;
+    },
+
+    async getDriveMetadata(docToken, docType) {
+      if (!docToken || !docType) return null;
+      const result = await onBehalfOfApp('/open-apis/drive/v1/metas/batch_query', {
+        body: {
+          request_docs: [{ doc_token: docToken, doc_type: docType }],
+          with_url: true,
+        },
+      });
+      const metas = result.data?.metas;
+      return Array.isArray(metas) ? metas[0] || null : null;
     },
 
     async readHistory(chatId, window, readOptions = {}) {

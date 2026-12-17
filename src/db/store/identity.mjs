@@ -1,15 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeEmail } from '../../identity/matcher.mjs';
+import { BOT_EMAIL_PREFIXES, SHARED_EMAIL_PREFIXES } from '../../shared/identity-constants.mjs';
 import { resolvePersonId as resolvePersonIdInDb } from '../brief-query.mjs';
 import { withImmediateTransaction } from '../schema.mjs';
 import { orderedPair, nowIso, safeParseJson } from './shared.mjs';
-
-const SHARED_EMAIL_PREFIXES = new Set([
-  'ir', 'info', 'team', 'support', 'sales', 'hello', 'contact', 'admin', 'hr', 'legal', 'finance',
-]);
-const BOT_EMAIL_PREFIXES = new Set([
-  'noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon', 'notifications', 'bot',
-]);
 
 export function normalizeNativeId(channel, nativeId) {
   const raw = String(nativeId || '').trim();

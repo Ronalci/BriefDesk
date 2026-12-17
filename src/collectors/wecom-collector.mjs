@@ -96,7 +96,7 @@ export function createWecomClient({
   maxRetries = 3,
   baseRetryMs = 200,
   maxRetryMs = 10_000,
-  requestTimeoutMs = 8_000,
+  requestTimeoutMs = sidecarUrl ? 35_000 : 8_000,
   now = () => Date.now(),
   fetchSeqMessages: customFetchSeqMessages = null,
   getExternalContact: customGetExternalContact = null,
@@ -706,7 +706,7 @@ export function createWecomCollector({
   maxRetries = 3,
   baseRetryMs = 200,
   maxRetryMs = 10_000,
-  requestTimeoutMs = 8_000,
+  requestTimeoutMs = undefined,
   batchSize = null,
   maxPages = 100,
 } = {}) {
@@ -889,6 +889,7 @@ export function createWecomCollector({
 
       let cursorSeq = prevSeq;
       let nextSeq = prevSeq;
+      let hitPageLimit = false;
       const allRawItems = [];
 
       for (let pageIdx = 0; pageIdx < maxPages; pageIdx += 1) {
@@ -929,6 +930,9 @@ export function createWecomCollector({
           break;
         }
         cursorSeq = pageMaxSeq;
+        if (pageIdx === maxPages - 1) {
+          hitPageLimit = true;
+        }
       }
 
       const activeSources = [];
@@ -1048,7 +1052,7 @@ export function createWecomCollector({
               ? {
                   scopeKey: WECOM_SEQ_SCOPE,
                   value: cursorPayload,
-                  coverageStatus: 'complete',
+                  coverageStatus: hitPageLimit ? 'partial' : 'complete',
                 }
               : null,
             enqueueIfAllDuplicate: false,
@@ -1065,7 +1069,7 @@ export function createWecomCollector({
           connection: connectionObj,
           scopeKey: WECOM_SEQ_SCOPE,
           value: cursorPayload,
-          coverageStatus: 'complete',
+          coverageStatus: hitPageLimit ? 'partial' : 'complete',
           connectionStatus: 'active',
           nowMs,
         });
@@ -1097,7 +1101,7 @@ export function createWecomCollector({
         deduplicatedCount,
         retractedCount,
         invalidatedWorkItems,
-        coverageStatus: 'complete',
+        coverageStatus: hitPageLimit ? 'partial' : 'complete',
         sources: ingestedSourceResults,
       };
     } catch (error) {

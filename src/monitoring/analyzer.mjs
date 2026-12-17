@@ -391,7 +391,10 @@ export function generateMonitoringReport(store, subscriptionId, { period, to, mi
     if (!latest.has(key)) latest.set(key, run);
   }
   const snapshots = [...latest.values()];
-  const items = analyzeItems(store.listItems(subscriptionId, { before: window.to }), subscription);
+  const items = analyzeItems(
+    store.listItems(subscriptionId, { before: window.to, includeHistory: false }),
+    subscription,
+  );
   const groups = groupAnnouncements(groupByProvenance(items));
   const current = { ...summarizePeriod(groups, window), coverage: describeCoverage(subscription, snapshots, window) };
   const previous = { ...summarizePeriod(groups, previousWindow), coverage: describeCoverage(subscription, snapshots, previousWindow) };

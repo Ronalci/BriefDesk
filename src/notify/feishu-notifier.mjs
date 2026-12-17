@@ -294,19 +294,26 @@ export function createFeishuNotifier({
        WHERE sv.id = ?`,
     );
 
+    const evidenceByWorkItemStmt = store.db.prepare(
+      `SELECT e.id AS evidence_id, e.quote,
+              sv.id AS source_version_id, sv.connection_id, sv.file_path, sv.content_hash,
+              sv.allowed_scope, sv.retracted,
+              c.status AS connection_status
+       FROM evidence e
+       JOIN source_version sv ON sv.id = e.source_version_id
+       JOIN connection c ON c.id = sv.connection_id
+       WHERE e.work_item_id = ?`,
+    );
+    const latestRunByWorkItemStmt = store.db.prepare(
+      `SELECT evidence_versions_json, allowed_source_ids_json
+       FROM judgment_run
+       WHERE work_item_id = ?
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT 1`,
+    );
+
     async function inspectWorkItemSources(targetWorkItemId, { countTowardPrimary = true } = {}) {
-      const evidenceRows = store.db
-        .prepare(
-          `SELECT e.id AS evidence_id, e.quote,
-                  sv.id AS source_version_id, sv.connection_id, sv.file_path, sv.content_hash,
-                  sv.allowed_scope, sv.retracted,
-                  c.status AS connection_status
-           FROM evidence e
-           JOIN source_version sv ON sv.id = e.source_version_id
-           JOIN connection c ON c.id = sv.connection_id
-           WHERE e.work_item_id = ?`,
-        )
-        .all(targetWorkItemId);
+      const evidenceRows = evidenceByWorkItemStmt.all(targetWorkItemId);
 
       const seenSvIds = new Set();
       if (countTowardPrimary) totalEvidence = evidenceRows.length;
@@ -317,15 +324,7 @@ export function createFeishuNotifier({
       }
 
       // Also inspect latest judgment_run inputs (even if omitted from final evidence citations)
-      const latestRun = store.db
-        .prepare(
-          `SELECT evidence_versions_json, allowed_source_ids_json
-           FROM judgment_run
-           WHERE work_item_id = ?
-           ORDER BY created_at DESC, rowid DESC
-           LIMIT 1`,
-        )
-        .get(targetWorkItemId);
+      const latestRun = latestRunByWorkItemStmt.get(targetWorkItemId);
 
       if (latestRun) {
         const runIds = new Set();
@@ -367,7 +366,7 @@ export function createFeishuNotifier({
       }
     }
 
-    const candidate = workItem?.candidate_json ? JSON.parse(workItem.candidate_json) : null;
+    const candidate = workItem?.candidate_json ? safeParseJson(workItem.candidate_json, null) : null;
     const allSourcesBlocked = Boolean(workItem && totalEvidence > 0 && authorizedEvidence === 0);
     const suppressDerivedForMixed = Boolean(workItem && strictMixedRedaction && blockedEvidence > 0);
 

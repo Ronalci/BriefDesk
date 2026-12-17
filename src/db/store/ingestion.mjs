@@ -5,7 +5,7 @@ import { redactSecrets } from '../credentials.mjs';
 import { withImmediateTransaction } from '../schema.mjs';
 import { writeEvidenceFile } from '../vault.mjs';
 import { normalizeNativeId } from './identity.mjs';
-import { nowIso, orderedPair } from './shared.mjs';
+import { EVIDENCE_READ_CONCURRENCY, mapWithConcurrency, nowIso, orderedPair } from './shared.mjs';
 
 export function createIngestionModule({ db, vaultDir, identity }) {
   const { ensureIdentityTx } = identity;
@@ -40,20 +40,23 @@ export function createIngestionModule({ db, vaultDir, identity }) {
     nowMs = Date.now(),
     onBeforeCommit = null,
   }) {
-    const persistedFiles = [];
-    for (const src of sources) {
-      const file = await writeEvidenceFile(vaultDir, {
-        connectionId: connection.id,
-        channel: src.channel || connection.channel,
-        nativeId: src.nativeId,
-        version: src.version ?? 1,
-        sender: src.sender,
-        occurredAt: src.occurredAt,
-        text: src.text,
-        metadata: src.metadata || {},
-      });
-      persistedFiles.push({ src, file });
-    }
+    const persistedFiles = await mapWithConcurrency(
+      sources,
+      EVIDENCE_READ_CONCURRENCY,
+      async (src) => {
+        const file = await writeEvidenceFile(vaultDir, {
+          connectionId: connection.id,
+          channel: src.channel || connection.channel,
+          nativeId: src.nativeId,
+          version: src.version ?? 1,
+          sender: src.sender,
+          occurredAt: src.occurredAt,
+          text: src.text,
+          metadata: src.metadata || {},
+        });
+        return { src, file };
+      },
+    );
 
     const timestamp = nowIso(nowMs);
     return withImmediateTransaction(db, () => {
@@ -302,15 +305,26 @@ export function createIngestionModule({ db, vaultDir, identity }) {
     return withImmediateTransaction(db, () => enqueueJobTx(params));
   }
 
-  function claimNextJob({ workerId, leaseMs = 30_000, nowMs = Date.now() }) {
+  function claimNextJob({ workerId, leaseMs = 30_000, maxAttempts = 5, nowMs = Date.now() }) {
     return withImmediateTransaction(db, () => {
+      // Transition expired leased jobs that already exhausted maxAttempts to terminal 'failed'
+      db.prepare(
+        `UPDATE job_queue
+         SET status = 'failed',
+             last_error = COALESCE(last_error, 'lease_expired_max_attempts'),
+             lease_token = NULL,
+             lease_expires_at = NULL,
+             updated_at = ?
+         WHERE status = 'leased' AND lease_expires_at <= ? AND attempts >= ?`,
+      ).run(nowMs, nowMs, maxAttempts);
+
       const candidate = db.prepare(
         `SELECT * FROM job_queue
          WHERE (status = 'pending' AND available_at <= ?)
-            OR (status = 'leased' AND lease_expires_at <= ?)
+            OR (status = 'leased' AND lease_expires_at <= ? AND attempts < ?)
          ORDER BY created_at ASC
          LIMIT 1`,
-      ).get(nowMs, nowMs);
+      ).get(nowMs, nowMs, maxAttempts);
 
       if (!candidate) return null;
 
@@ -325,8 +339,8 @@ export function createIngestionModule({ db, vaultDir, identity }) {
              attempts = attempts + 1,
              updated_at = ?
          WHERE id = ?
-           AND ((status = 'pending' AND available_at <= ?) OR (status = 'leased' AND lease_expires_at <= ?))`,
-      ).run(leaseToken, workerId, expiresAt, nowMs, candidate.id, nowMs, nowMs);
+           AND ((status = 'pending' AND available_at <= ?) OR (status = 'leased' AND lease_expires_at <= ? AND attempts < ?))`,
+      ).run(leaseToken, workerId, expiresAt, nowMs, candidate.id, nowMs, nowMs, maxAttempts);
 
       if (updated.changes !== 1) return null;
       return {
@@ -380,6 +394,10 @@ export function createIngestionModule({ db, vaultDir, identity }) {
       const row = db.prepare('SELECT attempts FROM job_queue WHERE id = ? AND lease_token = ?').get(jobId, leaseToken);
       if (!row) return { ok: false, reason: 'stale_or_invalid_lease' };
       const terminal = row.attempts >= maxAttempts;
+      const effectiveDelayMs =
+        retryDelayMs > 0
+          ? Math.min(retryDelayMs * (2 ** Math.max(0, row.attempts - 1)), 300_000)
+          : 0;
       const res = db.prepare(
         `UPDATE job_queue
          SET status = ?,
@@ -392,7 +410,7 @@ export function createIngestionModule({ db, vaultDir, identity }) {
       ).run(
         terminal ? 'failed' : 'pending',
         String(error || 'unknown_error'),
-        nowMs + retryDelayMs,
+        nowMs + effectiveDelayMs,
         nowMs,
         jobId,
         leaseToken,

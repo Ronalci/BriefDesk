@@ -1,5 +1,22 @@
+import { extractFeishuDocumentLinks, normalizeSourceDisplayText } from './source-display.mjs';
+import { hasReusableSavedDraft, isAuthorizedReplySource, shouldOfferReplyDraft } from './reply-action.mjs';
+
 const TOKEN_STORAGE_KEY = 'briefdesk_session_token';
 const DEVICE_STORAGE_KEY = 'briefdesk_device_name';
+
+function safeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
 
 const CHANNEL_LABELS = {
   email: '邮件',
@@ -25,10 +42,10 @@ const COVERAGE_META = {
 };
 
 const DECISION_ACTIONS = [
-  { action: 'proceed', label: '推进' },
+  { action: 'proceed', label: '继续推进' },
   { action: 'verify', label: '先核实' },
-  { action: 'defer', label: '延后' },
-  { action: 'close', label: '完成' },
+  { action: 'defer', label: '稍后处理' },
+  { action: 'close', label: '标记完成' },
   { action: 'mute', label: '静音' },
 ];
 
@@ -59,6 +76,7 @@ const state = {
   relationships: {
     people: [],
     selectedPersonId: null,
+    recordPersonId: null,
     selectedDetail: null,
     mobileDetailOpen: false,
     loading: false,
@@ -89,7 +107,7 @@ const state = {
   },
 
   lastSyncAt: null,
-  syncStatus: 'ready', // ready | syncing | error
+  syncStatus: 'ready', // ready | syncing
   isComposingSearch: false,
 };
 
@@ -258,14 +276,16 @@ async function apiFetch(path, options = {}) {
 
 function showAuthGate(errorText = '') {
   if (!$('mail-connection-form-panel').hidden) setMailForm(false);
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   $('auth-gate').hidden = false;
   $('screen-brief').hidden = true;
   $('screen-relationships').hidden = true;
+  $('screen-contact-record').hidden = true;
   $('screen-governance').hidden = true;
   $('screen-evidence').hidden = true;
   $('evidence-back-btn').hidden = true;
   $('topbar-title').textContent = '实例鉴权';
-  $('menu-auth-state').textContent = '未鉴权';
+  $('menu-auth-state').textContent = '待配对';
 
   const hint = $('auth-deeplink-hint');
   if (state.pendingDeepWorkItemId) {
@@ -288,8 +308,8 @@ function hideAuthGate() {
   $('auth-gate').hidden = true;
   $('auth-error-msg').hidden = true;
   $('menu-auth-state').textContent = state.sampleData
-    ? '样例工作区'
-    : state.requireAuth ? '已通过设备会话鉴权' : '本地开放实例';
+    ? '样例'
+    : state.requireAuth ? '已配对' : '本地模式';
 }
 
 function setSessionToken(token, deviceName = 'BriefDesk Web Console') {
@@ -301,14 +321,14 @@ function setSessionToken(token, deviceName = 'BriefDesk Web Console') {
   } else {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
   }
-  $('account-device-label').textContent = state.deviceName;
-  $('menu-device-name').textContent = state.deviceName;
+  $('menu-auth-action').title = state.deviceName;
 }
 
 // ── Navigation & Sync Chrome ──────────────────────────────────────────────────
 function updateNavigationChrome() {
   const screen = state.activeScreen;
-  const highlightTarget = screen === 'evidence' ? state.evidenceReturnTo : screen;
+  const highlightTarget = screen === 'evidence' ? state.evidenceReturnTo
+    : screen === 'contact-record' ? 'relationships' : screen;
 
   const navBrief = $('nav-brief');
   const navRel = $('nav-relationships');
@@ -339,11 +359,11 @@ function updateNavigationChrome() {
 
   $('screen-brief').hidden = screen !== 'brief';
   $('screen-relationships').hidden = screen !== 'relationships';
+  $('screen-contact-record').hidden = screen !== 'contact-record';
   $('screen-governance').hidden = screen !== 'governance';
   $('screen-evidence').hidden = screen !== 'evidence';
   const isFirstRun = !state.sampleData && state.connectionCount === 0;
   $('brief-search-form').hidden = screen !== 'brief' || isFirstRun;
-  $('topbar-sync-btn').hidden = screen === 'governance' || isFirstRun;
   $('account-trigger').classList.toggle('is-active', screen === 'governance');
 
   const backBtn = $('evidence-back-btn');
@@ -362,6 +382,14 @@ function updateNavigationChrome() {
     clearNode(topbarIcon);
     topbarIcon.appendChild(svgIcon('i-contact-followup', 18, 18));
     topbarTitle.textContent = '客户跟进';
+  } else if (screen === 'contact-record') {
+    backBtn.hidden = false;
+    $('evidence-back-label').textContent = '客户跟进';
+    backBtn.setAttribute('aria-label', '返回客户跟进');
+    topbarIcon.className = 'topbar-icon contact-icon';
+    clearNode(topbarIcon);
+    topbarIcon.appendChild(svgIcon('i-contact-followup', 18, 18));
+    topbarTitle.textContent = '联系人资料';
   } else if (screen === 'governance') {
     backBtn.hidden = false;
     const returnLabel = state.governance.returnTo === 'relationships' ? '客户跟进' : '我的简报';
@@ -390,25 +418,17 @@ function updateNavigationChrome() {
 }
 
 function updateSyncDisplay() {
-  const syncLabel = state.lastSyncAt ? formatLocalTime(state.lastSyncAt) : '尚未同步';
-  $('topbar-sync-label').textContent = state.syncStatus === 'syncing' ? '正在同步...' : `最近同步: ${syncLabel}`;
-  $('statusbar-sync').textContent = `最近同步: ${syncLabel}`;
-  $('menu-sync-text').textContent = `最近同步: ${syncLabel}`;
+  const syncButton = $('source-sync-all-btn');
+  if (syncButton) {
+    const syncing = state.syncStatus === 'syncing';
+    syncButton.disabled = syncing;
+    syncButton.querySelector('span').textContent = syncing ? '同步中…' : '同步全部';
+  }
 
-  const conns = state.governance.connections || [];
-  const hasRevoked = conns.some((c) => c.status === 'revoked' || c.status === 'error');
+  const conns = state.governance.connections;
   const coverage = (connection) => connection.mail?.coverageStatus || connection.coverageStatus;
-  const hasGap = conns.some((c) => ['gap', 'partial'].includes(coverage(c)));
-  const syncDot = $('sync-dot');
-  const menuDot = $('menu-sync-dot');
-  syncDot.className = hasRevoked ? 'is-err' : hasGap ? 'is-warn' : '';
-  menuDot.className = syncDot.className;
-  $('sidebar-sync-text').textContent = state.syncStatus === 'syncing'
-    ? '同步中'
-    : hasRevoked ? '需检查' : hasGap ? '部分同步' : state.lastSyncAt ? '已同步' : '已连接';
-
   const completeCount = conns.filter((c) => coverage(c) === 'complete').length;
-  const gapCount = conns.filter((c) => ['gap', 'partial'].includes(coverage(c)) || c.status === 'revoked').length;
+  const gapCount = conns.filter((c) => ['gap', 'partial'].includes(coverage(c)) || ['revoked', 'error'].includes(c.status)).length;
   $('statusbar-coverage').textContent =
     conns.length === 0
       ? '来源覆盖: 暂未接入来源'
@@ -419,6 +439,9 @@ function updateSyncDisplay() {
   const accountBadge = $('account-alert-count');
   accountBadge.textContent = String(alertCount);
   accountBadge.hidden = alertCount === 0;
+  const settingsLabel = alertCount ? `工作区设置，${alertCount} 项待检查` : '工作区设置';
+  $('account-trigger').setAttribute('aria-label', settingsLabel);
+  $('mobile-auth-btn').setAttribute('aria-label', settingsLabel);
   $('menu-connections-badge').textContent = String(gapCount);
   $('menu-connections-badge').hidden = gapCount === 0;
   $('menu-identity-badge').textContent = String(sugCount);
@@ -431,6 +454,7 @@ function updateSyncDisplay() {
 
 function updateBrowserUrl(replace = false) {
   const url = new URL(window.location.href);
+  url.searchParams.delete('person');
   if (state.activeScreen === 'evidence' && state.evidence.workItemId) {
     url.searchParams.set('workItem', state.evidence.workItemId);
     url.searchParams.delete('view');
@@ -438,6 +462,9 @@ function updateBrowserUrl(replace = false) {
     url.searchParams.delete('workItem');
     if (state.activeScreen === 'relationships') {
       url.searchParams.set('view', 'relationships');
+    } else if (state.activeScreen === 'contact-record' && state.relationships.recordPersonId) {
+      url.searchParams.set('view', 'contact');
+      url.searchParams.set('person', state.relationships.recordPersonId);
     } else if (state.activeScreen === 'governance') {
       url.searchParams.set('view', 'sources');
     } else {
@@ -449,26 +476,33 @@ function updateBrowserUrl(replace = false) {
 }
 
 // ── Screen 1: Brief View ──────────────────────────────────────────────────────
-async function loadBrief({ restoreFocusId = null } = {}) {
+let briefRequestSeq = 0;
+
+async function loadBrief({ restoreFocusId = null, preloadedData = null } = {}) {
+  const reqSeq = ++briefRequestSeq;
   state.brief.loading = true;
   state.brief.error = null;
   $('brief-error-banner').hidden = true;
   try {
-    const params = new URLSearchParams({
-      groupBy: state.brief.groupBy,
-      status: state.brief.status,
-      q: state.brief.q,
-    });
-    const res = await apiFetch(`/api/v1/brief?${params.toString()}`);
+    let res = preloadedData;
+    if (!res) {
+      const params = new URLSearchParams({
+        groupBy: state.brief.groupBy,
+        status: state.brief.status,
+        q: state.brief.q,
+      });
+      res = await apiFetch(`/api/v1/brief?${params.toString()}`);
+    }
+    if (reqSeq !== briefRequestSeq) return;
     state.brief.data = res;
     renderBrief({ restoreFocusId });
   } catch (err) {
-    if (err.status === 401) return;
+    if (reqSeq !== briefRequestSeq || err.status === 401) return;
     state.brief.error = err.message || '加载简报失败';
     $('brief-error-text').textContent = `加载简报失败：${state.brief.error}`;
     $('brief-error-banner').hidden = false;
   } finally {
-    state.brief.loading = false;
+    if (reqSeq === briefRequestSeq) state.brief.loading = false;
   }
 }
 
@@ -547,7 +581,7 @@ function renderBriefCard(item) {
           'span',
           { class: `item-schedule ${statusMeta.tone}` },
           item.status === 'published' ? svgIcon('i-priority', 11, 11) : null,
-          el('span', { text: `${statusMeta.label}${scheduleLabel !== statusMeta.label ? ` · ${scheduleLabel}` : ''}` }),
+          el('span', { class: 'item-schedule-text', text: `${statusMeta.label}${scheduleLabel !== statusMeta.label ? ` · ${scheduleLabel}` : ''}` }),
         ),
       ),
       el(
@@ -588,7 +622,7 @@ function renderBriefCard(item) {
         ),
         el(
           'span',
-          { class: 'item-operation inline-action' },
+          { class: 'item-operation' },
           el('span', { text: done ? '查看依据' : needsVerification ? '先核实' : '查看详情' }),
           svgIcon('i-chevron', 12, 12),
         ),
@@ -676,7 +710,6 @@ function renderBrief({ restoreFocusId = null } = {}) {
   $('brief-run-link').hidden = isFirstRun || state.governance.briefRuns.length === 0;
   document.querySelector('.brief-controls').hidden = isFirstRun;
   $('brief-search-form').hidden = isFirstRun || state.activeScreen !== 'brief';
-  $('topbar-sync-btn').hidden = isFirstRun || state.activeScreen === 'governance';
 
   const list = $('brief-list');
   clearNode(list);
@@ -801,6 +834,7 @@ function renderContactList() {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const person of people) {
     const isActive = person.id === state.relationships.selectedPersonId;
     const channelsText = (person.channels || []).map((c) => CHANNEL_LABELS[c] || c).join(' · ');
@@ -808,7 +842,7 @@ function renderContactList() {
       ? `${person.openWorkItemCount} 项待跟进 · ${channelsText || '已归档'}`
       : `${person.messageCount || 0} 条记录 · ${channelsText || '已归档'}`;
 
-    container.appendChild(
+    frag.appendChild(
       el(
         'button',
         {
@@ -820,7 +854,11 @@ function renderContactList() {
             state.relationships.selectedPersonId = person.id;
             state.relationships.mobileDetailOpen = true;
             $('contact-layout').classList.add('is-detail-open');
-            renderContactList();
+            for (const btn of container.querySelectorAll('.contact-row')) {
+              const selected = btn.dataset.personId === person.id;
+              btn.classList.toggle('active', selected);
+              btn.setAttribute('aria-pressed', String(selected));
+            }
             loadPersonDetail(person.id);
           },
         },
@@ -834,15 +872,20 @@ function renderContactList() {
       ),
     );
   }
+  container.appendChild(frag);
 }
 
+let personDetailRequestSeq = 0;
+
 async function loadPersonDetail(personId) {
+  const reqSeq = ++personDetailRequestSeq;
   try {
     const res = await apiFetch(`/api/v1/people/${encodeURIComponent(personId)}`);
+    if (reqSeq !== personDetailRequestSeq) return;
     state.relationships.selectedDetail = res;
     renderPersonDetail(res);
   } catch (err) {
-    if (err.status === 401) return;
+    if (reqSeq !== personDetailRequestSeq || err.status === 401) return;
     showToast(`加载联系人时间线失败: ${err.message}`, { error: true });
   }
 }
@@ -863,6 +906,190 @@ function renderEmptyPersonDetail() {
   );
 }
 
+const CONTACT_RECORD_FIELDS = {
+  name: '姓名', en_name: '英文名', nickname: '昵称', remark_name: '备注名',
+  company: '公司', corp_name: '企业名称', remark_corp_name: '备注公司',
+  organization: '组织', org: '组织', title: '职位', job_title: '职位',
+  email: '邮箱', phone: '电话', mobile: '手机号', department: '部门', city: '城市',
+  birth_month: '出生年月', birthday: '出生年月', birth_date: '出生年月', date_of_birth: '出生年月',
+  open_id: 'Open ID', union_id: 'Union ID', user_id: 'User ID',
+};
+
+const CONTACT_BIRTH_FIELDS = ['birth_month', 'birthday', 'birth_date', 'date_of_birth'];
+
+function formatBirthMonth(value) {
+  const match = /^(\d{4})[-/](0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?$/.exec(String(value || '').trim());
+  return match && Number(match[1]) > 0 ? `${match[1]} 年 ${Number(match[2])} 月` : '';
+}
+
+function renderContactRecord(data) {
+  const body = $('contact-record-body');
+  clearNode(body);
+  const { person, timeline = [] } = data;
+  const profile = person.profile || {};
+  const identities = person.identities || [];
+  const attrs = person.attrs || [];
+  const affiliations = person.affiliations || [];
+  const connectionById = new Map(state.governance.connections.map(connection => [connection.id, connection]));
+  const accountById = new Map(identities.map(identity => [identity.id, identity]));
+  const channels = [...new Set(identities.map(identity => CHANNEL_LABELS[identity.channel] || identity.channel).filter(Boolean))];
+  const priorityLabels = { high: '高', normal: '普通', low: '低' };
+
+  function valuesFor(types, format = value => value) {
+    return [...new Set(attrs.filter(attr => types.includes(attr.type) && attr.authority !== 'inferred')
+      .map(attr => format(attr.raw_value ?? attr.norm_value)).filter(Boolean))].join('、');
+  }
+
+  function recordFields(entries) {
+    return el('dl', { class: 'contact-record-fields' }, entries.map(([label, value]) => el('div', {},
+      el('dt', { text: label }), el('dd', { text: value }),
+    )));
+  }
+
+  const company = profile.companyName || person.employmentCompany ||
+    valuesFor(['company', 'corp_name', 'remark_corp_name', 'organization', 'org']);
+  const birthMonth = formatBirthMonth(profile.birthMonth) || valuesFor(CONTACT_BIRTH_FIELDS, formatBirthMonth);
+  const email = profile.email || valuesFor(['email']) ||
+    [...new Set(identities.filter(identity => identity.channel === 'email').map(identity => identity.native_id).filter(Boolean))].join('、');
+  const baseFields = [
+    ['任职公司', company || '未记录'],
+    ['职位', profile.jobTitle || affiliations.find(entry => entry.current)?.title || valuesFor(['title', 'job_title']) || '未记录'],
+    ['出生年月', birthMonth || '未记录'],
+    ['邮箱', email],
+    ['电话', profile.phone || valuesFor(['phone', 'mobile'])],
+    ['分类', profile.category],
+    ['优先级', priorityLabels[person.priority]],
+    ['关联公司', person.company && person.company !== company ? person.company : null],
+    ['备注', profile.notes],
+  ].filter(([, value]) => value);
+
+  body.appendChild(el('header', { class: 'contact-record-header' },
+    el('span', { class: 'avatar', 'aria-hidden': 'true', text: initialsOf(person.display_name) }),
+    el('div', {},
+      el('h2', { text: person.display_name || '未命名联系人' }),
+      channels.length ? el('p', { text: channels.join(' · ') }) : null,
+    ),
+  ));
+  body.appendChild(el('section', { class: 'contact-record-section', 'aria-label': '基本资料' },
+    el('h3', { text: '基本资料' }),
+    recordFields(baseFields),
+    affiliations.length ? el('ul', { class: 'contact-record-employment', 'aria-label': '任职记录' },
+      affiliations.map(entry => el('li', {},
+        el('strong', { text: entry.company }),
+        el('span', { text: [
+          entry.title,
+          entry.since || entry.until ? `${entry.since || '起始未记录'} 至 ${entry.until || '今'}` : null,
+        ].filter(Boolean).join(' · ') }),
+      )),
+    ) : null,
+  ));
+
+  const sources = new Map();
+  function sourceFor(id, label, channel) {
+    if (!sources.has(id)) {
+      const connection = connectionById.get(id);
+      sources.set(id, {
+        label: connection?.sourceLabel || connection?.displayName || label,
+        channel: connection?.channel || channel,
+        status: connection?.status,
+        coverage: connection?.coverageStatus,
+        lastSyncedAt: connection?.lastSyncedAt,
+        records: new Set(),
+        accounts: new Set(),
+        lastAt: null,
+      });
+    }
+    return sources.get(id);
+  }
+  for (const item of timeline) {
+    if (!item.connectionId) continue;
+    const source = sourceFor(item.connectionId, item.sourceName || '未命名来源', item.channel);
+    source.status ||= item.connectionStatus;
+    if (!item.authorized) continue;
+    source.records.add(item.nativeId || item.id);
+    if (item.occurredAt && (!source.lastAt || item.occurredAt > source.lastAt)) source.lastAt = item.occurredAt;
+    if (accountById.has(item.senderIdentityId)) source.accounts.add(item.senderIdentityId);
+  }
+  for (const attr of attrs) {
+    const prefix = 'feishu_directory:';
+    if (!attr.source?.startsWith(prefix) || !accountById.has(attr.identity_id)) continue;
+    const id = attr.source.slice(prefix.length);
+    if (id) sourceFor(id, '飞书通讯录', 'feishu').accounts.add(attr.identity_id);
+  }
+
+  const states = { active: '正常', paused: '同步已暂停', revoked: '已撤权', error: '需检查' };
+  const coverage = { complete: '完整', partial: '部分', gap: '有缺口', pending: '待同步' };
+  body.appendChild(el('section', { class: 'contact-record-section', 'aria-label': '来源与身份' },
+    el('h3', { text: '来源与身份' }),
+    sources.size ? el('div', { class: 'contact-record-sources' }, [...sources.values()].map(source =>
+      el('article', { class: 'contact-record-source' },
+        el('h4', { text: source.label }),
+        recordFields([
+          ['渠道', CHANNEL_LABELS[source.channel] || source.channel],
+          ['连接状态', states[source.status]],
+          ['同步覆盖', coverage[source.coverage]],
+          ['最近同步', source.lastSyncedAt ? formatLocalTime(source.lastSyncedAt) : null],
+          ['最近沟通', source.lastAt ? formatLocalTime(source.lastAt) : null],
+          ['沟通记录', source.status === 'revoked' ? null : String(source.records.size)],
+        ].filter(([, value]) => value)),
+      ),
+    )) : null,
+    identities.length ? el('div', { class: 'contact-record-sources' }, identities.map(identity => {
+      const channel = CHANNEL_LABELS[identity.channel] || identity.channel || '渠道';
+      const label = identity.channel === 'feishu' && identity.native_id?.startsWith('ou_')
+        ? 'Open ID' : identity.channel === 'email' ? '邮箱地址' : '账号 ID';
+      const fields = new Map();
+      function remember(key, value) {
+        if (!value) return;
+        if (!fields.has(key)) fields.set(key, new Set());
+        fields.get(key).add(value);
+      }
+      remember(label, identity.native_id);
+      remember('来源姓名', identity.display_name === identity.native_id ? '' : identity.display_name);
+      for (const attr of attrs) {
+        if (attr.identity_id !== identity.id || !Object.hasOwn(CONTACT_RECORD_FIELDS, attr.type)) continue;
+        const raw = attr.raw_value ?? attr.norm_value;
+        const value = CONTACT_BIRTH_FIELDS.includes(attr.type) ? formatBirthMonth(raw) : raw;
+        if (value) remember(CONTACT_RECORD_FIELDS[attr.type], attr.authority === 'inferred' ? `${value}（推断）` : value);
+      }
+      const sourceNames = [...sources.values()].filter(source => source.accounts.has(identity.id)).map(source => source.label);
+      if (sourceNames.length) remember('关联来源', [...new Set(sourceNames)].join('、'));
+      return el('article', { class: 'contact-record-source' },
+        el('h4', { text: `${channel}身份` }),
+        recordFields([...fields].map(([key, values]) => [key, [...values].join('、')])),
+      );
+    })) : null,
+    !sources.size && !identities.length ? el('p', { class: 'gov-meta', text: '暂无关联来源。' }) : null,
+  ));
+}
+
+let contactRecordRequest = 0;
+
+async function openContactRecord(personId, { pushHistory = true, data = null } = {}) {
+  if (!personId) return;
+  const request = ++contactRecordRequest;
+  state.relationships.recordPersonId = personId;
+  state.relationships.selectedPersonId = personId;
+  switchScreen('contact-record', { pushHistory });
+  const body = $('contact-record-body');
+  clearNode(body);
+  body.appendChild(el('p', { class: 'gov-meta', role: 'status', text: '正在读取联系人资料…' }));
+  if (pushHistory) $('topbar-title').focus({ preventScroll: true });
+  try {
+    const result = data || await apiFetch(`/api/v1/people/${encodeURIComponent(personId)}`);
+    if (request !== contactRecordRequest || state.activeScreen !== 'contact-record') return;
+    state.relationships.selectedPersonId = result.person.id;
+    renderContactRecord(result);
+  } catch (error) {
+    if (error.status === 401 || request !== contactRecordRequest || state.activeScreen !== 'contact-record') return;
+    clearNode(body);
+    body.appendChild(el('p', {
+      class: 'gov-meta', role: 'status',
+      text: error.status === 404 ? '这位联系人可能已被移除。' : '暂时无法读取联系人资料。',
+    }));
+  }
+}
+
 function renderPersonDetail(data) {
   const detailBody = $('contact-detail-body');
   const followup = $('contact-followup');
@@ -876,8 +1103,10 @@ function renderPersonDetail(data) {
   const relatedPeople = data.relatedPeople || [];
   const sourceNotices = data.sourceNotices || [];
 
-  const emailIdent = (person.identities || []).find((i) => i.channel === 'email');
-  const channelsBadge = (person.identities || []).map((i) => `${CHANNEL_LABELS[i.channel] || i.channel}: ${i.native_id}`).join(' · ');
+  const identities = person.identities || [];
+  const emailIdent = identities.find(identity => identity.channel === 'email');
+  const channelLabels = [...new Set(identities.map(identity => CHANNEL_LABELS[identity.channel] || identity.channel))]
+    .filter(Boolean).join(' · ');
 
   detailBody.appendChild(
     el(
@@ -896,14 +1125,18 @@ function renderPersonDetail(data) {
             { class: 'contact-profile-meta' },
             person.company ? el('span', { text: person.company }) : null,
             emailIdent ? el('span', { text: emailIdent.native_id }) : null,
-            channelsBadge ? el('span', { text: channelsBadge }) : null,
+            channelLabels ? el('span', { text: channelLabels }) : null,
           ),
         ),
       ),
-      el('span', {
-        class: `status-badge ${workItems.some((w) => w.status === 'published' || w.status === 'pending_verification') ? 'tone-priority' : 'tone-neutral'}`,
-        text: workItems.length > 0 ? `${workItems.length} 条关联事项` : '无待办事项',
-      }),
+      el('div', { class: 'source-actions contact-profile-actions' },
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'contact-record-open',
+          text: '查看资料', onClick: () => openContactRecord(person.id, { data }) }),
+        el('span', {
+          class: `status-badge ${workItems.some((w) => w.status === 'published' || w.status === 'pending_verification') ? 'tone-priority' : 'tone-neutral'}`,
+          text: workItems.length > 0 ? `${workItems.length} 条关联事项` : '无待办事项',
+        }),
+      ),
     ),
   );
 
@@ -1011,7 +1244,7 @@ function renderPersonDetail(data) {
             el(
               'div',
               { class: 'timeline-meta' },
-              el('b', { text: entry.subject || `${entry.sourceName} · ${chLabel}` }),
+              el('b', { text: entry.subject || entry.conversationName || `${entry.sourceName} · ${chLabel}` }),
               el('time', {
                 datetime: entry.occurredAt,
                 title: entry.occurredAt,
@@ -1021,7 +1254,10 @@ function renderPersonDetail(data) {
             restricted || missing
               ? el('p', { class: 'timeline-notice-text', text: entry.availabilityNotice || '来源受限或缺失' })
               : entry.summary
-                ? el('p', { class: 'timeline-summary', text: entry.summary })
+                ? el('p', {
+                    class: 'timeline-summary',
+                    text: entry.channel === 'feishu' ? normalizeSourceDisplayText(entry.summary) : entry.summary,
+                  })
                 : null,
             entry.attachmentNotice
               ? el('p', { class: 'gov-meta', style: 'margin-top:4px;', text: entry.attachmentNotice })
@@ -1033,10 +1269,10 @@ function renderPersonDetail(data) {
               entry.availabilityNotice && !restricted && !missing
                 ? el('span', { class: 'gov-meta', text: entry.availabilityNotice })
                 : null,
-              entry.canOpenOriginal && entry.externalUrl
+              entry.canOpenOriginal && safeHttpUrl(entry.externalUrl)
                 ? el('a', {
                     class: 'timeline-link-btn',
-                    href: entry.externalUrl,
+                    href: safeHttpUrl(entry.externalUrl),
                     target: '_blank',
                     rel: 'noopener noreferrer',
                     text: '查看原文',
@@ -1208,6 +1444,82 @@ function buildHighlightedSourceParagraph(originalText, quotes, activeQuote = '')
   return { node: p, matchedQuotes: accepted.length };
 }
 
+function documentLinkForCitation(evidence, value) {
+  if (evidence.channel !== 'feishu') return null;
+  const normalized = normalizeSourceDisplayText(value || '').trim();
+  const links = extractFeishuDocumentLinks(normalized);
+  if (links.length !== 1) return null;
+  if (normalized.replace(/[.。!！?？]+$/u, '') !== links[0].url) return null;
+  const metadata = (evidence.documentLinks || []).find((entry) => entry.url === links[0].url);
+  return { ...links[0], ...(metadata || {}) };
+}
+
+function evidenceContextLabel(evidence) {
+  const channelLabel = CHANNEL_LABELS[evidence.channel] || evidence.channel || '';
+  if (!evidence.authorized || evidence.availability === 'unauthorized' || evidence.availability === 'missing') {
+    return channelLabel || '授权原文';
+  }
+  const metadata = evidence.metadata && typeof evidence.metadata === 'object' ? evidence.metadata : {};
+  const senderName = evidence.sender?.displayName || '';
+  const namedContext = evidence.conversationName
+    || metadata.chatName
+    || metadata.chat_name
+    || metadata.roomName
+    || metadata.room_name
+    || metadata.subject
+    || '';
+  const chatMode = String(metadata.chatMode || metadata.chat_mode || '').toLowerCase();
+  if (['p2p', 'direct', 'single'].includes(chatMode)) {
+    return senderName || namedContext || channelLabel || '授权原文';
+  }
+  if (['group', 'topic', 'multi'].includes(chatMode)) {
+    return namedContext || (evidence.channel === 'feishu' ? '飞书群聊'
+      : evidence.channel === 'wecom' ? '企业微信群聊' : channelLabel) || '授权原文';
+  }
+  return namedContext
+    || senderName
+    || channelLabel
+    || '授权原文';
+}
+
+function evidenceCitationSourceText(evidence) {
+  const context = evidenceContextLabel(evidence);
+  const channelLabel = CHANNEL_LABELS[evidence.channel] || evidence.channel || '';
+  const parts = [context];
+  const senderName = evidence.sender?.displayName || '';
+  if (senderName && senderName !== context) parts.push(senderName);
+  const genericContext = [
+    channelLabel,
+    `${channelLabel}群聊`,
+    `${channelLabel}会话`,
+  ].includes(context);
+  if (channelLabel && !genericContext) parts.push(channelLabel);
+  parts.push(formatLocalTime(evidence.occurredAt));
+  return parts.join(' · ');
+}
+
+function evidenceAttachmentLabels(evidence) {
+  const raw = evidence.metadata?.attachments;
+  if (!Array.isArray(raw)) return [];
+  const labels = raw.map((item) => {
+    if (typeof item === 'string') return item.trim();
+    if (!item || typeof item !== 'object') return '';
+    const candidate = String(item.filename || item.name || item.title || item.originalName || '').trim();
+    const internalKey = item.fileKey || item.file_key || item.imageKey || item.image_key || '';
+    const safeName = candidate && candidate !== internalKey && !/^(?:file|img|image|media)_[a-zA-Z0-9_-]{12,}$/i.test(candidate)
+      ? candidate
+      : '';
+    if (safeName) return safeName;
+    const type = String(item.contentType || item.msgType || item.mimeType || item.type || '').toLowerCase();
+    if (type.includes('image')) return '图片附件';
+    if (type.includes('audio')) return '语音附件';
+    if (type.includes('video') || type === 'media') return '视频附件';
+    if (type.includes('pdf')) return 'PDF 附件';
+    return '文件附件';
+  }).filter(Boolean);
+  return [...new Set(labels)];
+}
+
 function renderEvidenceView() {
   const item = state.evidence.item;
   if (!item) return;
@@ -1235,18 +1547,19 @@ function renderEvidenceView() {
     sources.get(key).push({ citation, index });
   });
 
-  // Left Column: Summary + Decision Actions + Citations
-  conclusionPane.appendChild(
+  // Left Column: Summary, Review Notes, Citations and Decision Actions
+  const conclusionTop = el('div', { class: 'trace-conclusion-top' });
+  conclusionTop.appendChild(
     el(
       'div',
       { class: 'trace-panel-heading' },
       el('span', { class: 'gov-meta', text: '行动建议' }),
-      el('span', { class: `status-badge ${statusMeta.tone}`, text: statusMeta.label }),
+      el('span', { class: `status-badge promise-badge ${statusMeta.tone}`, text: statusMeta.label }),
     ),
   );
-  conclusionPane.appendChild(el('h2', { text: candidate.recommendation || item.title }));
+  conclusionTop.appendChild(el('h2', { text: candidate.recommendation || item.title }));
   if (item.summary) {
-    conclusionPane.appendChild(el('p', { class: 'trace-summary-text', text: item.summary }));
+    conclusionTop.appendChild(el('p', { class: 'trace-summary-text', text: item.summary }));
   }
 
   const riskLabels = {
@@ -1255,6 +1568,18 @@ function renderEvidenceView() {
     cross_source_conflict: '不同来源的信息存在冲突',
     missing_source: '来源覆盖存在缺口',
   };
+  const reviewNotes = [
+    ...(candidate.conflictNotes || []),
+    ...(candidate.unknowns || []),
+    item.review?.verificationAction,
+  ].filter((note, index, notes) => note && notes.indexOf(note) === index);
+  if (reviewNotes.length) {
+    conclusionTop.appendChild(
+      el('ul', { class: 'trace-report-findings', 'aria-label': '待核实点' },
+        ...reviewNotes.map((note) => el('li', { text: note }))),
+    );
+  }
+
   const objectLabel = [
     item.person_name || candidate.person,
     item.project_name || candidate.project,
@@ -1269,33 +1594,16 @@ function renderEvidenceView() {
     ['原因', attentionReason],
     ['下一步建议', candidate.nextStep || item.review?.verificationAction],
   ].filter(([, value]) => value);
-  if (context.length) conclusionPane.appendChild(el('dl', { class: 'trace-meta-grid is-three-up' },
+  if (context.length) conclusionTop.appendChild(el('dl', { class: 'trace-meta-grid is-three-up' },
     ...context.map(([label, value]) => el('div', {}, el('dt', { text: label }), el('dd', { text: value }))),
   ));
-
-  if (item.review?.verificationAction || (candidate.unknowns || []).length > 0 || (candidate.conflictNotes || []).length > 0) {
-    const notes = [
-      ...(candidate.conflictNotes || []),
-      ...(candidate.unknowns || []),
-      item.review?.verificationAction,
-    ].filter(Boolean);
-    conclusionPane.appendChild(
-      el(
-        'div',
-        { class: 'inline-alert inline-alert-warn' },
-        el('div', {},
-          el('strong', { text: '待核实点' }),
-          el('ul', {}, notes.map((note) => el('li', { text: note }))),
-        ),
-      ),
-    );
-  }
+  conclusionPane.appendChild(conclusionTop);
 
   const noteInput = el('input', {
     type: 'text',
     class: 'decision-note-input',
-    placeholder: '添加备注（可选）',
-    'aria-label': '决策备注',
+    placeholder: '补充说明（可选）',
+    'aria-label': '处理说明',
     value: state.evidence.decisionNotes.get(item.id) || '',
     onInput: (event) => state.evidence.decisionNotes.set(item.id, event.currentTarget.value),
   });
@@ -1304,6 +1612,7 @@ function renderEvidenceView() {
     Boolean(item.review?.verificationAction);
   const primaryAction = needsVerification ? 'verify'
     : item.status === 'published' ? 'proceed' : null;
+  const decisionLabel = (action) => DECISION_ACTIONS.find((decision) => decision.action === action)?.label || '已记录';
   const makeDecisionButton = (decision) => el('button', {
     type: 'button',
     class: decision.action === primaryAction ? 'btn-primary btn-sm' : 'btn-secondary btn-sm',
@@ -1343,30 +1652,6 @@ function renderEvidenceView() {
         .sort((left, right) => Number(right.action === primaryAction) - Number(left.action === primaryAction))
         .map(makeDecisionButton),
     ),
-    el('details', { class: 'decision-technical' },
-      el('summary', { text: '技术校验' }),
-      el('p', {
-        class: 'gov-meta',
-        text: '每次决定使用独立幂等键，避免网络重试产生重复记录。',
-      }),
-      el('button', {
-        type: 'button',
-        class: 'btn-secondary btn-sm',
-        text: '重放并核对状态',
-        onClick: async () => {
-          try {
-            const replay = await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/replay`, {
-              method: 'POST',
-              body: JSON.stringify({ apply: true }),
-            });
-            showToast(`重放校验完成：状态 ${replay.replayedStatus}`);
-            await openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false });
-          } catch (err) {
-            showToast(`重放校验失败: ${err.message}`, { error: true });
-          }
-        },
-      }),
-    ),
   );
   const decisionBox = el(
     'details',
@@ -1377,8 +1662,8 @@ function renderEvidenceView() {
       el(
         'span',
         { class: 'decision-panel-title' },
-        el('strong', { text: '处理事项' }),
-        el('span', { class: 'gov-meta', text: '记录核实、推进或完成状态' }),
+        el('strong', { text: '处理这件事' }),
+        el('span', { class: 'gov-meta', text: '记下下一步，或标记完成、静音' }),
       ),
       svgIcon('i-chevron', 13, 13),
     ),
@@ -1390,7 +1675,7 @@ function renderEvidenceView() {
     decisionBody.appendChild(
       el('p', {
         class: 'gov-meta tabular-nums',
-        text: `最近决定：${latest.action}${latest.note ? ` (${latest.note})` : ''} · ${formatLocalTime(latest.created_at)}`,
+        text: `上次处理：${decisionLabel(latest.action)}${latest.note ? ` · ${latest.note}` : ''} · ${formatLocalTime(latest.created_at)}`,
       }),
     );
   }
@@ -1399,9 +1684,9 @@ function renderEvidenceView() {
   conclusionPane.appendChild(
     el(
       'div',
-      { class: 'citation-heading' },
-      el('span', { text: '关键引用' }),
-      el('b', { text: `${evidenceList.length} 条引用 · ${sources.size} 份原文` }),
+      { class: 'citation-heading', 'aria-label': `关键引用 ${evidenceList.length} 条，来自 ${sources.size} 份原文` },
+      '关键引用',
+      el('span', { text: String(evidenceList.length) }),
     ),
   );
 
@@ -1409,16 +1694,17 @@ function renderEvidenceView() {
   evidenceList.forEach((ev, idx) => {
     const active = idx === state.evidence.activeCitationIdx;
     const isUnauthorized = !ev.authorized || ev.availability === 'unauthorized';
+    const citationDocument = isUnauthorized ? null : documentLinkForCitation(ev, ev.quote);
     const quoteText = isUnauthorized
       ? '受限原文引用已隐藏（未授权或已撤权）'
-      : ev.quote || '（无引文片段）';
+      : citationDocument?.title || normalizeSourceDisplayText(ev.quote || '') || '（无引文片段）';
 
     citeList.appendChild(
       el(
         'button',
         {
           type: 'button',
-          class: `citation-card${active ? ' active' : ''}`,
+          class: `citation citation-card${active ? ' active' : ''}`,
           'aria-pressed': String(active),
           onClick: () => {
             state.evidence.activeCitationIdx = idx;
@@ -1432,13 +1718,17 @@ function renderEvidenceView() {
         el(
           'span',
           { class: 'citation-copy' },
-          el('span', { class: 'citation-quote', text: quoteText }),
+          el('span', {
+            class: 'citation-quote',
+            text: quoteText,
+            title: citationDocument?.title ? citationDocument.url : undefined,
+          }),
           el('span', {
             class: 'citation-source tabular-nums',
-            text: `${ev.sourceName} · ${CHANNEL_LABELS[ev.channel] || ev.channel} · ${formatLocalTime(ev.occurredAt)}`,
+            text: evidenceCitationSourceText(ev),
           }),
         ),
-        svgIcon('i-chevron', 14, 14),
+        svgIcon('i-chevron', 13, 13),
       ),
     );
   });
@@ -1446,33 +1736,54 @@ function renderEvidenceView() {
   conclusionPane.appendChild(decisionBox);
 
   // Right Column: Original Sources & Draft Trigger
+  const draftActionAllowed = shouldOfferReplyDraft(item) || hasReusableSavedDraft(item);
+  const draftSourceKey = draftActionAllowed
+    ? [...sources.entries()]
+        .filter(([, entries]) => isAuthorizedReplySource(entries[0]?.citation))
+        .sort((left, right) => (
+          Date.parse(right[1][0].citation.occurredAt || 0) -
+          Date.parse(left[1][0].citation.occurredAt || 0)
+        ))[0]?.[0]
+    : null;
+  let draftButtonAssigned = false;
+  const makeDraftButton = () => {
+    const primary = !draftButtonAssigned;
+    draftButtonAssigned = true;
+    return el(
+      'button',
+      {
+        type: 'button',
+        class: 'watch-source-draft source-draft-action icon-label',
+        ...(primary ? { id: 'open-draft-btn' } : {}),
+        'aria-expanded': String(state.evidence.draftOpen),
+        'aria-controls': 'draft-drawer',
+        onClick: (evt) => openDraftDrawer(evt.currentTarget),
+      },
+      svgIcon('i-spark', 11, 11),
+      el('span', { text: item.draft?.content ? '编辑回复草稿' : 'AI 生成回复' }),
+    );
+  };
+
+  const sourceList = [...sources.values()].map((entries) => entries[0].citation);
+  const channels = [...new Set(sourceList.map((source) => source.channel).filter(Boolean))];
+  const paneLabel = channels.length > 0
+    ? channels.map((channel) => CHANNEL_LABELS[channel] || channel).join('、')
+    : '授权原文';
+  const paneIcon = channels.length === 1 && channels[0] === 'email' ? 'i-mail' : 'i-evidence';
   sourcesBody.appendChild(
     el(
       'div',
-      { class: 'source-pane-toolbar' },
+      { class: 'email-toolbar' },
       el(
         'div',
-        { class: 'icon-label' },
-        svgIcon('i-mail', 15, 15),
-        el('span', { class: 'gov-meta', text: `${sources.size} 份原文 · 标出 ${evidenceList.length} 条引用` }),
+        { class: 'email-source icon-label' },
+        svgIcon(paneIcon, 18, 18),
+        el('span', { text: paneLabel }),
       ),
-      el(
-        'div',
-        { class: 'source-pane-actions' },
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'source-draft-action icon-label',
-            id: 'open-draft-btn',
-            'aria-expanded': String(state.evidence.draftOpen),
-            'aria-controls': 'draft-drawer',
-            onClick: (evt) => openDraftDrawer(evt.currentTarget),
-          },
-          svgIcon('i-spark', 12, 12),
-          el('span', { text: item.draft?.content ? '编辑草稿' : '起草回复' }),
-        ),
-      ),
+      el('span', {
+        class: 'email-toolbar-count tabular-nums',
+        text: `${sources.size} 份原文`,
+      }),
     ),
   );
 
@@ -1492,6 +1803,7 @@ function renderEvidenceView() {
       const isActive = activeCite && entries.some(({ index }) => index === state.evidence.activeCitationIdx);
       const isUnauthorized = !ev.authorized || ev.availability === 'unauthorized';
       const isMissing = ev.availability === 'missing';
+      const sourceTitle = evidenceContextLabel(ev);
 
       if (isUnauthorized) {
         sourcesBody.appendChild(
@@ -1504,8 +1816,13 @@ function renderEvidenceView() {
             el(
               'div',
               { class: 'watch-source-heading' },
-              el('h3', { text: `${ev.sourceName} · ${CHANNEL_LABELS[ev.channel] || ev.channel}` }),
-              el('span', { class: 'status-badge tone-error', text: '未授权 / 已撤权' }),
+              el('div', { class: 'watch-source-title' }, el('h3', { text: sourceTitle })),
+              el('div', { class: 'watch-source-meta' },
+                el('div', { class: 'watch-source-primary' },
+                  el('time', { class: 'tabular-nums', datetime: ev.occurredAt, text: formatLocalTime(ev.occurredAt) }),
+                  el('span', { class: 'status-badge tone-error', text: '未授权 / 已撤权' }),
+                ),
+              ),
             ),
             el('p', {
               class: 'timeline-notice-text',
@@ -1527,8 +1844,13 @@ function renderEvidenceView() {
             el(
               'div',
               { class: 'watch-source-heading' },
-              el('h3', { text: `${ev.sourceName} · ${CHANNEL_LABELS[ev.channel] || ev.channel}` }),
-              el('time', { class: 'gov-meta tabular-nums', text: formatLocalTime(ev.occurredAt) }),
+              el('div', { class: 'watch-source-title' }, el('h3', { text: sourceTitle })),
+              el('div', { class: 'watch-source-meta' },
+                el('div', { class: 'watch-source-primary' },
+                  el('time', { class: 'tabular-nums', datetime: ev.occurredAt, text: formatLocalTime(ev.occurredAt) }),
+                  el('span', { class: 'status-badge tone-error', text: '原文缺失' }),
+                ),
+              ),
             ),
             el('p', {
               class: 'timeline-notice-text',
@@ -1551,11 +1873,112 @@ function renderEvidenceView() {
 
       const quotes = entries.map(({ citation }) => citation.quote).filter(Boolean);
       const activeQuote = entries.find(({ index }) => index === state.evidence.activeCitationIdx)?.citation.quote || '';
+      const displayOriginalText = ev.channel === 'feishu'
+        ? normalizeSourceDisplayText(ev.originalText || '')
+        : (ev.originalText || '');
+      const displayQuotes = ev.channel === 'feishu'
+        ? quotes.map((quote) => normalizeSourceDisplayText(quote)).filter(Boolean)
+        : quotes;
+      const displayActiveQuote = ev.channel === 'feishu'
+        ? normalizeSourceDisplayText(activeQuote)
+        : activeQuote;
+      const documentLinks = ev.channel === 'feishu'
+        ? extractFeishuDocumentLinks(displayOriginalText).map((link) => ({
+            ...link,
+            ...((ev.documentLinks || []).find((entry) => entry.url === link.url) || {}),
+            url: link.url,
+          }))
+        : [];
+      const isOnlyDocumentLink = documentLinks.length === 1
+        && displayOriginalText.trim() === documentLinks[0].url;
+      const attachmentLabels = evidenceAttachmentLabels(ev);
+      const isOnlyAttachmentSummary = attachmentLabels.length > 0
+        && /^\[飞书(?:文件|图片|语音|视频|表情)(?:: [^\]]+)?\]$/u.test(displayOriginalText.trim());
       const { node: bodyNode, matchedQuotes } = buildHighlightedSourceParagraph(
-        ev.originalText || '',
-        quotes,
-        activeQuote,
+        displayOriginalText,
+        displayQuotes,
+        displayActiveQuote,
       );
+      const senderName = ev.sender?.displayName || item.person_name || candidate.person || '';
+      const rawRecipients = ev.metadata?.to;
+      const recipientLabel = Array.isArray(rawRecipients)
+        ? rawRecipients.map((value) => {
+            if (typeof value === 'string') return value;
+            return value?.name || value?.address || value?.value || '';
+          }).filter(Boolean).join('、')
+        : typeof rawRecipients === 'string' ? rawRecipients : '';
+      const isEmailChannel = ['email', 'msgraph'].includes(ev.channel) || /邮箱|mail/i.test(ev.sourceName || '');
+      const preview = [];
+      if (isEmailChannel) {
+        if (senderName || recipientLabel) {
+          preview.push(
+            el(
+              'div',
+              { class: 'watch-email-meta icon-label' },
+              svgIcon('i-mail', 13, 13),
+              el('div', {},
+                senderName ? el('b', { text: senderName }) : null,
+                recipientLabel ? el('span', { text: `→ ${recipientLabel}` }) : null,
+              ),
+            ),
+          );
+        }
+        if (ev.metadata?.subject && String(ev.metadata.subject) !== sourceTitle) {
+          preview.push(el('div', { class: 'watch-email-subject', text: String(ev.metadata.subject) }));
+        }
+      } else {
+        const contextLabel = senderName && senderName !== sourceTitle ? senderName : '';
+        if (contextLabel) preview.push(el('div', { class: 'watch-source-context', text: contextLabel }));
+      }
+      if (!isOnlyDocumentLink && !isOnlyAttachmentSummary) preview.push(bodyNode);
+      if (matchedQuotes < quotes.length) {
+        preview.push(el('p', {
+          class: 'watch-source-match-warn',
+          text: '部分引文未能在原文中精确匹配，已保留完整原文供核对。',
+        }));
+      }
+      for (const link of documentLinks) {
+        preview.push(
+          el(
+            'a',
+            {
+              class: 'watch-source-doc-link',
+              href: link.url,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title: link.title ? `打开原文：${link.title}` : `打开原文：${link.url}`,
+            },
+            svgIcon('i-evidence', 18, 18),
+            el(
+              'span',
+              { class: 'watch-source-doc-copy' },
+              link.title ? el('span', { class: 'watch-source-doc-type', text: link.label }) : null,
+              el('strong', { text: link.title || link.label }),
+              link.title ? null : el('span', { class: 'watch-source-doc-url', text: link.url }),
+            ),
+            el(
+              'span',
+              { class: 'watch-source-doc-action' },
+              el('span', { text: '打开原文' }),
+              svgIcon('i-external-link', 13, 13),
+            ),
+          ),
+        );
+      }
+      if (attachmentLabels.length) {
+        preview.push(
+          el(
+            'div',
+            { class: 'watch-source-attachments', 'aria-label': `附件 ${attachmentLabels.length} 个` },
+            ...attachmentLabels.map((label) => el(
+              'span',
+              { class: 'watch-source-attachment icon-label', title: `附件：${label}` },
+              svgIcon('i-paperclip', 13, 13),
+              el('span', { text: label }),
+            )),
+          ),
+        );
+      }
       sourcesBody.appendChild(
         el(
           'section',
@@ -1566,22 +1989,19 @@ function renderEvidenceView() {
           el(
             'div',
             { class: 'watch-source-heading' },
-            el('h3', { text: `${ev.sourceName} · ${CHANNEL_LABELS[ev.channel] || ev.channel}` }),
-            el('time', { class: 'gov-meta tabular-nums', datetime: ev.occurredAt, text: formatLocalTime(ev.occurredAt) }),
+            el('div', { class: 'watch-source-title' }, el('h3', { text: sourceTitle })),
+            el(
+              'div',
+              { class: 'watch-source-meta' },
+              el(
+                'div',
+                { class: 'watch-source-primary' },
+                el('time', { class: 'tabular-nums', datetime: ev.occurredAt, text: formatLocalTime(ev.occurredAt) }),
+              ),
+              draftSourceKey === sourceKey ? makeDraftButton() : null,
+            ),
           ),
-          el('div', { class: 'watch-source-meta' },
-            ev.sender?.displayName ? el('span', { text: ev.sender.displayName }) : null,
-            ev.metadata?.subject ? el('span', { class: 'watch-source-subject', text: ev.metadata.subject }) : null,
-            el('span', { class: 'tabular-nums', text: `v${ev.version || 1}` }),
-            entries.length > 1 ? el('span', { class: 'is-quote-count', text: `${entries.length} 条引用` }) : null,
-          ),
-          matchedQuotes < quotes.length
-            ? el('p', {
-                class: 'inline-alert inline-alert-warn',
-                text: '部分引文未在原段落中精确命中，已保留完整原文供核对。',
-              })
-            : null,
-          bodyNode,
+          el('div', { class: 'watch-source-preview' }, ...preview),
         ),
       );
     }
@@ -1627,7 +2047,9 @@ function openDraftDrawer(triggerBtn) {
 
   $('draft-backdrop').hidden = false;
   $('draft-drawer').hidden = false;
-  $('open-draft-btn')?.setAttribute('aria-expanded', 'true');
+  document.querySelectorAll('.source-draft-action').forEach((button) => {
+    button.setAttribute('aria-expanded', 'true');
+  });
   $('draft-textarea').focus({ preventScroll: true });
 }
 
@@ -1636,7 +2058,9 @@ function closeDraftDrawer({ restoreFocus = true } = {}) {
   state.evidence.draftOpen = false;
   $('draft-backdrop').hidden = true;
   $('draft-drawer').hidden = true;
-  $('open-draft-btn')?.setAttribute('aria-expanded', 'false');
+  document.querySelectorAll('.source-draft-action').forEach((button) => {
+    button.setAttribute('aria-expanded', 'false');
+  });
   if (restoreFocus) {
     state.evidence.draftTriggerEl?.focus({ preventScroll: true });
   }
@@ -1772,7 +2196,7 @@ function renderDailyBriefRuns(body) {
             ...gaps.map((gap) => {
               const connection = connections.find((item) => item.id === gap.connectionId);
               return el('li', { text: [
-                connection?.displayName || CHANNEL_LABELS[gap.channel] || '来源',
+                connection?.sourceLabel || connection?.displayName || CHANNEL_LABELS[gap.channel] || '来源',
                 gap.reason,
                 gap.lastSyncedAt ? '上次同步 ' + formatLocalTime(gap.lastSyncedAt) : null,
               ].filter(Boolean).join(' · ') });
@@ -1820,9 +2244,7 @@ async function refreshGovernanceData() {
       .map((c) => c.lastSyncedAt)
       .filter(Boolean)
       .sort();
-    if (syncTimes.length > 0) {
-      state.lastSyncAt = syncTimes[syncTimes.length - 1];
-    }
+    state.lastSyncAt = syncTimes.at(-1) || null;
 
     updateSyncDisplay();
     if (state.activeScreen === 'brief') renderBrief();
@@ -1943,7 +2365,7 @@ async function syncSource(conn, button) {
     else if (result.skipped) showToast('此来源本轮已跳过。');
     else if (!result.ok || result.coverageStatus === 'gap' || result.coverageStatus === 'partial') {
       showToast('同步未完整，请查看来源覆盖详情。', { error: true });
-    } else showToast('已同步 ' + conn.displayName);
+    } else showToast('已同步 ' + (conn.sourceLabel || conn.displayName));
   } catch (err) {
     if (err.status !== 401) showToast('同步未能启动，请稍后重试。', { error: true });
   } finally {
@@ -1982,7 +2404,7 @@ function renderMailConnection(conn) {
       el('div', { class: 'source-identity' },
         el('span', { class: 'source-mark', 'aria-hidden': 'true', text: MAIL_DRIVER_MARKS[mail.driver] }),
         el('div', { class: 'source-title' },
-          el('h4', { text: conn.displayName }),
+          el('h4', { text: conn.sourceLabel || conn.displayName }),
           el('p', { text: MAIL_DRIVERS[mail.driver].label }),
         ),
       ),
@@ -2026,6 +2448,27 @@ function renderMailConnection(conn) {
   );
 }
 
+async function syncAllSources() {
+  if (state.syncStatus === 'syncing') return;
+  state.syncStatus = 'syncing';
+  updateSyncDisplay();
+  try {
+    const result = await apiFetch('/api/v1/sync', { method: 'POST', body: '{}' });
+    const needsAttention = !result.ok || result.results?.some(row =>
+      ['gap', 'partial'].includes(row.coverageStatus));
+    if (needsAttention) showToast('部分来源同步未完整，请查看覆盖详情。', { error: true });
+    else if (result.skipped) showToast('本轮有来源已跳过或正在同步。');
+    else if (result.total) showToast('全部来源已完成同步');
+    else showToast('暂无可同步的来源。');
+    await Promise.all([refreshGovernanceData(), loadBrief(), loadPeople()]);
+  } catch (error) {
+    if (error.status !== 401) showToast('同步未完成，请查看来源状态后重试。', { error: true });
+  } finally {
+    state.syncStatus = 'ready';
+    updateSyncDisplay();
+  }
+}
+
 function renderGovernanceBody() {
   document.querySelectorAll('[data-gov-tab]').forEach((btn) => {
     const active = btn.dataset.govTab === state.governance.tab;
@@ -2054,17 +2497,23 @@ function renderGovernanceBody() {
               ? `${attentionCount} 项需要检查`
               : '已连接的来源均正常',
         }),
-        el('p', {
-          text: conns.length
-            ? `${healthyCount}/${conns.length} 个来源正常。简报记录以每次生成时的来源快照为准。`
-            : '连接邮箱或其他来源后，这里会显示同步覆盖和需要处理的问题。',
-        }),
+        conns.length ? el('p', {
+          text: [
+            `${healthyCount}/${conns.length} 个来源正常`,
+            state.lastSyncAt ? `最近同步 ${formatLocalTime(state.lastSyncAt)}` : '尚未同步',
+          ].join(' · '),
+        }) : null,
       ),
-      el('button', {
-        type: 'button',
-        class: 'btn-secondary btn-sm icon-label',
-        onClick: () => refreshGovernanceData(),
-      }, svgIcon('i-refresh', 14, 14), el('span', { text: '刷新' })),
+      el('div', { class: 'source-overview-actions' },
+        el('button', {
+          type: 'button', class: 'btn-ghost btn-sm icon-label',
+          onClick: () => refreshGovernanceData(),
+        }, svgIcon('i-refresh', 14, 14), el('span', { text: '刷新状态' })),
+        conns.length > 1 ? el('button', {
+          type: 'button', id: 'source-sync-all-btn', class: 'btn-secondary btn-sm',
+          disabled: state.syncStatus === 'syncing', onClick: syncAllSources,
+        }, el('span', { text: state.syncStatus === 'syncing' ? '同步中…' : '同步全部' })) : null,
+      ),
     ));
     body.appendChild(el('div', { class: 'source-section-head' },
       el('div', {},
@@ -2100,7 +2549,7 @@ function renderGovernanceBody() {
             el('div', { class: 'source-identity' },
               el('span', { class: 'source-mark', 'aria-hidden': 'true', text: channelLabel.slice(0, 1) }),
               el('div', { class: 'source-title' },
-                el('h4', { text: conn.displayName }),
+                el('h4', { text: conn.sourceLabel || conn.displayName }),
                 el('p', { text: `${channelLabel} · ${scopes.length} 个同步范围` }),
               ),
             ),
@@ -2130,7 +2579,7 @@ function renderGovernanceBody() {
                     method: 'POST',
                     body: JSON.stringify({}),
                   });
-                  showToast(`探测完成 (${conn.displayName}): ${res.connectionStatus}`);
+                  showToast(`探测完成 (${conn.sourceLabel || conn.displayName}): ${res.connectionStatus}`);
                 } catch (err) {
                   showToast(`探测结果: ${err.message}`, { error: true });
                 }
@@ -2345,9 +2794,18 @@ function switchScreen(screen, { pushHistory = true } = {}) {
 }
 
 // ── Bootstrap & Event Listeners ───────────────────────────────────────────────
-async function loadAuthenticatedWorkspace() {
+async function loadAuthenticatedWorkspace(initialBriefData = null) {
   hideAuthGate();
-  await Promise.all([refreshGovernanceData(), loadBrief(), loadPeople()]);
+  const canReuseBrief =
+    Boolean(initialBriefData) &&
+    state.brief.status === 'pending' &&
+    !state.brief.q &&
+    state.brief.groupBy === 'person';
+  await Promise.all([
+    refreshGovernanceData(),
+    loadBrief({ preloadedData: canReuseBrief ? initialBriefData : null }),
+    loadPeople(),
+  ]);
 
   if (state.pendingDeepWorkItemId) {
     const wiId = state.pendingDeepWorkItemId;
@@ -2356,7 +2814,9 @@ async function loadAuthenticatedWorkspace() {
   } else {
     const params = new URLSearchParams(window.location.search);
     const viewParam = params.get('view');
-    if (viewParam === 'relationships') {
+    if (viewParam === 'contact' && params.get('person')) {
+      await openContactRecord(params.get('person'), { pushHistory: false });
+    } else if (viewParam === 'relationships') {
       switchScreen('relationships', { pushHistory: false });
     } else if (viewParam === 'sources') {
       openGovernancePage('connections', null, { pushHistory: false });
@@ -2371,8 +2831,7 @@ async function initApp() {
   const deepWorkItem = params.get('workItem');
   if (deepWorkItem) state.pendingDeepWorkItemId = deepWorkItem;
 
-  $('account-device-label').textContent = state.deviceName;
-  $('menu-device-name').textContent = state.deviceName;
+  $('menu-auth-action').title = state.deviceName;
 
   try {
     const health = await fetch('/api/v1/health').then((r) => r.json());
@@ -2381,7 +2840,6 @@ async function initApp() {
     state.sampleData = Boolean(health?.sampleData);
     state.connectionCount = Number(health?.counts?.connections || 0);
     $('sample-mode-option').hidden = state.sampleData;
-    $('menu-auth-state').textContent = state.sampleData ? '样例工作区' : '本地开放实例';
   } catch {
     state.requireAuth = false;
   }
@@ -2392,9 +2850,11 @@ async function initApp() {
   }
 
   try {
-    await apiFetch('/api/v1/brief?status=pending');
+    const initialBrief = await apiFetch(
+      `/api/v1/brief?groupBy=${encodeURIComponent(state.brief.groupBy)}&status=${encodeURIComponent(state.brief.status)}&q=${encodeURIComponent(state.brief.q)}`,
+    );
     state.authenticated = true;
-    await loadAuthenticatedWorkspace();
+    await loadAuthenticatedWorkspace(initialBrief);
   } catch (err) {
     if (err.status === 401) {
       return;
@@ -2421,6 +2881,13 @@ function bindEvents() {
   });
 
   $('evidence-back-btn').addEventListener('click', () => {
+    if (state.activeScreen === 'contact-record') {
+      switchScreen('relationships');
+      state.relationships.mobileDetailOpen = Boolean(state.relationships.selectedPersonId);
+      $('contact-layout').classList.toggle('is-detail-open', state.relationships.mobileDetailOpen);
+      void loadPeople({ preserveSelected: true }).then(() => $('contact-record-open')?.focus({ preventScroll: true }));
+      return;
+    }
     if (state.activeScreen === 'governance') {
       const returnTo = state.governance.returnTo;
       switchScreen(returnTo);
@@ -2485,31 +2952,6 @@ function bindEvents() {
     setMailForm(true);
   };
   $('onboarding-connect-btn').addEventListener('click', openFirstConnection);
-  $('sample-connect-btn').addEventListener('click', () => {
-    openGovernancePage('connections', $('sample-connect-btn'));
-    setMailForm(true);
-  });
-
-  // Topbar sync trigger
-  $('topbar-sync-btn').addEventListener('click', async () => {
-    state.syncStatus = 'syncing';
-    updateSyncDisplay();
-    try {
-      const result = await apiFetch('/api/v1/sync', { method: 'POST', body: '{}' });
-      const needsAttention = !result.ok || result.results?.some((row) =>
-        row.coverageStatus === 'gap' || row.coverageStatus === 'partial');
-      state.syncStatus = needsAttention ? 'error' : 'ready';
-      if (needsAttention) showToast('部分来源同步未完整，请查看覆盖详情。', { error: true });
-      else if (result.skipped) showToast('本轮存在跳过或正在同步的来源。');
-      else if (result.total) showToast('全部来源已完成同步');
-      else showToast('暂无可同步的来源。');
-      await Promise.all([refreshGovernanceData(), loadBrief(), loadPeople()]);
-    } catch (err) {
-      state.syncStatus = 'error';
-      showToast(`同步未完成（保留上次成功状态）: ${err.message}`, { error: true });
-      updateSyncDisplay();
-    }
-  });
 
   // Mobile contact step back
   $('contact-mobile-back').addEventListener('click', () => {
@@ -2538,7 +2980,12 @@ function bindEvents() {
   };
   const toggleAccountMenu = (trigger) => {
     const nextOpen = accountMenu.hidden;
-    if (nextOpen) accountMenuTrigger = trigger || document.activeElement;
+    if (nextOpen) {
+      accountMenuTrigger = trigger;
+      if (trigger === mobileAccountBtn) {
+        accountMenu.style.setProperty('--settings-top', `${Math.round(trigger.getBoundingClientRect().bottom) + 8}px`);
+      }
+    }
     accountMenu.hidden = !nextOpen;
     accountBtn.setAttribute('aria-expanded', String(nextOpen && accountMenuTrigger === accountBtn));
     mobileAccountBtn.setAttribute('aria-expanded', String(nextOpen && accountMenuTrigger === mobileAccountBtn));
@@ -2707,6 +3154,12 @@ function bindEvents() {
     const toIcsUtc = (d) =>
       `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
     const end = new Date(start.getTime() + 30 * 60_000);
+    const escapeIcsText = (value) =>
+      String(value || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/\r\n|\r|\n/g, '\\n')
+        .replace(/;/g, '\\;')
+        .replace(/,/g, '\\,');
     const ics = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -2714,8 +3167,8 @@ function bindEvents() {
       'BEGIN:VEVENT',
       `DTSTART:${toIcsUtc(start)}`,
       `DTEND:${toIcsUtc(end)}`,
-      `SUMMARY:${title}`,
-      `DESCRIPTION:时区参考 ${tz}`,
+      `SUMMARY:${escapeIcsText(title)}`,
+      `DESCRIPTION:${escapeIcsText(`时区参考 ${tz}`)}`,
       'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n');
@@ -2760,7 +3213,13 @@ function bindEvents() {
     const view = params.get('view');
     if (workItem) {
       openWorkItemEvidence(workItem, state.evidenceReturnTo, { pushHistory: false });
+    } else if (view === 'contact' && params.get('person')) {
+      void openContactRecord(params.get('person'), { pushHistory: false });
     } else if (view === 'relationships') {
+      if (state.activeScreen === 'contact-record') {
+        state.relationships.mobileDetailOpen = Boolean(state.relationships.selectedPersonId);
+        $('contact-layout').classList.toggle('is-detail-open', state.relationships.mobileDetailOpen);
+      }
       switchScreen('relationships', { pushHistory: false });
       loadPeople();
     } else if (view === 'sources') {

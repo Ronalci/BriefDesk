@@ -3,52 +3,100 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { assertSupportedSchemaVersion } from './migrations.mjs';
 import { ensureSchedulerSchema } from '../notify/scheduler.mjs';
-import { ensureBriefIndexes } from './brief-query.mjs';
-import { ensureQueryIndexes } from './query-indexes.mjs';
+import { ensureBriefIndexes, registerSearchFunctions } from './brief-query.mjs';
+import { ensureExtendedQueryIndexes, ensureQueryIndexes } from './query-indexes.mjs';
 
 export function ensureCoreSchema(db) {
   ensureSchedulerSchema(db);
   ensureBriefIndexes(db);
   ensureQueryIndexes(db);
+  ensureExtendedQueryIndexes(db);
 }
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
+
+const txDepthByDb = new WeakMap();
+const stmtCacheByDb = new WeakMap();
+
+export function prepareCached(db, sql) {
+  let cache = stmtCacheByDb.get(db);
+  if (!cache) {
+    cache = new Map();
+    stmtCacheByDb.set(db, cache);
+  }
+  let stmt = cache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    if (cache.size >= 256) cache.clear();
+    cache.set(sql, stmt);
+  }
+  return stmt;
+}
 
 export function openDatabase(dbPath) {
   if (dbPath !== ':memory:') {
     mkdirSync(dirname(dbPath), { recursive: true });
   }
   const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA busy_timeout = 5000;');
   try {
     assertSupportedSchemaVersion(db);
   } catch (error) {
     db.close();
     throw error;
   }
-  // Strict WAL concurrency settings for multi-process access (API / Collector / Judge)
+  // Strict WAL concurrency & read performance settings for multi-process access
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
-    PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -32000;
+    ${dbPath !== ':memory:' ? 'PRAGMA mmap_size = 268435456;' : ''}
   `);
+  registerSearchFunctions(db);
   initSchema(db);
   return db;
 }
 
 export function withImmediateTransaction(db, fn) {
-  db.exec('BEGIN IMMEDIATE');
+  const depth = txDepthByDb.get(db) || 0;
+  if (depth === 0) {
+    db.exec('BEGIN IMMEDIATE');
+    txDepthByDb.set(db, 1);
+    try {
+      const result = fn();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore secondary rollback failure
+      }
+      throw error;
+    } finally {
+      txDepthByDb.delete(db);
+    }
+  }
+
+  const sp = `bd_sp_${depth}`;
+  db.exec(`SAVEPOINT ${sp}`);
+  txDepthByDb.set(db, depth + 1);
   try {
     const result = fn();
-    db.exec('COMMIT');
+    db.exec(`RELEASE SAVEPOINT ${sp}`);
     return result;
   } catch (error) {
     try {
-      db.exec('ROLLBACK');
+      db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+      db.exec(`RELEASE SAVEPOINT ${sp}`);
     } catch {
       // ignore secondary rollback failure
     }
     throw error;
+  } finally {
+    txDepthByDb.set(db, depth);
   }
 }
 

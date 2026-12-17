@@ -4,10 +4,11 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
@@ -81,8 +82,21 @@ export function normalizeMasterKey(masterKey) {
   throw makeError('invalid_master_key', 'masterKey must be a 32-byte Buffer or 64-char hex string');
 }
 
+function readMasterKeyFile(keyFilePath) {
+  const raw = readFileSync(keyFilePath);
+  const text = raw.toString('utf8').trim();
+  if (/^[0-9a-fA-F]{64}$/.test(text) || text.startsWith('hex:') || text.startsWith('base64:')) {
+    return normalizeMasterKey(text);
+  }
+  if (raw.length === MASTER_KEY_BYTES) {
+    return Buffer.from(raw);
+  }
+  return normalizeMasterKey(text);
+}
+
 /**
  * Load an existing master key file or atomically generate one with 0600 permissions.
+ * Uses exclusive creation ('wx') via link/open to avoid concurrent cold-start overwrite races.
  */
 export function loadOrCreateMasterKey(keyFilePath) {
   if (!keyFilePath || !String(keyFilePath).trim()) {
@@ -90,30 +104,55 @@ export function loadOrCreateMasterKey(keyFilePath) {
   }
 
   if (existsSync(keyFilePath)) {
-    const raw = readFileSync(keyFilePath);
-    const text = raw.toString('utf8').trim();
-    if (/^[0-9a-fA-F]{64}$/.test(text) || text.startsWith('hex:') || text.startsWith('base64:')) {
-      return normalizeMasterKey(text);
-    }
-    if (raw.length === MASTER_KEY_BYTES) {
-      return Buffer.from(raw);
-    }
-    return normalizeMasterKey(text);
+    return readMasterKeyFile(keyFilePath);
   }
 
   mkdirSync(dirname(keyFilePath), { recursive: true, mode: 0o700 });
   const key = randomBytes(MASTER_KEY_BYTES);
   const tmpPath = `${keyFilePath}.tmp.${randomUUID()}`;
-  const fd = openSync(tmpPath, 'wx', 0o600);
+  let fd;
   try {
+    fd = openSync(tmpPath, 'wx', 0o600);
     writeSync(fd, `${key.toString('hex')}\n`, null, 'utf8');
     fsyncSync(fd);
-  } finally {
     closeSync(fd);
+    fd = null;
+    chmodSync(tmpPath, 0o600);
+    // Atomically link tmpPath -> keyFilePath without overwriting an existing file
+    try {
+      linkSync(tmpPath, keyFilePath);
+      unlinkSync(tmpPath);
+      return key;
+    } catch (linkErr) {
+      try { unlinkSync(tmpPath); } catch {}
+      if (linkErr && linkErr.code === 'EEXIST') {
+        return readMasterKeyFile(keyFilePath);
+      }
+      // Fallback for filesystems without hardlink support: exclusive open directly
+      try {
+        const directFd = openSync(keyFilePath, 'wx', 0o600);
+        try {
+          writeSync(directFd, `${key.toString('hex')}\n`, null, 'utf8');
+          fsyncSync(directFd);
+        } finally {
+          closeSync(directFd);
+        }
+        chmodSync(keyFilePath, 0o600);
+        return key;
+      } catch (openErr) {
+        if (openErr && openErr.code === 'EEXIST') {
+          return readMasterKeyFile(keyFilePath);
+        }
+        throw openErr;
+      }
+    }
+  } catch (error) {
+    if (fd !== null && fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+    try { unlinkSync(tmpPath); } catch {}
+    throw error;
   }
-  chmodSync(tmpPath, 0o600);
-  renameSync(tmpPath, keyFilePath);
-  return key;
 }
 
 export function buildCredentialAad({ connectionId, kind = 'default', keyVersion = DEFAULT_KEY_VERSION }) {

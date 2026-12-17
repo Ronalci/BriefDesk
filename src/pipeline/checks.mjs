@@ -3,7 +3,7 @@
  * Every published card MUST pass citation existence, version match, quote match, and permission checks.
  */
 
-function normalizeForQuoteMatch(text) {
+export function normalizeForQuoteMatch(text) {
   return String(text || '')
     .replace(/[“”"'‘’]/g, '')
     .replace(/\s+/g, ' ')
@@ -66,9 +66,11 @@ export function verifyCitationsAndPermissions(candidate, originals, allowedSourc
     }
 
     const exactMatch = original.text.includes(citation.quote);
+    const normQuote = !exactMatch ? normalizeForQuoteMatch(citation.quote) : '';
     const normalizedMatch =
       !exactMatch &&
-      normalizeForQuoteMatch(original.text).includes(normalizeForQuoteMatch(citation.quote));
+      normQuote.length > 0 &&
+      normalizeForQuoteMatch(original.text).includes(normQuote);
     if (!exactMatch && !normalizedMatch) {
       hasInvalidQuote = true;
       failures.push({

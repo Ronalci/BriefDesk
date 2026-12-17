@@ -199,6 +199,8 @@ export function ensureMonitoringSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS monitoring_run_window
       ON monitoring_run(subscription_id, revision, window_end, window_start);
+    CREATE INDEX IF NOT EXISTS idx_monitoring_run_sub_rev_started
+      ON monitoring_run(subscription_id, revision, started_at DESC, id DESC);
 
     CREATE TABLE IF NOT EXISTS monitoring_item (
       id INTEGER PRIMARY KEY,
@@ -370,10 +372,10 @@ export function createMonitoringStore(db) {
           continue;
         }
         if (startedAt < existing.observed_at) continue;
-        const existingItem = JSON.parse(existing.item_json);
-        const oldHash = existing.content_hash || computeItemContentHash(existingItem);
+        const oldHash = existing.content_hash || computeItemContentHash(JSON.parse(existing.item_json));
         const currentRevision = existing.content_revision ?? 1;
         if (newHash !== oldHash) {
+          const existingItem = JSON.parse(existing.item_json);
           const history = JSON.parse(existing.previous_content_json || '[]');
           history.push({
             revision: currentRevision,
@@ -413,17 +415,30 @@ export function createMonitoringStore(db) {
     });
   }
 
-  function listItems(subscriptionId, { before = '9999-12-31T23:59:59.999Z' } = {}) {
-    return db.prepare(`
-      SELECT item.id, item.item_json, item.content_hash, item.content_revision, item.previous_content_json,
-             review.correction_json, review.reviewed_at, review.reviewed_revision
-      FROM monitoring_item AS item LEFT JOIN monitoring_review AS review ON review.item_id = item.id
-      WHERE item.subscription_id = ? AND item.published_at < ?
-      ORDER BY item.published_at, item.id
-    `).all(subscriptionId, before).map((row) => {
+  function listItems(
+    subscriptionId,
+    { before = '9999-12-31T23:59:59.999Z', after = null, includeHistory = true } = {},
+  ) {
+    const historyCol = includeHistory ? 'item.previous_content_json' : `'[]' AS previous_content_json`;
+    const rows = after
+      ? db.prepare(`
+          SELECT item.id, item.item_json, item.content_hash, item.content_revision, ${historyCol},
+                 review.correction_json, review.reviewed_at, review.reviewed_revision
+          FROM monitoring_item AS item LEFT JOIN monitoring_review AS review ON review.item_id = item.id
+          WHERE item.subscription_id = ? AND item.published_at >= ? AND item.published_at < ?
+          ORDER BY item.published_at, item.id
+        `).all(subscriptionId, after, before)
+      : db.prepare(`
+          SELECT item.id, item.item_json, item.content_hash, item.content_revision, ${historyCol},
+                 review.correction_json, review.reviewed_at, review.reviewed_revision
+          FROM monitoring_item AS item LEFT JOIN monitoring_review AS review ON review.item_id = item.id
+          WHERE item.subscription_id = ? AND item.published_at < ?
+          ORDER BY item.published_at, item.id
+        `).all(subscriptionId, before);
+    return rows.map((row) => {
       const parsedItem = JSON.parse(row.item_json);
       const contentRevision = row.content_revision ?? 1;
-      const previousContent = JSON.parse(row.previous_content_json || '[]');
+      const previousContent = includeHistory ? JSON.parse(row.previous_content_json || '[]') : [];
       const reviewedRevision = row.correction_json ? (row.reviewed_revision ?? 1) : null;
       const staleReview = row.correction_json ? reviewedRevision < contentRevision : false;
       const review = row.correction_json

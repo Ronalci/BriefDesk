@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { EVIDENCE_READ_CONCURRENCY, mapWithConcurrency } from '../db/store/shared.mjs';
 import { readEvidenceFile } from '../db/vault.mjs';
 import { getLocalTimeParts, localDateTimeToUtcMs } from '../notify/scheduler.mjs';
 
@@ -192,30 +193,53 @@ export async function projectCalendarBrief(store, items, { nowMs = Date.now() } 
   );
   const participants = new Set(sources.flatMap(({ meetings }) => meetings.flatMap((meeting) => meeting.participants)));
   const subjectsBySource = new Map();
+  let didAsyncRead = false;
   if (participants.size > 0) {
+    const recordsToRead = new Map();
+    const itemEvidenceRecords = new Map();
     for (const item of workItems.values()) {
-      const clues = [];
+      const matchedRecords = [];
       for (const record of evidence.all(item.id)) {
         const sender = normalizedAddress(record.from_address || record.sender);
         if (!participants.has(sender)) continue;
-        if (!subjectsBySource.has(record.id)) {
+        matchedRecords.push({ record, sender });
+        if (!recordsToRead.has(record.id)) recordsToRead.set(record.id, record);
+      }
+      if (matchedRecords.length) itemEvidenceRecords.set(item.id, matchedRecords);
+    }
+
+    if (recordsToRead.size > 0) {
+      didAsyncRead = true;
+      await mapWithConcurrency(
+        [...recordsToRead.values()],
+        EVIDENCE_READ_CONCURRENCY,
+        async (record) => {
           const archived = await readEvidenceFile(store.vaultDir, record.file_path, record.content_hash).catch(() => null);
           subjectsBySource.set(record.id, normalizedSubject(archived?.metadata?.subject));
-        }
+        },
+      );
+    }
+
+    for (const [itemId, matchedRecords] of itemEvidenceRecords) {
+      const clues = [];
+      for (const { record, sender } of matchedRecords) {
         const subject = subjectsBySource.get(record.id);
         if (subject) clues.push({ id: record.id, sender, subject });
       }
-      if (clues.length) matches.set(item.id, clues);
+      if (clues.length) matches.set(itemId, clues);
     }
   }
   const candidates = new Map();
-  for (const [itemId, clues] of matches) {
-    const liveItem = store.db.prepare('SELECT status FROM work_item WHERE id = ?').get(itemId);
-    if (!['published', 'pending_verification'].includes(liveItem?.status)) continue;
-    const liveEvidence = new Set(evidence.all(itemId).map(({ id }) => id));
-    candidates.set(itemId, clues.filter(({ id }) => liveEvidence.has(id)));
+  if (matches.size > 0) {
+    const liveItemStmt = store.db.prepare('SELECT status FROM work_item WHERE id = ?');
+    for (const [itemId, clues] of matches) {
+      const liveItem = liveItemStmt.get(itemId);
+      if (!['published', 'pending_verification'].includes(liveItem?.status)) continue;
+      const liveEvidence = new Set(evidence.all(itemId).map(({ id }) => id));
+      candidates.set(itemId, clues.filter(({ id }) => liveEvidence.has(id)));
+    }
   }
-  const current = calendarSources(store, nowMs);
+  const current = didAsyncRead ? calendarSources(store, nowMs) : sources;
   const projected = current.flatMap(({ meetings, connectionId, timezone }) => meetings.map((meeting) => ({
     ...meeting, id: connectionId + ':' + meeting.id, timezone, followUps: [],
   })));

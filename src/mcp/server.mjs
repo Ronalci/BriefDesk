@@ -364,10 +364,18 @@ export function createReadOnlyStore({ db, vaultDir }) {
 
   function listConnections() {
     const connections = db.prepare('SELECT * FROM connection ORDER BY created_at ASC, id ASC').all();
+    if (connections.length === 0) return [];
+    const cursorsByConn = new Map();
+    for (const c of db.prepare('SELECT connection_id, coverage_status FROM sync_cursor').all()) {
+      let arr = cursorsByConn.get(c.connection_id);
+      if (!arr) {
+        arr = [];
+        cursorsByConn.set(c.connection_id, arr);
+      }
+      arr.push(c);
+    }
     return connections.map((conn) => {
-      const cursors = db.prepare(
-        'SELECT coverage_status FROM sync_cursor WHERE connection_id = ?',
-      ).all(conn.id);
+      const cursors = cursorsByConn.get(conn.id) || [];
 
       let coverageStatus = 'pending';
       if (conn.status === 'revoked') {
@@ -466,6 +474,7 @@ function createReadTools(store) {
     FROM judgment_run
     WHERE work_item_id = ?
     ORDER BY created_at DESC, rowid DESC
+    LIMIT 1
   `);
   const latestStatusDecisionByItem = store.db.prepare(`
     SELECT action, created_at FROM decision
@@ -614,10 +623,22 @@ function createReadTools(store) {
     }
   }
 
+  function createMemoizedSourceFor(sourceFor) {
+    const cache = new Map();
+    return (id) => {
+      if (typeof id !== 'string') return null;
+      if (cache.has(id)) return cache.get(id);
+      const result = sourceFor(id);
+      cache.set(id, result);
+      return result;
+    };
+  }
+
   function listBrief({ status = 'all', groupBy = null, q = '' }, sourceFor) {
+    const cachedSourceFor = createMemoizedSourceFor(sourceFor);
     const keyword = q.trim().toLowerCase();
     const matching = store.queryBrief().items
-      .map((item) => projectItem(item, evidenceByItem.all(item.id), sourceFor))
+      .map((item) => projectItem(item, evidenceByItem.all(item.id), cachedSourceFor))
       .filter((item) => item && [
         item.title, item.summary, item.personName, item.projectName,
         item.companyName, item.recommendation, item.nextStep,
@@ -636,16 +657,19 @@ function createReadTools(store) {
   }
 
   async function getWorkItemEvidence({ workItemId }, sourceFor) {
-    if (!evidenceByItem.all(workItemId).some(({ source_version_id }) => sourceFor(source_version_id))) return null;
+    const preSourceFor = createMemoizedSourceFor(sourceFor);
+    if (!evidenceByItem.all(workItemId).some(({ source_version_id }) => preSourceFor(source_version_id))) return null;
     const detail = await store.getWorkItemWithEvidence(workItemId);
     if (!detail) return null;
+    // Fresh memoization after async read preserves TOCTOU revocation checks
+    const postSourceFor = createMemoizedSourceFor(sourceFor);
     const currentEvidence = evidenceByItem.all(workItemId);
     const currentIds = new Set(currentEvidence.map(({ id }) => id));
     const evidence = detail.evidence
-      .filter((entry) => entry.authorized && !entry.retracted && currentIds.has(entry.id) && sourceFor(entry.sourceVersionId))
+      .filter((entry) => entry.authorized && !entry.retracted && currentIds.has(entry.id) && postSourceFor(entry.sourceVersionId))
       .map(projectCitation);
     if (evidence.length === 0) return null;
-    const item = projectItem(detail, currentEvidence, sourceFor);
+    const item = projectItem(detail, currentEvidence, postSourceFor);
     return item ? { item: { ...item, evidence } } : null;
   }
 

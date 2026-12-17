@@ -33,6 +33,13 @@ export function createStore({
 
   function getStats() {
     const journalMode = db.prepare('PRAGMA journal_mode').get()?.journal_mode;
+    const jobCounts = db.prepare(`
+      SELECT
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status = 'leased' THEN 1 ELSE 0 END) AS leased,
+        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
+      FROM job_queue
+    `).get();
     const counts = {
       connections: db.prepare('SELECT COUNT(*) AS c FROM connection').get().c,
       credentials: db.prepare('SELECT COUNT(*) AS c FROM credential').get().c,
@@ -50,15 +57,20 @@ export function createStore({
       drafts: db.prepare('SELECT COUNT(*) AS c FROM work_item_draft').get().c,
       notifications: db.prepare('SELECT COUNT(*) AS c FROM notification_delivery').get().c,
       activeSessions: db.prepare(`SELECT COUNT(*) AS c FROM device_session WHERE status = 'active'`).get().c,
-      jobsPending: db.prepare(`SELECT COUNT(*) AS c FROM job_queue WHERE status = 'pending'`).get().c,
-      jobsLeased: db.prepare(`SELECT COUNT(*) AS c FROM job_queue WHERE status = 'leased'`).get().c,
-      jobsCompleted: db.prepare(`SELECT COUNT(*) AS c FROM job_queue WHERE status = 'completed'`).get().c,
+      jobsPending: jobCounts?.pending || 0,
+      jobsLeased: jobCounts?.leased || 0,
+      jobsCompleted: jobCounts?.completed || 0,
       modelPreflights: db.prepare('SELECT COUNT(*) AS c FROM model_preflight_log').get().c,
     };
     return { journalMode, counts };
   }
 
   function close() {
+    try {
+      db.exec('PRAGMA optimize;');
+    } catch {
+      // ignore if db is read-only or already closing
+    }
     db.close();
   }
 
@@ -104,6 +116,7 @@ export function createStore({
     getCredentialMetadata: connections.getCredentialMetadata,
     markCredentialStatus: connections.markCredentialStatus,
     upsertConnectionConfig: connections.upsertConnectionConfig,
+    rememberConversationName: connections.rememberConversationName,
     listConnectionMetadata: connections.listConnectionMetadata,
     recordModelPreflight: connections.recordModelPreflight,
     listModelPreflights: connections.listModelPreflights,

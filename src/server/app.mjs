@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
+import { registerUiAssetRoutes } from './ui-assets.mjs';
 import { createCollectorRunner, resolveCollectorType } from '../collectors/runner.mjs';
 import { describeMailConnection, mailDriver, normalizeMailRegistration } from '../collectors/mail-connections.mjs';
 import { projectCalendarBrief } from '../collectors/msgraph-calendar.mjs';
 import { hasSensitiveData, redactSecrets } from '../db/credentials.mjs';
 import { createStore } from '../db/store.mjs';
 import { readEvidenceFile } from '../db/vault.mjs';
+import { createFeishuDocumentTitleResolver } from '../feishu-documents.mjs';
+import { feishuClient } from '../feishu.mjs';
 import { computeColdStartContacts, recomputeIdentitySuggestions } from '../identity/matcher.mjs';
 import {
   calibrateScoringWeights,
@@ -150,6 +151,8 @@ export function buildApp({
   notifier = null,
   notifierOptions = null,
   monitoringFetch = fetch,
+  feishuDocumentFetch = fetch,
+  feishuDocumentClientFactory = null,
   monitoringNow = Date.now,
   serveUi = true,
   workspaceMode = 'workspace',
@@ -173,12 +176,86 @@ export function buildApp({
     typeof notifier === 'function'
       ? notifier({ store })
       : notifier || (notifierOptions ? createFeishuNotifier({ store, ...notifierOptions }) : null);
-  const app = Fastify({ logger });
+  const app = Fastify({
+    logger,
+    requestTimeout: 60_000,
+    connectionTimeout: 15_000,
+  });
+
+  app.addHook('onSend', async (request, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'no-referrer');
+    const contentType = String(reply.getHeader('content-type') || '');
+    if (contentType.includes('text/html')) {
+      reply.header(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+      );
+    }
+    return payload;
+  });
 
   app.decorate('store', store);
   app.decorate('collectorRunner', resolvedRunner);
   app.decorate('notifier', resolvedNotifier);
   registerAuthGuard(app, { store, requireAuth, adminKey });
+
+  const documentTitles = createFeishuDocumentTitleResolver({
+    vaultDir: store.vaultDir || vaultDir || null,
+  });
+
+  const documentClientCache = new Map();
+
+  async function documentClient(connectionId) {
+    if (typeof feishuDocumentClientFactory === 'function') {
+      return feishuDocumentClientFactory(connectionId);
+    }
+    const connection = store.listConnectionMetadata({ connectionId })[0] || null;
+    if (!connection || connection.status === 'revoked') {
+      documentClientCache.delete(connectionId);
+      return null;
+    }
+    const cacheKey = `${connection.credentialUpdatedAt || ''}|${connection.credentialKeyVersion ?? ''}`;
+    const cached = documentClientCache.get(connectionId);
+    if (cached && cached.cacheKey === cacheKey) {
+      return cached.client;
+    }
+    const credential = store.loadConnectionCredential({ connectionId })?.data || null;
+    if (!credential?.appId || !credential?.appSecret) return null;
+    const client = feishuClient({
+      appId: credential.appId,
+      appSecret: credential.appSecret,
+      fetchRequest: feishuDocumentFetch,
+      maxRetries: 0,
+      requestTimeoutMs: 3_000,
+    });
+    if (documentClientCache.size >= 32) documentClientCache.clear();
+    documentClientCache.set(connectionId, { cacheKey, client });
+    return client;
+  }
+
+  async function withDocumentMetadata(item) {
+    if (!item || !Array.isArray(item.evidence)) return item;
+    const evidence = await Promise.all(item.evidence.map(async (entry) => {
+      if (
+        entry.channel !== 'feishu' ||
+        !entry.authorized ||
+        entry.availability !== 'available' ||
+        !entry.connectionId ||
+        typeof entry.originalText !== 'string'
+      ) {
+        return entry;
+      }
+      const documentLinks = await documentTitles.resolveLinks({
+        connectionId: entry.connectionId,
+        text: entry.originalText,
+        clientProvider: documentClient,
+      });
+      return documentLinks.length ? { ...entry, documentLinks } : entry;
+    }));
+    return { ...item, evidence };
+  }
 
   app.addHook('onClose', async () => {
     if (resolvedRunner && typeof resolvedRunner.stop === 'function') {
@@ -326,7 +403,7 @@ export function buildApp({
   });
 
   app.get('/api/v1/connections/:id', async (request, reply) => {
-    const conn = store.listConnections().find((c) => c.id === request.params.id);
+    const conn = store.listConnectionMetadata({ connectionId: request.params.id })[0] || null;
     if (!conn) return reply.code(404).send({ ok: false, error: 'connection_not_found' });
     return { ok: true, connection: presentConnection(conn) };
   });
@@ -362,10 +439,18 @@ export function buildApp({
       'lookbackDays',
       'provider',
       'calendar',
+      'organizationName',
     ]) {
       if (body[scopeField] !== undefined && baseScope[scopeField] === undefined) {
         baseScope[scopeField] = body[scopeField];
       }
+    }
+    if (baseScope.organizationName !== undefined) {
+      if (typeof baseScope.organizationName !== 'string' || baseScope.organizationName.length > 120) {
+        return reply.code(400).send({ ok: false, error: 'invalid_organization_name' });
+      }
+      baseScope.organizationName = baseScope.organizationName.trim();
+      if (!baseScope.organizationName) delete baseScope.organizationName;
     }
 
     const credential = extractCredentialFromRequestBody(body, channel);
@@ -451,10 +536,18 @@ export function buildApp({
   });
 
   // ── Source Ingest (atomic vault + single SQLite transaction) ──────────────
+  const MAX_INGEST_BATCH = 500;
   app.post('/api/v1/ingest', async (request, reply) => {
     const body = request.body || {};
     if (!body.connection?.id || !body.connection?.channel || !Array.isArray(body.sources) || !body.sources.length) {
       return reply.code(400).send({ ok: false, error: 'invalid_ingest_payload' });
+    }
+    if (body.sources.length > MAX_INGEST_BATCH) {
+      return reply.code(413).send({
+        ok: false,
+        error: 'ingest_batch_too_large',
+        maxSources: MAX_INGEST_BATCH,
+      });
     }
     const result = await store.ingestSources({
       connection: body.connection,
@@ -494,7 +587,7 @@ export function buildApp({
       const calendar = await projectCalendarBrief(store, result.items);
       if (calendar && requireAuth && request.auth?.type === 'session') {
         const token = extractBearerToken(request.headers.authorization);
-        if (!store.verifySessionToken({ token }).valid) {
+        if (!store.verifySessionToken({ token, touchLastSeen: false }).valid) {
           return reply.code(401).send({ ok: false, error: 'session_revoked_or_invalid' });
         }
       }
@@ -508,7 +601,8 @@ export function buildApp({
   });
 
   app.get('/api/v1/work-items/:id', async (request, reply) => {
-    const item = await store.getWorkItemWithEvidence(request.params.id);
+    const loadedItem = await store.getWorkItemWithEvidence(request.params.id);
+    const item = await withDocumentMetadata(loadedItem);
     if (!item) return reply.code(404).send({ ok: false, error: 'work_item_not_found' });
     return { ok: true, item };
   });
@@ -1375,28 +1469,7 @@ export function buildApp({
 
   // ── Web Client Three-Screen Console (Zero External Build Dependencies) ────
   if (serveUi) {
-    const uiRoutes = new Map([
-      ['/', { rel: './ui/index.html', type: 'text/html; charset=utf-8' }],
-      ['/index.html', { rel: './ui/index.html', type: 'text/html; charset=utf-8' }],
-      ['/ui/styles.css', { rel: './ui/styles.css', type: 'text/css; charset=utf-8' }],
-      ['/ui/app.mjs', { rel: './ui/app.mjs', type: 'application/javascript; charset=utf-8' }],
-      ['/favicon.svg', { rel: './ui/assets/paperclip-b-avatar.svg', type: 'image/svg+xml; charset=utf-8' }],
-      ['/ui/paperclip-b-mark.svg', { rel: './ui/assets/paperclip-b-mark.svg', type: 'image/svg+xml; charset=utf-8' }],
-      ['/ui/paperclip-b-avatar.svg', { rel: './ui/assets/paperclip-b-avatar.svg', type: 'image/svg+xml; charset=utf-8' }],
-      ['/ui/jian.svg', { rel: './ui/assets/jian.svg', type: 'image/svg+xml; charset=utf-8' }],
-    ]);
-
-    for (const [routePath, asset] of uiRoutes.entries()) {
-      const absPath = fileURLToPath(new URL(asset.rel, import.meta.url));
-      app.get(routePath, async (_request, reply) => {
-        const content = await readFile(absPath);
-        return reply
-          .code(200)
-          .header('Content-Type', asset.type)
-          .header('Cache-Control', 'no-store')
-          .send(content);
-      });
-    }
+    registerUiAssetRoutes(app);
   }
 
   return app;

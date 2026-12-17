@@ -6,6 +6,7 @@
  *                             -> risk-gated isolated model review -> max 1 revision -> state machine
  */
 
+import { mapWithConcurrency } from '../db/store/shared.mjs';
 import { estimateCostUsd } from '../model/provider.mjs';
 import {
   CANDIDATE_CARD_SCHEMA,
@@ -191,20 +192,53 @@ export async function runPipeline({
     };
   }
 
+  const extractResults = await mapWithConcurrency(
+    authorizedOriginals,
+    4,
+    async (source) => {
+      const localTraces = [];
+      const ext = await callStageWithSchemaRetry({
+        provider,
+        stage: 'extract',
+        schema: EXTRACT_SCHEMA,
+        evidence: [source],
+        context: {
+          ...testCase.context,
+          allowedSourceIds: [source.id],
+        },
+        traces: localTraces,
+      });
+      return { ext, localTraces };
+    },
+  );
   const extractions = [];
-  for (const source of authorizedOriginals) {
-    const ext = await callStageWithSchemaRetry({
-      provider,
-      stage: 'extract',
-      schema: EXTRACT_SCHEMA,
-      evidence: [source],
-      context: {
-        ...testCase.context,
-        allowedSourceIds: [source.id],
-      },
-      traces,
-    });
+  for (const { ext, localTraces } of extractResults) {
+    traces.push(...localTraces);
     if (ext.ok) extractions.push(ext.data);
+  }
+
+  if (extractions.length === 0) {
+    return {
+      caseId: testCase.id,
+      pipeline,
+      finalStatus: 'pending_verification',
+      candidate: null,
+      programCheck: {
+        ok: false,
+        hasUnauthorized: false,
+        hasStaleVersion: false,
+        hasInvalidQuote: true,
+        failures: [{ code: 'extract_failed', reason: '所有授权原文的提取阶段均未通过 Schema 校验。' }],
+      },
+      reviewResult: null,
+      reviewTriggers: [],
+      revised: false,
+      traces,
+      totals: {
+        ...summarizeTotals(traces),
+        wallMs: Math.round(performance.now() - started),
+      },
+    };
   }
 
   const sum = await callStageWithSchemaRetry({

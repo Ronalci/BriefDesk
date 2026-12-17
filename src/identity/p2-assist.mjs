@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mapWithConcurrency } from '../db/store/shared.mjs';
 import { sha256 } from '../db/vault.mjs';
 import { extractJsonText } from '../model/provider.mjs';
 import {
   DEFAULT_SIGNAL_WEIGHTS,
   collectIdentityCalibrationData,
   isPublicEmailDomain,
+  loadIdentityScoringState,
   normalizeCompany,
   normalizeEmail,
   normalizeName,
@@ -747,7 +749,7 @@ export async function extractEmailSignatureAttributes({
         usedModel = true;
         modelName = res?.model || provider.model || provider.name || 'custom';
         const parsed = safeParseJson(res?.jsonText || extractJsonText(res?.rawText || ''));
-        if (!parsed) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('invalid_signature_parse_json');
         }
         rawCandidates = normalizeModelSignatureOutput(parsed);
@@ -1264,7 +1266,7 @@ export async function evaluateMidZonePairWithModel({
       usedModel = true;
       modelName = res?.model || provider.model || provider.name || 'custom';
       const parsed = safeParseJson(res?.jsonText || extractJsonText(res?.rawText || ''));
-      if (!parsed || typeof parsed !== 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('invalid_mid_zone_judge_json');
       }
       rawOutput = parsed;
@@ -1566,63 +1568,109 @@ export function detectContentContinuitySignals(
 
   const bestByPair = new Map();
 
+  // Build token inverted index so large corpora avoid O(N^2) all-pairs scanning
+  const tokenPostings = new Map();
+  const addPosting = (token, idx) => {
+    let list = tokenPostings.get(token);
+    if (!list) {
+      list = [];
+      tokenPostings.set(token, list);
+    }
+    list.push(idx);
+  };
   for (let i = 0; i < enriched.length; i += 1) {
-    const earlier = enriched[i];
-    for (let j = i + 1; j < enriched.length; j += 1) {
-      const later = enriched[j];
-      const deltaMs = later.ts - earlier.ts;
-      if (deltaMs > windowMs) break; // sorted by ts ascending
-      if (deltaMs < 0) continue;
+    const item = enriched[i];
+    for (const c of item.concepts) addPosting(`c:${c}`, i);
+    for (const k of item.keywords) addPosting(`k:${k}`, i);
+    if (Array.isArray(item.quotes) && item.quotes.length > 0) addPosting('__has_quotes__', i);
+  }
+  const dfCap = enriched.length >= 40 ? Math.max(20, Math.floor(enriched.length * 0.25)) : Infinity;
 
-      if (earlier.senderIdentityId === later.senderIdentityId) continue;
-      if (!includeSamePerson && samePersonCheck(earlier, later)) continue;
-      if (requireCrossChannel && earlier.channel === later.channel) continue;
+  const evaluatePair = (earlier, later) => {
+    const deltaMs = later.ts - earlier.ts;
+    if (deltaMs < 0 || deltaMs > windowMs) return;
+    if (earlier.senderIdentityId === later.senderIdentityId) return;
+    if (!includeSamePerson && samePersonCheck(earlier, later)) return;
+    if (requireCrossChannel && earlier.channel === later.channel) return;
 
-      const matchedKeywords = [...earlier.keywords].filter((k) => later.keywords.has(k));
-      const matchedConcepts = [...earlier.concepts].filter((c) => later.concepts.has(c));
-      const matchedQuotes = findSharedQuotes(earlier, later);
-      const sameProject = Boolean(earlier.projectId && later.projectId && earlier.projectId === later.projectId);
+    const matchedKeywords = [];
+    for (const k of earlier.keywords) {
+      if (later.keywords.has(k)) matchedKeywords.push(k);
+    }
+    const matchedConcepts = [];
+    for (const c of earlier.concepts) {
+      if (later.concepts.has(c)) matchedConcepts.push(c);
+    }
+    const matchedQuotes = findSharedQuotes(earlier, later);
+    const sameProject = Boolean(earlier.projectId && later.projectId && earlier.projectId === later.projectId);
 
-      // Require substantive text/quote topic overlap (NOT merely sameProject with unrelated texts)
-      const contentScore =
-        matchedQuotes.length * 3 +
-        matchedConcepts.length * 2 +
-        matchedKeywords.length +
-        (sameProject && (matchedConcepts.length > 0 || matchedKeywords.length > 0 || matchedQuotes.length > 0) ? 1 : 0);
+    const contentScore =
+      matchedQuotes.length * 3 +
+      matchedConcepts.length * 2 +
+      matchedKeywords.length +
+      (sameProject && (matchedConcepts.length > 0 || matchedKeywords.length > 0 || matchedQuotes.length > 0) ? 1 : 0);
 
-      if (contentScore < 2) continue;
+    if (contentScore < 2) return;
 
-      const [idA, idB] = orderedPair(earlier.senderIdentityId, later.senderIdentityId);
-      const pairKey = `${idA}::${idB}`;
-      const gapDays = Number((deltaMs / 86_400_000).toFixed(2));
+    const [idA, idB] = orderedPair(earlier.senderIdentityId, later.senderIdentityId);
+    const pairKey = `${idA}::${idB}`;
+    const gapDays = Number((deltaMs / 86_400_000).toFixed(2));
+    const detail = `跨渠道内容衔接，间隔 ${gapDays} 天，话题重合分 ${contentScore}`;
 
-      const detail = `跨渠道内容衔接，间隔 ${gapDays} 天，话题重合分 ${contentScore}`;
+    const candidate = {
+      pairKey,
+      identityA: idA,
+      identityB: idB,
+      weight,
+      contentScore,
+      earlierSourceId: earlier.id,
+      laterSourceId: later.id,
+      earlierContentHash: earlier.contentHash,
+      laterContentHash: later.contentHash,
+      earlierChannel: earlier.channel,
+      laterChannel: later.channel,
+      earlierOccurredAt: earlier.occurredAt,
+      laterOccurredAt: later.occurredAt,
+      gapDays,
+      sameProject,
+      matchedKeywords,
+      matchedConcepts,
+      matchedQuotes,
+      detail,
+    };
 
-      const candidate = {
-        pairKey,
-        identityA: idA,
-        identityB: idB,
-        weight,
-        contentScore,
-        earlierSourceId: earlier.id,
-        laterSourceId: later.id,
-        earlierContentHash: earlier.contentHash,
-        laterContentHash: later.contentHash,
-        earlierChannel: earlier.channel,
-        laterChannel: later.channel,
-        earlierOccurredAt: earlier.occurredAt,
-        laterOccurredAt: later.occurredAt,
-        gapDays,
-        sameProject,
-        matchedKeywords,
-        matchedConcepts,
-        matchedQuotes,
-        detail,
-      };
+    const prev = bestByPair.get(pairKey);
+    if (!prev || candidate.contentScore > prev.contentScore || (candidate.contentScore === prev.contentScore && candidate.gapDays < prev.gapDays)) {
+      bestByPair.set(pairKey, candidate);
+    }
+  };
 
-      const prev = bestByPair.get(pairKey);
-      if (!prev || candidate.contentScore > prev.contentScore || (candidate.contentScore === prev.contentScore && candidate.gapDays < prev.gapDays)) {
-        bestByPair.set(pairKey, candidate);
+  if (enriched.length <= 40) {
+    for (let i = 0; i < enriched.length; i += 1) {
+      const earlier = enriched[i];
+      for (let j = i + 1; j < enriched.length; j += 1) {
+        const later = enriched[j];
+        if (later.ts - earlier.ts > windowMs) break;
+        evaluatePair(earlier, later);
+      }
+    }
+  } else {
+    const visitedPairs = new Set();
+    for (const [token, indices] of tokenPostings.entries()) {
+      if (indices.length < 2) continue;
+      if (token !== '__has_quotes__' && indices.length > dfCap) continue;
+      for (let a = 0; a < indices.length; a += 1) {
+        const i = indices[a];
+        const earlier = enriched[i];
+        for (let b = a + 1; b < indices.length; b += 1) {
+          const j = indices[b];
+          const later = enriched[j];
+          if (later.ts - earlier.ts > windowMs) break;
+          const idxKey = i * enriched.length + j;
+          if (visitedPairs.has(idxKey)) continue;
+          visitedPairs.add(idxKey);
+          evaluatePair(earlier, later);
+        }
       }
     }
   }
@@ -1812,6 +1860,7 @@ export async function recomputeIdentitySuggestionsWithP2(
     outboundPolicy = null,
     midZoneRange = DEFAULT_MID_ZONE_RANGE,
     highConfidenceAutoMerge = null,
+    maxMidZonePairs = 12,
   } = {},
 ) {
   const continuity = enableContentContinuity
@@ -1823,6 +1872,7 @@ export async function recomputeIdentitySuggestionsWithP2(
     : null;
 
   const activeWeights = calibration?.calibrated ? calibration.weights : null;
+  const sharedScoringState = loadIdentityScoringState(store, pinyinMap);
 
   // Probe pass (read-only) to discover mid-zone candidate pairs when a provider is configured
   const midZoneResults = new Map();
@@ -1836,13 +1886,19 @@ export async function recomputeIdentitySuggestionsWithP2(
       weights: activeWeights,
       continuityPairs: continuity.pairMap,
       midZoneRange,
+      scoringState: sharedScoringState,
       midZoneJudge: ({ pairKey, profA, profB, scored }) => {
         probed.push({ pairKey, profA, profB, scored });
         return null;
       },
     });
 
-    for (const item of probed) {
+    const cappedProbed = probed
+      .sort((a, b) => Math.abs((b.scored?.score ?? 0) - minScore) - Math.abs((a.scored?.score ?? 0) - minScore))
+      .reverse()
+      .slice(0, Math.max(1, Number(maxMidZonePairs) || 12));
+
+    const verdicts = await mapWithConcurrency(cappedProbed, 3, async (item) => {
       const verdict = await evaluateMidZonePairWithModel({
         store,
         identityIdA: item.profA.identity.id,
@@ -1853,8 +1909,12 @@ export async function recomputeIdentitySuggestionsWithP2(
         outboundPolicy,
         provider,
       });
+      return { pairKey: item.pairKey, verdict };
+    });
+
+    for (const { pairKey, verdict } of verdicts) {
       if (!verdict.skipped) {
-        midZoneResults.set(item.pairKey, verdict);
+        midZoneResults.set(pairKey, verdict);
       }
     }
   }
@@ -1873,6 +1933,7 @@ export async function recomputeIdentitySuggestionsWithP2(
     midZoneRange,
     midZoneJudge: midZoneResults.size > 0 ? midZoneResults : null,
     highConfidenceAutoMerge: autoMergeConfig,
+    scoringState: sharedScoringState,
   });
 
   return {

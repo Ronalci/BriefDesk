@@ -75,11 +75,15 @@ export function claimMailSync(store, connectionId) {
     clearInterval(heartbeat);
     const results = (outcome?.results ?? []).filter((source) => source.type !== 'calendar');
     const successful = results.length > 0 && results.every((source) => source.ok !== false && source.coverageStatus !== 'gap' && source.coverageStatus !== 'partial');
-    store.db.prepare(
-      `UPDATE mail_sync_activity SET owner = NULL, lease_until = NULL,
-         succeeded_at = CASE WHEN ? THEN ? ELSE succeeded_at END
-       WHERE connection_id = ? AND owner = ?`,
-    ).run(Number(successful), new Date().toISOString(), connectionId, owner);
+    try {
+      store.db.prepare(
+        `UPDATE mail_sync_activity SET owner = NULL, lease_until = NULL,
+           succeeded_at = CASE WHEN ? THEN ? ELSE succeeded_at END
+         WHERE connection_id = ? AND owner = ?`,
+      ).run(Number(successful), new Date().toISOString(), connectionId, owner);
+    } catch {
+      // ignore if store was closed during graceful shutdown
+    }
   };
 }
 

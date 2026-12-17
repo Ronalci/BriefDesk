@@ -1,10 +1,7 @@
-const PUBLIC_EMAIL_DOMAINS_FOR_ORG = Object.freeze([
-  'gmail.com', 'googlemail.com', 'qq.com', 'foxmail.com', '163.com', '126.com',
-  'yeah.net', 'sina.com', 'sohu.com', 'aliyun.com', 'outlook.com', 'hotmail.com',
-  'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com', 'yahoo.com',
-  'proton.me', 'protonmail.com',
-]);
-const PUBLIC_EMAIL_DOMAIN_SET = new Set(PUBLIC_EMAIL_DOMAINS_FOR_ORG);
+import { PUBLIC_EMAIL_DOMAINS, PUBLIC_EMAIL_DOMAINS_LIST } from '../shared/identity-constants.mjs';
+
+const PUBLIC_EMAIL_DOMAINS_FOR_ORG = PUBLIC_EMAIL_DOMAINS_LIST;
+const PUBLIC_EMAIL_DOMAIN_SET = PUBLIC_EMAIL_DOMAINS;
 
 const BRIEF_COMPANY_SQL = `CASE WHEN pr_org.name IS NOT NULL AND pr_org.name <> ''
   THEN pr.organization_id || char(31) || pr_org.name
@@ -39,16 +36,16 @@ export function ensureBriefIndexes(db) {
 function briefIdentityCte() {
   const placeholders = PUBLIC_EMAIL_DOMAINS_FOR_ORG.map(() => '?').join(',');
   return `
-    active_person(id, merged_into) AS (
-      SELECT id, merged_into FROM person
+    active_person(source_id, id, merged_into) AS (
+      SELECT id, id, merged_into FROM person
       UNION ALL
-      SELECT p.id, p.merged_into FROM person p
+      SELECT ap.source_id, p.id, p.merged_into FROM person p
       JOIN active_person ap ON ap.merged_into = p.id
     ),
     resolved_person AS (
-      SELECT DISTINCT person.id AS source_id, ap.id
-      FROM person JOIN active_person ap ON ap.id = person.id
-      WHERE ap.merged_into IS NULL
+      SELECT DISTINCT source_id, id
+      FROM active_person
+      WHERE merged_into IS NULL
     ),
     resolved_email AS (
       SELECT rp.source_id AS person_id,
@@ -90,8 +87,12 @@ function briefIdentityCte() {
 const BRIEF_COMPANY_JOIN = `
   LEFT JOIN person_company pc ON pc.person_id = wi.person_id`;
 
-function registerSearchFunctions(db) {
+const searchFnRegisteredDbs = new WeakSet();
+
+export function registerSearchFunctions(db) {
+  if (searchFnRegisteredDbs.has(db)) return;
   db.function('briefdesk_lower', { deterministic: true }, (value) => String(value).toLowerCase());
+  searchFnRegisteredDbs.add(db);
 }
 
 function safeParseJson(value) {
@@ -218,13 +219,88 @@ export function hydrateBriefRow(db, row) {
 }
 
 export function queryBriefRows(db, { keyword = '', status = 'all', page = null, limit = null } = {}) {
-  registerSearchFunctions(db);
   const filters = [];
-  const params = [...PUBLIC_EMAIL_DOMAINS_FOR_ORG];
-  if (keyword) {
-    filters.push(BRIEF_SEARCH_SQL);
-    params.push(keyword);
+  const pagination = limit === null ? '' : 'LIMIT ?';
+
+  if (!keyword) {
+    const params = [];
+    if (status === 'pending') {
+      filters.push(`wi.status IN ('published', 'pending_verification', 'stale')`);
+    } else if (status !== 'all') {
+      filters.push('wi.status = ?');
+      params.push(status);
+    }
+    if (page) {
+      filters.push('(wi.updated_at < ? OR (wi.updated_at = ? AND wi.id > ?))');
+      params.push(page.updatedAt, page.updatedAt, page.id);
+    }
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    if (limit !== null) params.push(limit);
+
+    const rows = db.prepare(
+      `WITH filtered_work_item AS MATERIALIZED (
+         SELECT wi.*
+         FROM work_item wi
+         ${where}
+         ORDER BY wi.updated_at DESC, wi.id ASC
+         ${pagination}
+       ),
+       latest_event AS (
+         SELECT e.work_item_id, ev.id AS event_id, ev.title AS event_title,
+                row_number() OVER (
+                  PARTITION BY e.work_item_id ORDER BY ev.occurred_at DESC, ev.id ASC
+                ) AS position
+         FROM filtered_work_item wi
+         JOIN evidence e ON e.work_item_id = wi.id
+         JOIN event ev ON ev.source_version_id = e.source_version_id
+       ),
+       item_channels AS (
+         SELECT work_item_id, json_group_array(channel) AS channels_json
+         FROM (
+           SELECT DISTINCT e.work_item_id, sv.channel
+           FROM filtered_work_item wi
+           JOIN evidence e ON e.work_item_id = wi.id
+           JOIN source_version sv ON sv.id = e.source_version_id
+         )
+         GROUP BY work_item_id
+       )
+       SELECT wi.*, p.display_name AS person_name, pr.name AS project_name,
+              pr.organization_id AS project_org_id,
+              pr_org.id AS project_org_resolved_id,
+              pr_org.name AS project_org_resolved_name,
+              le.event_id AS latest_event_id, le.event_title AS latest_event_title,
+              ic.channels_json, wd.id AS draft_id, wd.updated_at AS draft_updated_at
+       FROM filtered_work_item wi
+       LEFT JOIN person p ON p.id = wi.person_id
+       LEFT JOIN project pr ON pr.id = wi.project_id
+       LEFT JOIN organization pr_org ON pr_org.id = pr.organization_id
+       LEFT JOIN latest_event le ON le.work_item_id = wi.id AND le.position = 1
+       LEFT JOIN item_channels ic ON ic.work_item_id = wi.id
+       LEFT JOIN work_item_draft wd ON wd.work_item_id = wi.id
+       ORDER BY wi.updated_at DESC, wi.id ASC`,
+    ).all(...params);
+
+    const companyCache = new Map();
+    return rows.map((row) => {
+      const cacheKey = `${row.person_id || ''}:${row.project_org_id || ''}`;
+      let company = companyCache.get(cacheKey);
+      if (company === undefined) {
+        company = resolvePersonCompany(db, row.person_id, row.project_org_id);
+        companyCache.set(cacheKey, company);
+      }
+      const { project_org_resolved_id, project_org_resolved_name, ...cleanRow } = row;
+      return hydrateBriefRow(db, {
+        ...cleanRow,
+        company_id: company?.id || null,
+        company_name: company?.name || null,
+      });
+    });
   }
+
+  registerSearchFunctions(db);
+  const params = [...PUBLIC_EMAIL_DOMAINS_FOR_ORG];
+  filters.push(BRIEF_SEARCH_SQL);
+  params.push(keyword);
   if (status === 'pending') {
     filters.push(`wi.status IN ('published', 'pending_verification', 'stale')`);
   } else if (status !== 'all') {
@@ -236,7 +312,6 @@ export function queryBriefRows(db, { keyword = '', status = 'all', page = null, 
     params.push(page.updatedAt, page.updatedAt, page.id);
   }
   const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
-  const pagination = limit === null ? '' : 'LIMIT ?';
   if (limit !== null) params.push(limit);
 
   return db.prepare(
@@ -291,10 +366,21 @@ export function queryBriefRows(db, { keyword = '', status = 'all', page = null, 
 }
 
 export function countBriefItems(db, keyword) {
+  if (!keyword) {
+    return db.prepare(
+      `SELECT COUNT(*) AS total,
+              COUNT(CASE WHEN wi.status IN ('published', 'pending_verification', 'stale') THEN 1 END) AS pending,
+              COUNT(CASE WHEN wi.status = 'completed' THEN 1 END) AS completed,
+              COUNT(CASE WHEN wi.status = 'published' THEN 1 END) AS published,
+              COUNT(CASE WHEN wi.status = 'pending_verification' THEN 1 END) AS pending_verification,
+              COUNT(CASE WHEN wi.status = 'stale' THEN 1 END) AS stale,
+              COUNT(CASE WHEN wi.status = 'muted' THEN 1 END) AS muted
+       FROM work_item wi`,
+    ).get();
+  }
+
   registerSearchFunctions(db);
-  const params = [...PUBLIC_EMAIL_DOMAINS_FOR_ORG];
-  const where = keyword ? `WHERE ${BRIEF_SEARCH_SQL}` : '';
-  if (keyword) params.push(keyword);
+  const params = [...PUBLIC_EMAIL_DOMAINS_FOR_ORG, keyword];
   return db.prepare(
     `WITH RECURSIVE ${briefIdentityCte()}
      SELECT COUNT(*) AS total,
@@ -309,6 +395,6 @@ export function countBriefItems(db, keyword) {
      LEFT JOIN project pr ON pr.id = wi.project_id
      LEFT JOIN organization pr_org ON pr_org.id = pr.organization_id
      ${BRIEF_COMPANY_JOIN}
-     ${where}`,
+     WHERE ${BRIEF_SEARCH_SQL}`,
   ).get(...params);
 }

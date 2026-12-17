@@ -7,7 +7,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { createEncryptedBackup } from './backup.mjs';
 import { ensureCoreSchema, initSchema, SCHEMA_VERSION } from './schema.mjs';
 import { ensureBriefIndexes } from './brief-query.mjs';
-import { CORE_QUERY_INDEX_NAMES, ensureQueryIndexes } from './query-indexes.mjs';
+import {
+  CORE_QUERY_INDEX_NAMES,
+  ensureExtendedQueryIndexes,
+  ensureQueryIndexes,
+  EXTENDED_QUERY_INDEX_NAMES,
+} from './query-indexes.mjs';
 
 function quoteShellArg(value) {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
@@ -79,6 +84,11 @@ function createQueryIndexes(db) {
   db.prepare("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'").run();
 }
 
+function createExtendedQueryIndexes(db) {
+  ensureExtendedQueryIndexes(db);
+  db.prepare("UPDATE schema_meta SET value = '6' WHERE key = 'schema_version'").run();
+}
+
 // Keep historical migration names stable: existing installations use them to
 // verify that a backup was created by a compatible release.
 export const MIGRATIONS = Object.freeze([
@@ -130,6 +140,14 @@ export const MIGRATIONS = Object.freeze([
     up: createQueryIndexes,
     present: (db) => CORE_QUERY_INDEX_NAMES.every((index) => hasIndex(db, index)),
   }),
+  Object.freeze({
+    version: 6,
+    name: 'extended-query-indexes',
+    irreversible: false,
+    rollback: '可删除本迁移新增的扩展查询索引；升级前加密备份仍可用于完整恢复。',
+    up: createExtendedQueryIndexes,
+    present: (db) => EXTENDED_QUERY_INDEX_NAMES.every((index) => hasIndex(db, index)),
+  }),
 ]);
 
 export function getMigrationStatus(db) {
@@ -163,24 +181,21 @@ export function getMigrationStatus(db) {
 }
 
 async function previewMigrationStatus(dbPath) {
-  const tempDir = await mkdtemp(join(tmpdir(), 'briefdesk-migration-preview-'));
+  const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    const snapshotPath = join(tempDir, 'snapshot.sqlite');
-    const source = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      source.exec('PRAGMA busy_timeout = 5000');
-      source.prepare('VACUUM INTO ?').run(snapshotPath);
-    } finally {
-      source.close();
-    }
-    const db = new DatabaseSync(snapshotPath, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('BEGIN DEFERRED');
     try {
       return getMigrationStatus(db);
     } finally {
-      db.close();
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback cleanup
+      }
     }
   } finally {
-    await rm(tempDir, { recursive: true, force: true });
+    db.close();
   }
 }
 
@@ -266,6 +281,13 @@ export async function runMigrations({
             before.adoptions.some(({ version }) => version === migration.version)
               ? 'pre-existing-schema'
               : result.backupPath);
+        }
+        if (hasTable(db, 'schema_meta')) {
+          const targetVersion = String(MIGRATIONS.at(-1).version);
+          db.prepare(
+            `INSERT INTO schema_meta (key, value) VALUES ('schema_version', ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+          ).run(targetVersion);
         }
       }
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import iconv from 'iconv-lite';
 import libmime from 'libmime';
+import { EVIDENCE_READ_CONCURRENCY, mapWithConcurrency } from '../db/store/shared.mjs';
 import { withImmediateTransaction } from '../db/schema.mjs';
 import { normalizeNativeId } from '../db/store.mjs';
 import { writeRawBlob } from '../db/vault.mjs';
@@ -797,8 +798,11 @@ export function createGmailCollector({
 
       assertConnectionUsable(label.id, { allowMissing: true, initialScopeJson });
       assertCredentialRevision(auth, now());
-      const sources = [];
-      for (const detail of details) sources.push(await prepareSource(label, detail, nowMs));
+      const sources = await mapWithConcurrency(
+        details,
+        EVIDENCE_READ_CONCURRENCY,
+        (detail) => prepareSource(label, detail, nowMs),
+      );
 
       const rescanIncomplete = mode === 'rescan' && unavailableCount > 0;
       const shouldReconcileRescan = mode === 'rescan' && unavailableCount === 0;

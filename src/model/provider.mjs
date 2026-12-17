@@ -6,44 +6,68 @@
  *   - mock:      Deterministic offline provider for zero-key CI & pipeline comparison
  */
 
+import { computeRetryDelayMs, parseRetryAfterMs } from '../lib/http-retry.mjs';
+import { buildPlainFallbackSummary } from '../plain-summary.mjs';
+
 const DEFAULT_TIMEOUT_MS = 90_000;
 const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
 
-function isRetryableNetworkError(error) {
+function isRetryableNetworkError(error, callerSignal = null) {
   if (!error) return false;
+  if (callerSignal?.aborted) return false;
   const name = String(error.name || '');
   const code = String(error.code || error.cause?.code || '');
   const msg = String(error.message || '').toLowerCase();
   return (
     name === 'TimeoutError' ||
-    name === 'AbortError' ||
     /ETIMEDOUT|ECONNRESET|ECONNREFUSED|EPIPE|UND_ERR/.test(code) ||
     /fetch failed|timeout|timed out|socket|network/.test(msg)
   );
 }
 
-async function fetchWithTransientRetry(fetchImpl, url, init, { maxRetries = 3, retryBaseMs = 1000, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+async function fetchWithTransientRetry(
+  fetchImpl,
+  url,
+  init,
+  {
+    maxRetries = 3,
+    retryBaseMs = 1000,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    overallTimeoutMs = Math.max(timeoutMs * 2, timeoutMs + 30_000),
+  } = {},
+) {
+  const callerSignal = init?.signal || null;
+  const deadline = Date.now() + overallTimeoutMs;
   let attempt = 0;
+  let timeoutRetries = 0;
   while (true) {
+    const remainingMs = Math.max(1_000, Math.min(timeoutMs, deadline - Date.now()));
+    const attemptSignal = callerSignal
+      ? AbortSignal.any([callerSignal, AbortSignal.timeout(remainingMs)])
+      : AbortSignal.timeout(remainingMs);
     try {
       const response = await fetchImpl(url, {
         ...init,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: attemptSignal,
       });
-      if (!response.ok && RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries) {
-        const retryAfter = Number(response.headers?.get?.('retry-after'));
-        const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
-          ? Math.min(15_000, retryAfter * 1000)
-          : Math.min(10_000, retryBaseMs * (2 ** attempt));
-        await new Promise((r) => setTimeout(r, delayMs));
+      if (!response.ok && RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries && Date.now() < deadline) {
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), { maxMs: 15_000 });
+        await response.body?.cancel?.().catch(() => {});
+        const jittered = computeRetryDelayMs({ attempt, retryAfterMs, baseMs: retryBaseMs, maxMs: 15_000, jitter: true });
+        const delayMs = Math.min(jittered, Math.max(0, deadline - Date.now()));
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
         attempt += 1;
         continue;
       }
       return response;
     } catch (error) {
-      if (isRetryableNetworkError(error) && attempt < maxRetries) {
-        const delayMs = Math.min(10_000, retryBaseMs * (2 ** attempt));
-        await new Promise((r) => setTimeout(r, delayMs));
+      const isTimeout = error?.name === 'TimeoutError' || /timeout|timed out/i.test(String(error?.message || ''));
+      const canRetryTimeout = !isTimeout || timeoutRetries < 1;
+      if (isRetryableNetworkError(error, callerSignal) && canRetryTimeout && attempt < maxRetries && Date.now() < deadline) {
+        if (isTimeout) timeoutRetries += 1;
+        const jittered = computeRetryDelayMs({ attempt, baseMs: retryBaseMs, maxMs: 10_000, jitter: true });
+        const delayMs = Math.min(jittered, Math.max(0, deadline - Date.now()));
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
         attempt += 1;
         continue;
       }
@@ -75,9 +99,62 @@ export function estimateCostUsd(model, usage = {}) {
   );
 }
 
+function findBalancedJsonObject(text) {
+  let start = -1;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start !== -1) {
+          const candidate = text.slice(start, i + 1);
+          try {
+            JSON.parse(candidate);
+            return candidate;
+          } catch {
+            // Try continuing if there is another valid JSON block later
+            start = -1;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function extractJsonText(raw) {
   const text = String(raw || '').trim();
   if (!text) return '';
+  if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      JSON.parse(text);
+      return text;
+    } catch {
+      // fall through to scanner
+    }
+  }
+  const balanced = findBalancedJsonObject(text);
+  if (balanced) return balanced;
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) return fenced[1].trim();
   const firstBrace = text.indexOf('{');
@@ -94,18 +171,18 @@ function sanitizeContextForModel(context) {
   return clean;
 }
 
-function buildUserMessage({ stage, schema, evidence, context, retryError }) {
+function buildUserMessage({ stage, schema, evidence, context, retryError, includeSchema = true }) {
   const payload = {
     stage,
     context: sanitizeContextForModel(context),
     evidence,
-    required_json_schema: schema,
+    ...(includeSchema && schema ? { required_json_schema: schema } : {}),
   };
   const parts = [
     '请严格基于提供的授权证据输出一个 JSON 对象，不要输出多余说明或 Markdown 包裹。',
     '所有引用必须逐字摘自证据原文，并保留对应的 sourceId 和 version。',
     '如果原文没有明确信息，对应字段必须为 null 或写入 unknowns，绝不补造。',
-    JSON.stringify(payload, null, 2),
+    JSON.stringify(payload),
   ];
   if (retryError) {
     parts.push(
@@ -126,6 +203,9 @@ function systemPromptForStage(stage) {
     case 'summarize':
       return [
         '你是 BriefDesk 的跨来源汇总顾问。你只能基于已确认身份的提取结果生成跟进建议。',
+        '写给第一次使用的业务同事看。使用日常、直白的中文，直接说清三件事：发生了什么、为什么值得注意、接下来要做什么。',
+        '标题、摘要、建议和下一步都要具体可执行。渠道名称使用中文（如飞书、邮件、企业微信），不要出现 feishu 等内部代码。',
+        '避免“跨渠道”“保留全部原文出处”“核对原文记录”等内部术语、空话和套话。信息不够时，直白说明还缺什么，不要写“回复状态待确认”这类模板句。',
         '规则：保留跨来源冲突与时间差；系统建议时间(suggestedFollowupTime)与客户原文期限(customerDeadline)必须分开填写；',
         '若信息不足以对外承诺或存在未确认身份/冲突，必须在 unknowns 或 conflictNotes 中明示，并设置 riskTriggers。',
       ].join('\n');
@@ -138,11 +218,13 @@ function systemPromptForStage(stage) {
         '3) 在缺少已发送记录或内部确认时新增对外承诺；',
         '4) 把计划/预告误写为已确定结果；',
         '5) 存在未解决的同名身份歧义或越权引用。',
+        '6) 面向普通用户的标题、摘要、建议或下一步充满内部术语、英文渠道代码、空泛套话，或者没有说清发生什么和要做什么。',
         '给出 verdict: pass | revise | pending_verification。可确定修正路径时选 revise，缺证或有实质争议时选 pending_verification。',
       ].join('\n');
     case 'single_pass':
       return [
         '你是 BriefDesk 助理。请一次性阅读所有提供的来源，直接输出最终跟进卡片 JSON。',
+        '所有给用户看的标题、摘要、建议和下一步都使用直白中文，直接说明发生了什么、为什么需要注意、下一步做什么。渠道名称写中文，避免内部术语和空泛套话。',
         '要求附带来源引用 citations。',
       ].join('\n');
     default:
@@ -203,8 +285,10 @@ export function createAnthropicProvider({
         throw new Error(`Anthropic API HTTP ${response.status}: ${errText.slice(0, 200)}`);
       }
       const data = await response.json();
-      const textBlock = (data.content || []).find((block) => block.type === 'text');
-      const rawText = textBlock?.text ?? '';
+      const rawText = (data.content || [])
+        .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join('');
       const usage = {
         inputTokens: data.usage?.input_tokens ?? 0,
         outputTokens: data.usage?.output_tokens ?? 0,
@@ -249,15 +333,19 @@ export function createOpenAIProvider({
       };
 
       const started = performance.now();
-      const response = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+      const response = await fetchWithTransientRetry(
+        fetchImpl,
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+        { timeoutMs },
+      );
       const latencyMs = Math.round(performance.now() - started);
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
@@ -304,17 +392,21 @@ export function createOllamaProvider({
         options: { temperature: 0 },
         messages: [
           { role: 'system', content: systemPromptForStage(stage) },
-          { role: 'user', content: buildUserMessage({ stage, schema, evidence, context, retryError }) },
+          { role: 'user', content: buildUserMessage({ stage, schema, evidence, context, retryError, includeSchema: false }) },
         ],
       };
 
       const started = performance.now();
-      const response = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const response = await fetchWithTransientRetry(
+        fetchImpl,
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        { timeoutMs },
+      );
       const latencyMs = Math.round(performance.now() - started);
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
@@ -427,20 +519,14 @@ function buildDefaultExtraction(source) {
 function buildFallbackCard(evidence, context) {
   const first = evidence[0];
   return {
-    title: `${context?.project || '跟进事项'} · ${context?.person || '联系人'}`,
-    summary: first?.text?.slice(0, 80) || '待整理事项',
-    person: context?.person || first?.sender || '未知联系人',
-    project: context?.project || '未分类项目',
-    customerDeadline: null,
+    ...buildPlainFallbackSummary({
+      sources: evidence,
+      personName: context?.person || first?.sender || '联系人',
+      projectName: context?.project || '',
+      identityConfirmed: context?.identityConfirmed !== false,
+    }),
     suggestedFollowupTime: context?.suggestedFollowupTime || null,
     replyStatus: context?.knownReplyStatus ?? null,
-    hasExternalCommitment: false,
-    conflictNotes: [],
-    unknowns: [],
-    recommendation: '查看原文并确认下一步。',
-    strategy: '基于授权原文推进。',
-    nextStep: '核对原文后决定下一步动作。',
-    riskTriggers: [],
     citations: first
       ? [{ sourceId: first.id, version: first.version, quote: first.text.slice(0, 40) }]
       : [],
@@ -541,7 +627,8 @@ function evaluateMockReview(candidate, originals, context) {
 }
 
 export function createProvider(type, options = {}) {
-  switch (type) {
+  const normalized = type == null || type === '' ? 'mock' : String(type).trim().toLowerCase();
+  switch (normalized) {
     case 'anthropic':
       return createAnthropicProvider(options);
     case 'openai':
@@ -549,7 +636,8 @@ export function createProvider(type, options = {}) {
     case 'ollama':
       return createOllamaProvider(options);
     case 'mock':
-    default:
       return createMockProvider(options);
+    default:
+      throw new Error(`Unsupported BRIEFDESK_PROVIDER: ${type}`);
   }
 }

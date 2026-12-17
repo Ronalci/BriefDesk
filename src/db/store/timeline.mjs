@@ -5,14 +5,42 @@ import {
 } from '../brief-query.mjs';
 import { readEvidenceFile } from '../vault.mjs';
 import {
+  conversationNameFromEvidence,
+  formatConnectionLabel,
+  organizationNameFromScope,
+} from '../../connection-display.mjs';
+import {
   EVIDENCE_READ_CONCURRENCY,
+  isSourceUnauthorized,
   mapWithConcurrency,
+  safeParseJson,
+  sanitizeExternalUrl,
   timelineSenderNames,
 } from './shared.mjs';
 
 export function createTimelineModule({ db, vaultDir, identity, drafts }) {
   const { getPerson, resolvePersonId } = identity;
   const { getWorkItemDraft } = drafts;
+
+  function parseScopeCached(scopeCache, connectionId, rawScope) {
+    if (!rawScope) return {};
+    if (typeof rawScope === 'object') return rawScope;
+    const key = connectionId || rawScope;
+    let parsed = scopeCache.get(key);
+    if (parsed === undefined) {
+      parsed = safeParseJson(rawScope) || {};
+      scopeCache.set(key, parsed);
+    }
+    return parsed;
+  }
+
+  function connectionLabel(row, scopeCache = null) {
+    const scope = scopeCache
+      ? parseScopeCached(scopeCache, row.connection_id, row.connection_scope_json)
+      : row.connection_scope_json;
+    return formatConnectionLabel(row.connection_name || row.display_name, organizationNameFromScope(scope))
+      || row.connection_id;
+  }
 
   function resolvePersonCompany(personId, projectOrgId = null) {
     return resolvePersonCompanyInDb(db, personId, projectOrgId);
@@ -26,7 +54,8 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
 
     const sourceRows = identIds.length
       ? db.prepare(
-          `SELECT sv.*, c.display_name AS connection_name, c.status AS connection_status,
+          `SELECT sv.*, c.display_name AS connection_name, c.scope_json AS connection_scope_json,
+                  c.status AS connection_status,
                   pr.name AS project_name, pr.organization_id AS project_org_id,
                   smc.has_unparsed_attachments, smc.attachments_json
            FROM source_version sv
@@ -65,8 +94,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       sourceRows,
       EVIDENCE_READ_CONCURRENCY,
       async (row) => {
-        const isUnauthorized =
-          row.connection_status === 'revoked' || row.allowed_scope === 'revoked';
+        const isUnauthorized = isSourceUnauthorized(row);
         if (isUnauthorized) return { status: 'unauthorized' };
         try {
           const raw = await readEvidenceFile(vaultDir, row.file_path, row.content_hash);
@@ -77,6 +105,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       },
     );
 
+    const scopeCache = new Map();
     const sourceNotices = [];
     const seenNotices = new Set();
     const timeline = [];
@@ -91,16 +120,19 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       let subject = null;
       let externalUrl = null;
       let senderDisplayName = null;
+      let conversationName = null;
+      const parsedScope = parseScopeCached(scopeCache, row.connection_id, row.connection_scope_json);
+      const sourceLabel = connectionLabel(row, scopeCache);
 
       if (isUnauthorized) {
-        availabilityNotice = `来源「${row.connection_name || row.connection_id}」未授权或已被撤权，原文已隐藏。`;
+        availabilityNotice = `来源「${sourceLabel}」未授权或已被撤权，原文已隐藏。`;
         const noticeKey = `unauth:${row.connection_id}`;
         if (!seenNotices.has(noticeKey)) {
           seenNotices.add(noticeKey);
           sourceNotices.push({
             type: 'unauthorized',
             connectionId: row.connection_id,
-            sourceName: row.connection_name || row.connection_id,
+            sourceName: sourceLabel,
             message: availabilityNotice,
           });
         }
@@ -113,7 +145,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
             type: 'missing_source',
             sourceVersionId: row.id,
             connectionId: row.connection_id,
-            sourceName: row.connection_name || row.connection_id,
+            sourceName: sourceLabel,
             message: availabilityNotice,
           });
         }
@@ -122,8 +154,14 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         const cleanText = String(raw?.text || '').replace(/\s+/g, ' ').trim();
         summary = cleanText.length > 160 ? `${cleanText.slice(0, 160)}...` : cleanText;
         subject = raw?.metadata?.subject || null;
-        externalUrl = raw?.metadata?.externalUrl || raw?.metadata?.url || null;
+        externalUrl = sanitizeExternalUrl(raw?.metadata?.externalUrl || raw?.metadata?.url || null);
         senderDisplayName = raw?.sender?.displayName;
+        conversationName = conversationNameFromEvidence({
+          channel: row.channel,
+          metadata: raw?.metadata,
+          senderName: senderDisplayName,
+          scope: parsedScope,
+        });
         if (raw?.metadata?.linkExpired) {
           availabilityNotice = '外部原文链接已失效，仅保留本地归档原文。';
         }
@@ -133,12 +171,14 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       const entry = {
         id: row.id,
         sourceVersionId: row.id,
+        senderIdentityId: row.sender_identity_id,
         channel: row.channel,
         nativeId: row.native_id,
         version: row.version,
         occurredAt: row.occurred_at,
         createdAt: row.created_at,
-        sourceName: row.connection_name || row.connection_id,
+        sourceName: sourceLabel,
+        conversationName,
         connectionId: row.connection_id,
         connectionStatus: row.connection_status,
         projectId: row.project_id || null,
@@ -160,10 +200,14 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       timeline.push(entry);
     }
 
-    // Strict reverse-chronological order with deterministic tie-breaker
+    // Strict reverse-chronological order with precomputed numeric timestamps
+    const sortTs = new Map();
+    for (const entry of timeline) {
+      sortTs.set(entry, Date.parse(entry.occurredAt));
+    }
     timeline.sort((a, b) => {
-      const ta = Date.parse(a.occurredAt);
-      const tb = Date.parse(b.occurredAt);
+      const ta = sortTs.get(a);
+      const tb = sortTs.get(b);
       if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
       const cmpOcc = String(b.occurredAt || '').localeCompare(String(a.occurredAt || ''));
       if (cmpOcc !== 0) return cmpOcc;
@@ -176,13 +220,15 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
     const connIds = [...new Set(sourceRows.map((r) => r.connection_id))];
     if (connIds.length > 0) {
       const gapCursors = db.prepare(
-        `SELECT sc.connection_id, sc.scope_key, sc.coverage_status, c.display_name
+        `SELECT sc.connection_id, sc.scope_key, sc.coverage_status, c.display_name,
+                c.scope_json AS connection_scope_json
          FROM sync_cursor sc
          JOIN connection c ON c.id = sc.connection_id
          WHERE sc.connection_id IN (${connIds.map(() => '?').join(',')})
            AND sc.coverage_status IN ('partial', 'gap')`,
       ).all(...connIds);
       for (const gc of gapCursors) {
+        const sourceLabel = connectionLabel(gc);
         const key = `gap:${gc.connection_id}:${gc.scope_key}`;
         if (!seenNotices.has(key)) {
           seenNotices.add(key);
@@ -191,13 +237,14 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
             connectionId: gc.connection_id,
             scopeKey: gc.scope_key,
             coverageStatus: gc.coverage_status,
-            sourceName: gc.display_name || gc.connection_id,
-            message: `来源「${gc.display_name || gc.connection_id}」(${gc.scope_key}) 覆盖状态为 ${gc.coverage_status}，可能存在缺失记录。`,
+            sourceName: sourceLabel,
+            message: `来源「${sourceLabel}」(${gc.scope_key}) 覆盖状态为 ${gc.coverage_status}，可能存在缺失记录。`,
           });
         }
       }
     }
 
+    const employmentCompanyObj = resolvePersonCompany(resolvedId);
     const workItemRows = db.prepare(
       `SELECT wi.*, pr.name AS project_name, pr.organization_id AS project_org_id
        FROM work_item wi
@@ -205,7 +252,21 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
        WHERE wi.person_id = ?
        ORDER BY wi.updated_at DESC, wi.id ASC`,
     ).all(resolvedId);
-    const workItems = workItemRows.map((row) => hydrateBriefRow(db, row));
+    const orgCompanyCache = new Map();
+    const workItems = workItemRows.map((row) => {
+      let wiCompany = employmentCompanyObj;
+      if (!wiCompany && row.project_org_id) {
+        if (!orgCompanyCache.has(row.project_org_id)) {
+          orgCompanyCache.set(row.project_org_id, resolvePersonCompany(resolvedId, row.project_org_id));
+        }
+        wiCompany = orgCompanyCache.get(row.project_org_id);
+      }
+      return hydrateBriefRow(db, {
+        ...row,
+        company_id: wiCompany?.id || null,
+        company_name: wiCompany?.name || null,
+      });
+    });
 
     const projectMap = new Map();
     for (const row of sourceRows) {
@@ -230,7 +291,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
 
     // Related people sharing any project or organization/company
     const projectIds = projects.map((p) => p.id);
-    const company = resolvePersonCompany(resolvedId, projects[0]?.organizationId || null);
+    const company = employmentCompanyObj || (projects[0]?.organizationId ? resolvePersonCompany(resolvedId, projects[0].organizationId) : null);
     const relatedMap = new Map();
 
     if (projectIds.length > 0) {
@@ -239,19 +300,19 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
          FROM source_version sv
          JOIN identity_link il ON il.identity_id = sv.sender_identity_id AND il.status IN ('auto', 'confirmed')
          JOIN person p ON p.id = il.person_id
-         WHERE sv.project_id IN (${projectIds.map(() => '?').join(',')})
+         WHERE sv.project_id IN (SELECT value FROM json_each(?))
            AND sv.retracted = 0
            AND p.merged_into IS NULL
            AND p.id != ?`,
-      ).all(...projectIds, resolvedId);
+      ).all(JSON.stringify(projectIds), resolvedId);
       const wiPeers = db.prepare(
         `SELECT DISTINCT p.id, p.display_name, p.priority, wi.project_id
          FROM work_item wi
          JOIN person p ON p.id = wi.person_id
-         WHERE wi.project_id IN (${projectIds.map(() => '?').join(',')})
+         WHERE wi.project_id IN (SELECT value FROM json_each(?))
            AND p.merged_into IS NULL
            AND p.id != ?`,
-      ).all(...projectIds, resolvedId);
+      ).all(JSON.stringify(projectIds), resolvedId);
 
       for (const peer of [...svPeers, ...wiPeers]) {
         if (!relatedMap.has(peer.id)) {
@@ -271,14 +332,38 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
     }
 
     if (company?.name) {
-      const otherPeople = db.prepare(
-        `SELECT id, display_name, priority FROM person WHERE merged_into IS NULL AND id != ?`,
-      ).all(resolvedId);
-      const otherCompanies = resolveActivePersonCompanies(db);
       const targetCompanyName = company.name.toLowerCase();
-      for (const other of otherPeople) {
+      const candidatePeers = db.prepare(
+        `SELECT DISTINCT p.id, p.display_name, p.priority
+         FROM person p
+         WHERE p.merged_into IS NULL AND p.id != ?
+           AND (
+             EXISTS (
+               SELECT 1 FROM affiliation a
+               JOIN organization o ON o.id = a.organization_id
+               WHERE a.person_id = p.id AND lower(trim(o.name)) = ?
+             )
+             OR EXISTS (
+               SELECT 1 FROM identity_link il
+               JOIN identity_attr ia ON ia.identity_id = il.identity_id
+               WHERE il.person_id = p.id AND il.status IN ('auto', 'confirmed')
+                 AND ia.type IN ('company', 'corp_name', 'remark_corp_name', 'organization', 'org')
+                 AND lower(trim(ia.raw_value)) = ?
+             )
+             OR EXISTS (
+               SELECT 1 FROM identity_link il
+               JOIN identity i ON i.id = il.identity_id
+               WHERE il.person_id = p.id AND il.status IN ('auto', 'confirmed')
+                 AND i.channel = 'email'
+                 AND instr(i.native_id, '@') > 0
+                 AND lower(substr(i.native_id, instr(i.native_id, '@') + 1)) = ?
+             )
+           )`,
+      ).all(resolvedId, targetCompanyName, targetCompanyName, targetCompanyName);
+
+      for (const other of candidatePeers) {
         if (relatedMap.has(other.id)) continue;
-        const otherCompany = otherCompanies.get(other.id);
+        const otherCompany = resolvePersonCompany(other.id);
         if (otherCompany?.name && otherCompany.name.toLowerCase() === targetCompanyName) {
           relatedMap.set(other.id, {
             id: other.id,
@@ -292,12 +377,21 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
     }
 
     const relatedPeople = [...relatedMap.values()];
+    const employmentCompany = employmentCompanyObj?.name || null;
+    const affiliations = db.prepare(
+      `SELECT o.name AS company, a.title, a.valid_from AS since, a.valid_to AS until,
+              CASE WHEN a.valid_to IS NULL THEN 1 ELSE 0 END AS current
+       FROM affiliation a JOIN organization o ON o.id = a.organization_id
+       WHERE a.person_id = ? ORDER BY current DESC, a.valid_from DESC, o.name`,
+    ).all(resolvedId);
 
     return {
       person: {
         ...basePerson,
         company: company?.name || null,
         companyId: company?.id || null,
+        employmentCompany,
+        affiliations,
         timeline,
         projects,
         workItems,
@@ -326,7 +420,8 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       `SELECT e.id, e.quote, e.anchor_json,
               sv.id AS source_version_id, sv.connection_id, sv.channel, sv.native_id, sv.version,
               sv.content_hash, sv.file_path, sv.occurred_at, sv.retracted, sv.allowed_scope,
-              c.display_name AS connection_name, c.status AS connection_status
+              c.display_name AS connection_name, c.scope_json AS connection_scope_json,
+              c.status AS connection_status
        FROM evidence e
        JOIN source_version sv ON sv.id = e.source_version_id
        JOIN connection c ON c.id = sv.connection_id
@@ -337,24 +432,23 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       evidenceRows,
       EVIDENCE_READ_CONCURRENCY,
       async (row) => {
-        const isUnauthorized =
-          row.connection_status === 'revoked' ||
-          row.allowed_scope === 'revoked' ||
-          row.allowed_scope === 'restricted' ||
-          row.allowed_scope === 'confidential';
+        const sourceLabel = connectionLabel(row);
+        const isUnauthorized = isSourceUnauthorized(row);
         if (isUnauthorized) {
           return {
             id: row.id,
             sourceVersionId: row.source_version_id,
+            connectionId: row.connection_id,
             channel: row.channel,
             nativeId: row.native_id,
             version: row.version,
             occurredAt: row.occurred_at,
-            sourceName: row.connection_name || row.connection_id,
+            sourceName: sourceLabel,
+            conversationName: null,
             retracted: Boolean(row.retracted),
             authorized: false,
             availability: 'unauthorized',
-            availabilityNotice: `来源「${row.connection_name || row.connection_id}」未授权或已被撤权，受限原文已隐藏。`,
+            availabilityNotice: `来源「${sourceLabel}」未授权或已被撤权，受限原文已隐藏。`,
             quote: null,
             originalText: null,
             sender: null,
@@ -367,11 +461,18 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
           return {
             id: row.id,
             sourceVersionId: row.source_version_id,
+            connectionId: row.connection_id,
             channel: row.channel,
             nativeId: row.native_id,
             version: row.version,
             occurredAt: row.occurred_at,
-            sourceName: row.connection_name || row.connection_id,
+            sourceName: sourceLabel,
+            conversationName: conversationNameFromEvidence({
+              channel: row.channel,
+              metadata: original.metadata,
+              senderName: original.sender?.displayName,
+              scope: row.connection_scope_json,
+            }),
             retracted: Boolean(row.retracted),
             authorized: true,
             availability: 'available',
@@ -385,11 +486,13 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
           return {
             id: row.id,
             sourceVersionId: row.source_version_id,
+            connectionId: row.connection_id,
             channel: row.channel,
             nativeId: row.native_id,
             version: row.version,
             occurredAt: row.occurred_at,
-            sourceName: row.connection_name || row.connection_id,
+            sourceName: sourceLabel,
+            conversationName: null,
             retracted: Boolean(row.retracted),
             authorized: true,
             availability: 'missing',

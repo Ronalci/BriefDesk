@@ -1,5 +1,6 @@
 import { readEvidenceFile } from '../db/vault.mjs';
 import { estimateCostUsd } from '../model/provider.mjs';
+import { normalizeForQuoteMatch } from './checks.mjs';
 import { validateSchema } from './schemas.mjs';
 
 export const DRAFT_DISCLAIMER =
@@ -276,7 +277,13 @@ function verifyModelCitations(rawCitations, authorizedBySourceId, blockedFragmen
     }
 
     const authoritativeText = String(src.originalText || src.text || '');
-    if (!authoritativeText.includes(quote)) {
+    const exactMatch = authoritativeText.includes(quote);
+    const normQuote = !exactMatch ? normalizeForQuoteMatch(quote) : '';
+    const normalizedMatch =
+      !exactMatch &&
+      normQuote.length > 0 &&
+      normalizeForQuoteMatch(authoritativeText).includes(normQuote);
+    if (!exactMatch && !normalizedMatch) {
       invalidReasons.push(`quote_not_verbatim:${sourceId}`);
       continue;
     }

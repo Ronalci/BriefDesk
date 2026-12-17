@@ -228,13 +228,27 @@ function unpadPkcs1v15ConstantTime(em) {
   return Buffer.from(em.subarray(sepIdx + 1));
 }
 
+const PARSED_KEY_CACHE = new Map();
+const MAX_PARSED_KEY_CACHE = 32;
+
+function getParsedPrivateKey(pem, ver) {
+  if (typeof pem !== 'string') return pem;
+  let cached = PARSED_KEY_CACHE.get(pem);
+  if (!cached) {
+    cached = validatePrivateKeyPem(pem, ver);
+    if (PARSED_KEY_CACHE.size >= MAX_PARSED_KEY_CACHE) PARSED_KEY_CACHE.clear();
+    PARSED_KEY_CACHE.set(pem, cached);
+  }
+  return cached;
+}
+
 /**
  * Decrypt WeCom `encrypt_random_key` using RSA-PKCS1-v1_5 padding and the versioned private key.
  * Matches Tencent WeWorkFinanceSdk RSA_PKCS1_PADDING key-unwrapping specification.
  */
 export function decryptRandomKey(encryptRandomKeyBase64, publickeyVer, keyMap) {
   const { ver, pem } = resolveKeyFromMap(keyMap, publickeyVer);
-  const keyObj = typeof pem === 'string' ? validatePrivateKeyPem(pem, ver) : pem;
+  const keyObj = getParsedPrivateKey(pem, ver);
   const modulusBits = keyObj?.asymmetricKeyDetails?.modulusLength;
   if (keyObj?.type !== 'private' || keyObj.asymmetricKeyType !== 'rsa' || !Number.isInteger(modulusBits)) {
     throw new WecomDecryptError('Expected an RSA private key', {

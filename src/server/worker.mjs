@@ -1,4 +1,5 @@
 import { withImmediateTransaction } from '../db/schema.mjs';
+import { buildPlainFallbackSummary } from '../plain-summary.mjs';
 import { runPipeline } from '../pipeline/judge.mjs';
 
 /**
@@ -16,14 +17,41 @@ export async function processNextJob({
   onAfterClaim = null,
   onBeforeCommit = null,
 }) {
+  const startedWallMs = Date.now();
+  const currentMs = () => nowMs + Math.max(0, Date.now() - startedWallMs);
+
   const job = store.claimNextJob({ workerId, leaseMs, nowMs });
   if (!job) return { processed: false, reason: 'queue_empty' };
 
-  if (typeof onAfterClaim === 'function') {
-    await onAfterClaim(job);
+  let heartbeatTimer = null;
+  const stopHeartbeat = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+  if (leaseMs >= 2_000 && typeof store.renewJobLease === 'function') {
+    const renewIntervalMs = Math.max(1_000, Math.floor(leaseMs / 3));
+    heartbeatTimer = setInterval(() => {
+      try {
+        const res = store.renewJobLease({
+          jobId: job.id,
+          leaseToken: job.leaseToken,
+          leaseMs,
+          nowMs: currentMs(),
+        });
+        if (!res?.ok) stopHeartbeat();
+      } catch {
+        stopHeartbeat();
+      }
+    }, renewIntervalMs);
+    heartbeatTimer.unref?.();
   }
 
   try {
+    if (typeof onAfterClaim === 'function') {
+      await onAfterClaim(job);
+    }
     const payload = job.payload || {};
     let personId = payload.personId ? store.resolvePersonId(payload.personId) : null;
     let sources = await store.loadSourceVersionsForPersonOrIds({
@@ -125,8 +153,7 @@ export async function processNextJob({
     // Atomically validate lease + complete job + upsert work_item + record judgment_run
     // inside ONE SQLite BEGIN IMMEDIATE transaction so crashes or concurrent readers (e.g. MCP)
     // NEVER observe a work_item without its matching judgment_run or a completed job without work_item.
-    const checkNow = Date.now();
-    const persistMs = Math.max(nowMs, checkNow);
+    const persistMs = currentMs();
     const publishKey = payload.publishKey || `wi:${personId || 'anon'}:${projectId || 'general'}`;
     const candidate = judged.candidate || {
       title: `待核实 · ${testCase.context.person}`,
@@ -213,13 +240,20 @@ export async function processNextJob({
       judged,
     };
   } catch (error) {
-    store.failJob({
-      jobId: job.id,
-      leaseToken: job.leaseToken,
-      error: error instanceof Error ? error.message : String(error),
-      nowMs: Math.max(nowMs, Date.now()),
-    });
+    stopHeartbeat();
+    try {
+      store.failJob({
+        jobId: job.id,
+        leaseToken: job.leaseToken,
+        error: error instanceof Error ? error.message : String(error),
+        nowMs: currentMs(),
+      });
+    } catch {
+      // Do not mask the original job processing failure if DB is closed or lease already lost
+    }
     throw error;
+  } finally {
+    stopHeartbeat();
   }
 }
 
@@ -231,33 +265,15 @@ function buildDynamicMockHints(sources, person, projectRow, { identityConfirmed 
     quote: s.text.split(/\n+/).map((line) => line.trim()).find(Boolean) || s.text.slice(0, 60),
   }));
   const personName = person?.display_name || sources[0].sender;
-  const projectName = projectRow?.name || '跟进事项';
-  const unknowns = ['缺少已发送邮件记录，回复状态待确认'];
-  const riskTriggers = [];
-  if (!identityConfirmed) {
-    unknowns.push(`存在 ${Math.max(1, pendingSuggestions.length)} 条未确认的跨渠道身份关联，暂不合并结论`);
-    riskTriggers.push('identity_ambiguity');
-  }
   return {
     summary: {
-      title: !identityConfirmed
-        ? `待确认身份 · ${personName}（${projectName}）`
-        : `待跟进 · ${personName}（${projectName}）`,
-      summary: `汇总了来自 ${sources.map((s) => s.channel).join('、')} 的 ${sources.length} 条记录，保留全部原文出处。`,
-      person: personName,
-      project: projectName,
-      customerDeadline: null,
-      suggestedFollowupTime: null,
-      replyStatus: null,
-      hasExternalCommitment: false,
-      conflictNotes: [],
-      unknowns,
-      recommendation: !identityConfirmed
-        ? `请先确认 ${personName} 的跨渠道身份建议后再跟进。`
-        : `优先核对 ${personName} 的最新沟通记录并决定下一步。`,
-      strategy: '先核查跨渠道原文依据，再在原渠道回复。',
-      nextStep: '查看判断依据中的全部原文记录。',
-      riskTriggers,
+      ...buildPlainFallbackSummary({
+        sources,
+        personName,
+        projectName: projectRow?.name || '',
+        identityConfirmed,
+        pendingSuggestionCount: pendingSuggestions.length,
+      }),
       citations,
     },
   };

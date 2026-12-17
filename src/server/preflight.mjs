@@ -281,6 +281,9 @@ async function defaultChannelProbe({ connection, credential }) {
         secure: imapCfg.secure ?? Number(imapCfg.port || 993) === 993,
         doSTARTTLS: imapCfg.doSTARTTLS,
         logger: false,
+        connectionTimeout: 10_000,
+        greetingTimeout: 8_000,
+        socketTimeout: 10_000,
         auth: imapCfg.auth || { user: imapCfg.user, pass: imapCfg.pass || imapCfg.password },
       });
       await client.connect();

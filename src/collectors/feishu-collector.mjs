@@ -1,4 +1,6 @@
 import { Domain, EventDispatcher, LoggerLevel, WSClient } from '@larksuiteoapi/node-sdk';
+import { normalizeConversationMode, normalizeConversationName } from '../connection-display.mjs';
+import { createFeishuDocumentTitleResolver } from '../feishu-documents.mjs';
 import { feishuClient } from '../feishu.mjs';
 
 function parseJsonSafe(raw) {
@@ -10,16 +12,17 @@ function parseJsonSafe(raw) {
   }
 }
 
-function extractPostText(postBody) {
-  if (!postBody || typeof postBody !== 'object') return '';
+function extractPostContent(postBody) {
+  if (!postBody || typeof postBody !== 'object') return { text: '', attachments: [] };
   const localized =
     postBody.zh_cn ||
     postBody.en_us ||
     postBody.ja_jp ||
     (Array.isArray(postBody.content) ? postBody : Object.values(postBody).find((v) => v && Array.isArray(v.content)));
-  if (!localized || typeof localized !== 'object') return '';
+  if (!localized || typeof localized !== 'object') return { text: '', attachments: [] };
 
   const lines = [];
+  const attachments = [];
   if (localized.title) lines.push(String(localized.title).trim());
   for (const paragraph of localized.content || []) {
     if (!Array.isArray(paragraph)) continue;
@@ -29,13 +32,44 @@ function extractPostText(postBody) {
       if (el.tag === 'text' && el.text) parts.push(el.text);
       else if (el.tag === 'a') parts.push(el.text ? `${el.text} (${el.href || ''})` : el.href || '');
       else if (el.tag === 'at') parts.push(`@${el.user_name || el.user_id || '成员'}`);
-      else if (el.tag === 'img') parts.push('[图片]');
-      else if (el.tag === 'media') parts.push('[媒体]');
+      else if (el.tag === 'img') {
+        parts.push('[图片]');
+        attachments.push({
+          filename: '',
+          contentType: 'image',
+          imageKey: el.image_key || el.imageKey || null,
+          parsed: false,
+          status: 'unparsed',
+          reason: 'feishu_binary_or_media_not_auto_parsed',
+        });
+      } else if (el.tag === 'media') {
+        parts.push('[视频]');
+        attachments.push({
+          filename: el.file_name || el.fileName || '',
+          contentType: 'video',
+          fileKey: el.file_key || el.fileKey || null,
+          imageKey: el.image_key || el.imageKey || null,
+          parsed: false,
+          status: 'unparsed',
+          reason: 'feishu_binary_or_media_not_auto_parsed',
+        });
+      } else if (el.tag === 'file') {
+        const filename = el.file_name || el.fileName || '';
+        parts.push(filename ? `[文件: ${filename}]` : '[文件]');
+        attachments.push({
+          filename,
+          contentType: 'file',
+          fileKey: el.file_key || el.fileKey || null,
+          parsed: false,
+          status: 'unparsed',
+          reason: 'feishu_binary_or_media_not_auto_parsed',
+        });
+      }
     }
     const line = parts.join('').trim();
     if (line) lines.push(line);
   }
-  return lines.join('\n').trim();
+  return { text: lines.join('\n').trim(), attachments };
 }
 
 export function extractFeishuMessageText(message) {
@@ -53,9 +87,11 @@ export function extractFeishuMessageText(message) {
       }
     }
   } else if (msgType === 'post') {
-    text = extractPostText(parsed);
+    const post = extractPostContent(parsed);
+    text = post.text;
+    attachments.push(...post.attachments);
   } else if (msgType === 'file' || msgType === 'image' || msgType === 'audio' || msgType === 'media' || msgType === 'sticker') {
-    const filename = parsed?.file_name || parsed?.name || parsed?.file_key || parsed?.image_key || msgType;
+    const filename = parsed?.file_name || parsed?.name || '';
     attachments.push({
       filename,
       contentType: msgType,
@@ -65,7 +101,9 @@ export function extractFeishuMessageText(message) {
       reason: 'feishu_binary_or_media_not_auto_parsed',
     });
     const labelMap = { file: '文件', image: '图片', audio: '语音', media: '视频', sticker: '表情' };
-    text = `[飞书${labelMap[msgType] || msgType}: ${filename}]`;
+    text = filename
+      ? `[飞书${labelMap[msgType] || msgType}: ${filename}]`
+      : `[飞书${labelMap[msgType] || msgType}]`;
   } else if (msgType === 'interactive') {
     const title = parsed?.header?.title?.content || parsed?.title || '';
     text = title ? `[卡片] ${title}` : '[飞书卡片消息]';
@@ -169,7 +207,8 @@ function normalizeChatsConfig(chats) {
       chatId,
       connectionId: cfg.connectionId || `conn_feishu_${chatId}`,
       tenantKey: cfg.tenantKey || '',
-      displayName: cfg.displayName || cfg.name || chatId,
+      displayName: cfg.displayName || cfg.name || null,
+      chatMode: normalizeConversationMode(cfg.chatMode || cfg.chat_mode || cfg.mode) || null,
       projectId: cfg.projectId || null,
       projectName: cfg.projectName || cfg.name || null,
       sinceMs: cfg.sinceMs ?? (cfg.since ? Date.parse(cfg.since) : 0),
@@ -197,6 +236,8 @@ export function createFeishuCollector({
   const feishu = client || feishuClient({ appId, appSecret });
   const chatConfigs = normalizeChatsConfig(chats);
   const profileCache = new Map();
+  const chatMetadataCache = new Map();
+  const documentTitles = createFeishuDocumentTitleResolver({ vaultDir: store.vaultDir, now });
   const activeRealtimeIds = new Set();
   let wsClient = null;
 
@@ -205,7 +246,7 @@ export function createFeishuCollector({
       id: chat.connectionId,
       channel: 'feishu',
       tenantKey: chat.tenantKey,
-      displayName: chat.displayName,
+      displayName: chat.displayName || chat.connectionId,
       scope: { chatId: chat.chatId, sinceMs: chat.sinceMs, lookbackDays: chat.lookbackDays },
     };
   }
@@ -214,8 +255,65 @@ export function createFeishuCollector({
     if (!chat.projectId) return null;
     return {
       id: chat.projectId,
-      name: chat.projectName || chat.displayName,
+      name: chat.projectName || chat.displayName || chat.chatId,
     };
+  }
+
+  function persistChatName(chat) {
+    if ((!chat.chatName && !chat.chatMode) || typeof store.rememberConversationName !== 'function') return;
+    try {
+      store.rememberConversationName({
+        connectionId: chat.connectionId,
+        channel: 'feishu',
+        conversationId: chat.chatId,
+        displayName: chat.chatName,
+        chatMode: chat.chatMode,
+      });
+    } catch {
+      // Message sync still succeeds if the optional label cache cannot be written.
+    }
+  }
+
+  async function resolveChatContext(chat) {
+    const configuredName = normalizeConversationName(chat.displayName, [chat.chatId]);
+    const cached = chatMetadataCache.get(chat.chatId);
+    const cachedUsable = cached && (!cached.retryAfter || cached.retryAfter > Date.now());
+    if (cachedUsable) {
+      chat.chatName = configuredName || cached.name || null;
+      chat.chatMode = chat.chatMode || cached.mode || null;
+      return chat;
+    }
+    if (configuredName && chat.chatMode) {
+      chat.chatName = configuredName;
+      return chat;
+    }
+    if (cached) chatMetadataCache.delete(chat.chatId);
+    if (typeof feishu.getChatInfo !== 'function') {
+      chat.chatName = configuredName || chat.chatName || null;
+      return chat;
+    }
+    try {
+      const info = await feishu.getChatInfo(chat.chatId);
+      const name = normalizeConversationName(
+        info?.name || info?.chat_name || info?.chatName,
+        [chat.chatId],
+      );
+      const mode = normalizeConversationMode(info?.chat_mode || info?.chat_type || info?.chatMode);
+      chatMetadataCache.set(chat.chatId, { name: name || null, mode: mode || null });
+      chat.chatName = configuredName || name || null;
+      chat.chatMode = mode || chat.chatMode || null;
+      persistChatName(chat);
+    } catch (error) {
+      chat.chatName = configuredName || chat.chatName || null;
+      if (error?.code === 99991672 || error?.status === 403 || error?.status === 404) {
+        chatMetadataCache.set(chat.chatId, {
+          name: chat.chatName,
+          mode: chat.chatMode || null,
+          retryAfter: Date.now() + 5 * 60_000,
+        });
+      }
+    }
+    return chat;
   }
 
   async function lookupUserProfile(rawItem, chat) {
@@ -264,6 +362,13 @@ export function createFeishuCollector({
       ? new Date(createTimeMs).toISOString()
       : new Date(now()).toISOString();
     const isUpdated = Boolean(msg.updated) || (Boolean(msg.update_time) && msg.update_time !== msg.create_time);
+    if (!msg.deleted) {
+      await documentTitles.resolveLinks({
+        connectionId: chat.connectionId,
+        text: extracted.text,
+        client: feishu,
+      });
+    }
 
     return {
       nativeId: messageId,
@@ -275,6 +380,8 @@ export function createFeishuCollector({
       text: extracted.text || `[飞书 ${extracted.msgType} 消息]`,
       metadata: {
         chatId: msg.chat_id || chat.chatId,
+        ...(chat.chatName ? { chatName: chat.chatName } : {}),
+        ...(chat.chatMode ? { chatMode: chat.chatMode } : {}),
         rootId: msg.root_id || null,
         parentId: msg.parent_id || null,
         threadId: msg.thread_id || null,
@@ -295,6 +402,7 @@ export function createFeishuCollector({
       throw new Error(`未批准的飞书群: ${chatId}`);
     }
 
+    await resolveChatContext(chat);
     const connection = buildConnectionObj(chat);
     const project = buildProjectObj(chat);
     const prevCursor = store.getSyncCursor(chat.connectionId, chatId);
@@ -408,6 +516,7 @@ export function createFeishuCollector({
       enqueueIfAllDuplicate: false,
       nowMs: windowEndMs,
     });
+    persistChatName(chat);
 
     const createdCount = ingestResult.sources.filter((s) => s.created).length;
     const deduplicatedCount = ingestResult.sources.length - createdCount;
@@ -448,6 +557,7 @@ export function createFeishuCollector({
 
     activeRealtimeIds.add(messageId);
     try {
+      await resolveChatContext(chat);
       const src = await buildSourceFromMessage(event, chat);
       if (!src) return { ignored: true, reason: 'unparseable_message' };
 
@@ -460,6 +570,7 @@ export function createFeishuCollector({
         enqueueIfAllDuplicate: false,
         nowMs: Number(message.create_time) || now(),
       });
+      persistChatName(chat);
 
       const created = ingestResult.sources[0]?.created ?? false;
       return {

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
+import { mapWithConcurrency } from '../db/store/shared.mjs';
 import { httpUrl, isPrivateOrReservedIp, monitoringWindow, validatePublicFeedUrl } from './store.mjs';
 
 export { isPrivateOrReservedIp, validatePublicFeedUrl };
@@ -536,12 +537,17 @@ export async function collectMonitoring(store, subscriptionId, {
   }
   const window = monitoringWindow(period ?? subscription.frequency, { from, to: to ?? startedAt });
   const match = createSubscriptionMatcher(subscription);
+  const sourceResults = await mapWithConcurrency(
+    subscription.sources,
+    4,
+    (source) =>
+      collectSource(source, window, startedAt, match, {
+        fetchRequest, now, sleep, maxRetries, maxRetryDelayMs, timeoutMs, lookup, enforceDnsCheck,
+      }),
+  );
   const sources = [];
   const items = [];
-  for (const source of subscription.sources) {
-    const { items: entries, ...status } = await collectSource(source, window, startedAt, match, {
-      fetchRequest, now, sleep, maxRetries, maxRetryDelayMs, timeoutMs, lookup, enforceDnsCheck,
-    });
+  for (const { items: entries, ...status } of sourceResults) {
     sources.push(status);
     for (const item of entries) items.push(item);
   }

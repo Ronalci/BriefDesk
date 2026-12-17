@@ -17,6 +17,30 @@ export function orderedPair(a, b) {
   return a < b ? [a, b] : [b, a];
 }
 
+export function isSourceUnauthorized(row) {
+  if (!row) return true;
+  return (
+    row.connection_status === 'revoked' ||
+    row.allowed_scope === 'revoked' ||
+    row.allowed_scope === 'restricted' ||
+    row.allowed_scope === 'confidential'
+  );
+}
+
+export function sanitizeExternalUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 export async function mapWithConcurrency(items, concurrency, mapper) {
   if (items.length === 0) return [];
 

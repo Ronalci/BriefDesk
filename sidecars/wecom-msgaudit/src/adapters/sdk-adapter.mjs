@@ -503,7 +503,7 @@ export function createNativeCommandAdapter({
       const keyVersions = listKeyVersions(keyMap);
       let binaryAccessible = false;
       try {
-        fs.accessSync(binaryPath, fs.constants.X_OK);
+        await fs.promises.access(binaryPath, fs.constants.X_OK);
         binaryAccessible = true;
       } catch {
         // An unavailable executable marks native mode unhealthy.

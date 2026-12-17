@@ -921,7 +921,8 @@ export function createMsGraphCollector({
         }
 
         let rawAttachments = Array.isArray(msg.attachments) ? msg.attachments : null;
-        if (!rawAttachments && msg.hasAttachments && useFetchAttachments) {
+        const mimeAlreadyHasAttachments = Boolean(parsedMime && Array.isArray(parsedMime.attachments) && parsedMime.attachments.length > 0);
+        if (!rawAttachments && !mimeAlreadyHasAttachments && msg.hasAttachments && useFetchAttachments) {
           const attUrl = `${graphBaseUrl}/${userSegment}/messages/${encodeURIComponent(msg.id)}/attachments`;
           const attResp = await graphGet(attUrl, {
             authState,

@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from '../db/store/shared.mjs';
 import { createFeishuCollector } from './feishu-collector.mjs';
 import { createGmailCollector } from './gmail-collector.mjs';
 import { createImapCollector } from './imap-collector.mjs';
@@ -37,7 +38,41 @@ function normalizeConnectionsInput(connections) {
 
 function normalizeFeishuChats(spec) {
   const rawChats = spec.chats || spec.scope?.chats || null;
-  if (rawChats) return rawChats;
+  const knownNames =
+    (spec.scope?.chatNames && typeof spec.scope.chatNames === 'object' && spec.scope.chatNames) ||
+    (spec.chatNames && typeof spec.chatNames === 'object' && spec.chatNames) ||
+    {};
+  const knownModes =
+    (spec.scope?.chatModes && typeof spec.scope.chatModes === 'object' && spec.scope.chatModes) ||
+    (spec.chatModes && typeof spec.chatModes === 'object' && spec.chatModes) ||
+    {};
+  if (rawChats) {
+    if (Array.isArray(rawChats)) {
+      return rawChats.map((chat) => {
+        const chatId = chat?.chatId || chat?.id;
+        return chat && typeof chat === 'object'
+          ? {
+              ...chat,
+              displayName: chat.displayName || chat.name || knownNames[chatId] || null,
+              chatMode: chat.chatMode || chat.chat_mode || chat.mode || knownModes[chatId] || null,
+            }
+          : chat;
+      });
+    }
+    if (typeof rawChats === 'object') {
+      return Object.fromEntries(Object.entries(rawChats).map(([chatId, chat]) => [
+        chatId,
+        chat && typeof chat === 'object'
+          ? {
+              ...chat,
+              displayName: chat.displayName || chat.name || knownNames[chatId] || null,
+              chatMode: chat.chatMode || chat.chat_mode || chat.mode || knownModes[chatId] || null,
+            }
+          : chat,
+      ]));
+    }
+    return rawChats;
+  }
 
   const chatIds =
     spec.chatIds ||
@@ -50,7 +85,8 @@ function normalizeFeishuChats(spec) {
     map[chatId] = {
       connectionId: spec.id,
       tenantKey: spec.tenantKey || '',
-      displayName: spec.displayName || chatId,
+      displayName: knownNames[chatId] || null,
+      chatMode: knownModes[chatId] || null,
       projectId: spec.projectId || spec.scope?.projectId || null,
       projectName: spec.projectName || spec.scope?.projectName || null,
       sinceMs: spec.sinceMs ?? spec.scope?.sinceMs ?? 0,
@@ -319,14 +355,46 @@ export function createCollectorRunner({
 
   const configuredConnections = normalizeConnectionsInput(connections);
   const preBuiltCollectors = new Map(Object.entries(collectors || {}));
+  const cachedCollectors = new Map();
   const inFlightConnections = new Set();
 
   let timer = null;
   let syncAllPromise = null;
 
+  function collectorCacheKey(resolved) {
+    const dbMeta = resolved.dbMeta;
+    const credMeta = resolved.credMeta;
+    const scopeFingerprint = dbMeta ? JSON.stringify(dbMeta.scope || {}) : '';
+    return [
+      resolved.collectorType || '',
+      dbMeta?.displayName || resolved.spec?.displayName || '',
+      dbMeta?.status || '',
+      scopeFingerprint,
+      credMeta?.id || '',
+      credMeta?.updatedAt || '',
+      credMeta?.keyVersion ?? '',
+      credMeta?.status || '',
+    ].join('|');
+  }
+
+  function getOrBuildCollector(connectionId, resolved) {
+    if (preBuiltCollectors.has(connectionId)) {
+      return preBuiltCollectors.get(connectionId);
+    }
+    const fingerprint = collectorCacheKey(resolved);
+    const cached = cachedCollectors.get(connectionId);
+    if (cached && cached.fingerprint === fingerprint) {
+      return cached.instance;
+    }
+    const instance = buildCollectorInstance(resolved);
+    cachedCollectors.set(connectionId, { fingerprint, instance });
+    return instance;
+  }
+
   function registerConnection(config) {
     if (!config?.id) throw new Error('connection config id is required');
     configuredConnections.set(config.id, { ...config });
+    cachedCollectors.delete(config.id);
   }
 
   function registerCollector(connectionId, collectorInstance) {
@@ -584,7 +652,7 @@ export function createCollectorRunner({
         throw resolved.credLoadError;
       }
 
-      const collector = buildCollectorInstance(resolved);
+      const collector = getOrBuildCollector(connectionId, resolved);
       let rawResult;
       if (typeof collector.syncAll === 'function') {
         rawResult = await collector.syncAll({ ...options, nowMs, endMs: options.endMs ?? nowMs });
@@ -670,12 +738,12 @@ export function createCollectorRunner({
     syncAllPromise = (async () => {
       const nowMs = options.nowMs ?? now();
       const targetIds = listTargetConnectionIds(options.connectionIds || null);
-      const results = [];
-
-      for (const connId of targetIds) {
-        const res = await syncConnection(connId, { ...options, nowMs });
-        results.push(res);
-      }
+      const concurrency = Math.max(1, Number(options.concurrency) || 3);
+      const results = await mapWithConcurrency(
+        targetIds,
+        concurrency,
+        (connId) => syncConnection(connId, { ...options, nowMs }),
+      );
 
       const summary = {
         ok: results.every((r) => r.ok || r.skipped),

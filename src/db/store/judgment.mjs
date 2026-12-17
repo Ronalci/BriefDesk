@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { replayRunResult } from '../../pipeline/judge.mjs';
 import { withImmediateTransaction } from '../schema.mjs';
 import { sha256 } from '../vault.mjs';
-import { nowIso, safeParseJson } from './shared.mjs';
+import { isSourceUnauthorized, nowIso, safeParseJson } from './shared.mjs';
 
 export function createJudgmentModule({ db, vaultDir, identity }) {
   const { resolvePersonId } = identity;
@@ -145,13 +145,25 @@ export function createJudgmentModule({ db, vaultDir, identity }) {
     const currentAllowedDerived = [];
     const sourceDiffs = [];
 
-    for (const svId of referencedIds) {
-      const sv = db.prepare(
+    const refIdList = [...referencedIds];
+    const svRowsById = new Map();
+    if (refIdList.length > 0) {
+      const svRows = db.prepare(
         `SELECT sv.*, c.status AS connection_status
          FROM source_version sv
          JOIN connection c ON c.id = sv.connection_id
-         WHERE sv.id = ?`,
-      ).get(svId);
+         WHERE sv.id IN (SELECT value FROM json_each(?))`,
+      ).all(JSON.stringify(refIdList));
+      for (const row of svRows) svRowsById.set(row.id, row);
+    }
+    const latestSvStmt = db.prepare(
+      `SELECT * FROM source_version
+       WHERE connection_id = ? AND native_id = ?
+       ORDER BY version DESC LIMIT 1`,
+    );
+
+    for (const svId of referencedIds) {
+      const sv = svRowsById.get(svId);
       if (!sv) {
         sourceDiffs.push({
           code: 'source_not_found',
@@ -162,11 +174,7 @@ export function createJudgmentModule({ db, vaultDir, identity }) {
       }
 
       // Check whether a newer version of the same (connection_id, native_id) has been ingested
-      const latestSv = db.prepare(
-        `SELECT * FROM source_version
-         WHERE connection_id = ? AND native_id = ?
-         ORDER BY version DESC LIMIT 1`,
-      ).get(sv.connection_id, sv.native_id);
+      const latestSv = latestSvStmt.get(sv.connection_id, sv.native_id);
 
       const effectiveVersion = latestSv ? Math.max(sv.version, latestSv.version) : sv.version;
       const effectiveRetracted = Boolean(sv.retracted || latestSv?.retracted);
@@ -181,7 +189,7 @@ export function createJudgmentModule({ db, vaultDir, identity }) {
         connectionStatus: sv.connection_status,
       });
 
-      if (sv.connection_status !== 'revoked' && savedAllowedIds.includes(sv.id)) {
+      if (!isSourceUnauthorized(sv) && savedAllowedIds.includes(sv.id)) {
         currentAllowedDerived.push(sv.id);
       }
 
@@ -303,9 +311,11 @@ export function createJudgmentModule({ db, vaultDir, identity }) {
       const canUpgradeFromActive =
         replayedStatus === 'published' && previousWorkItemStatus === 'published';
       if (shouldDowngrade || canUpgradeFromActive) {
-        db.prepare(`UPDATE work_item SET status = ?, updated_at = ? WHERE id = ?`)
-          .run(replayedStatus, nowIso(nowMs), workItemId);
-        updated = true;
+        const res = withImmediateTransaction(db, () =>
+          db.prepare(`UPDATE work_item SET status = ?, updated_at = ? WHERE id = ? AND status = ?`)
+            .run(replayedStatus, nowIso(nowMs), workItemId, previousWorkItemStatus),
+        );
+        updated = res.changes === 1;
       }
     }
 

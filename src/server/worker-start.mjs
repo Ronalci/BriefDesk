@@ -107,22 +107,27 @@ export function startWorkerDaemon() {
     if (stopping) return;
     try {
       let processedAny = true;
-      while (!stopping && processedAny) {
-        const outcome = await processNextJob({
-          store,
-          provider,
-          reviewProvider,
-          workerId,
-        });
-        processedAny = Boolean(outcome?.processed);
-        if (processedAny) {
-          console.log(
-            `[worker] job=${outcome.jobId} status=${outcome.workItem?.status || 'done'}`,
-          );
+      let consecutiveErrors = 0;
+      while (!stopping && processedAny && consecutiveErrors < 5) {
+        try {
+          const outcome = await processNextJob({
+            store,
+            provider,
+            reviewProvider,
+            workerId,
+          });
+          consecutiveErrors = 0;
+          processedAny = Boolean(outcome?.processed);
+          if (processedAny) {
+            console.log(
+              `[worker] job=${outcome.jobId} status=${outcome.workItem?.status || 'done'}`,
+            );
+          }
+        } catch (jobError) {
+          consecutiveErrors += 1;
+          console.error('[worker] 任务处理异常（将按退避策略重试，不影响采集继续）:', jobError instanceof Error ? jobError.message : String(jobError));
         }
       }
-    } catch (error) {
-      console.error('[worker] 任务处理异常（将按退避策略重试，不影响采集继续）:', error instanceof Error ? error.message : String(error));
     } finally {
       if (!stopping) {
         timer = setTimeout(() => {
@@ -134,6 +139,7 @@ export function startWorkerDaemon() {
 
   async function tickScheduler() {
     if (stopping || !schedulerActive) return;
+    const tickStartedMs = Date.now();
     try {
       const report = await runNotificationSchedule({ store, notifier, now: () => Date.now() });
       const errors = report.errors.filter(({ error }) => error !== 'notifier_not_configured');
@@ -146,9 +152,11 @@ export function startWorkerDaemon() {
       console.error('[scheduler] 通知调度异常（将在下个周期重试）:', error instanceof Error ? error.message : String(error));
     } finally {
       if (!stopping) {
+        const elapsed = Math.max(0, Date.now() - tickStartedMs);
+        const nextDelayMs = Math.max(1_000, schedulerIntervalMs - (elapsed % schedulerIntervalMs));
         schedulerTimer = setTimeout(() => {
           activeSchedulerPromise = tickScheduler();
-        }, schedulerIntervalMs);
+        }, nextDelayMs);
       }
     }
   }

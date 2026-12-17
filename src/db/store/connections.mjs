@@ -12,6 +12,12 @@ import {
   redactCredentialMetadata,
   redactSecrets,
 } from '../credentials.mjs';
+import {
+  formatConnectionLabel,
+  normalizeConversationMode,
+  normalizeConversationName,
+  organizationNameFromScope,
+} from '../../connection-display.mjs';
 import { withImmediateTransaction } from '../schema.mjs';
 import { nowIso, safeParseJson } from './shared.mjs';
 
@@ -379,6 +385,53 @@ export function createConnectionsModule({
     });
   }
 
+  function rememberConversationName({
+    connectionId,
+    channel = 'feishu',
+    conversationId,
+    displayName,
+    chatMode,
+  }) {
+    const connId = String(connectionId || '').trim();
+    const contextId = String(conversationId || '').trim();
+    const name = normalizeConversationName(displayName, [contextId]);
+    const mode = normalizeConversationMode(chatMode);
+    if (!connId || !contextId || (!name && !mode)) return { ok: false, changed: false };
+
+    return withImmediateTransaction(db, () => {
+      const row = db.prepare('SELECT scope_json FROM connection WHERE id = ?').get(connId);
+      if (!row) return { ok: false, changed: false };
+      const scope = safeParseJson(row.scope_json) || {};
+      const field = channel === 'wecom' ? 'roomNames' : 'chatNames';
+      const modeField = channel === 'wecom' ? 'roomModes' : 'chatModes';
+      let changed = false;
+      if (name) {
+        const existing = scope[field] && typeof scope[field] === 'object' && !Array.isArray(scope[field])
+          ? { ...scope[field] }
+          : {};
+        if (existing[contextId] !== name) {
+          existing[contextId] = name;
+          scope[field] = existing;
+          changed = true;
+        }
+      }
+      if (mode) {
+        const existingModes = scope[modeField] && typeof scope[modeField] === 'object' && !Array.isArray(scope[modeField])
+          ? { ...scope[modeField] }
+          : {};
+        if (existingModes[contextId] !== mode) {
+          existingModes[contextId] = mode;
+          scope[modeField] = existingModes;
+          changed = true;
+        }
+      }
+      if (!changed) return { ok: true, changed: false };
+      const result = db.prepare('UPDATE connection SET scope_json = ? WHERE id = ?')
+        .run(JSON.stringify(redactSecrets(scope)), connId);
+      return { ok: result.changes === 1, changed: result.changes === 1 };
+    });
+  }
+
   function recordModelPreflight({
     provider,
     model,
@@ -519,29 +572,73 @@ export function createConnectionsModule({
       ? db.prepare(`SELECT * FROM connection WHERE id = ?`).all(connectionId)
       : db.prepare(`SELECT * FROM connection ORDER BY created_at ASC, id ASC`).all();
 
-    return connections.map((conn) => {
-      const cursors = db.prepare(
-        `SELECT scope_key, cursor_value, coverage_status, updated_at
-         FROM sync_cursor WHERE connection_id = ? ORDER BY scope_key ASC`,
-      ).all(conn.id).map((c) => ({
+    if (connections.length === 0) return [];
+
+    const cursorsByConn = new Map();
+    const countsByConn = new Map();
+    const credsByConn = new Map();
+
+    const cursorRows = connectionId
+      ? db.prepare(
+          `SELECT connection_id, scope_key, cursor_value, coverage_status, updated_at
+           FROM sync_cursor WHERE connection_id = ? ORDER BY scope_key ASC`,
+        ).all(connectionId)
+      : db.prepare(
+          `SELECT connection_id, scope_key, cursor_value, coverage_status, updated_at
+           FROM sync_cursor ORDER BY connection_id ASC, scope_key ASC`,
+        ).all();
+    for (const c of cursorRows) {
+      let arr = cursorsByConn.get(c.connection_id);
+      if (!arr) {
+        arr = [];
+        cursorsByConn.set(c.connection_id, arr);
+      }
+      arr.push({
         scopeKey: c.scope_key,
         cursorValue: c.cursor_value,
         parsedCursor: safeParseJson(c.cursor_value),
         coverageStatus: c.coverage_status,
         updatedAt: c.updated_at,
-      }));
+      });
+    }
 
-      const counts = db.prepare(
-        `SELECT COUNT(*) AS total, SUM(CASE WHEN retracted = 1 THEN 1 ELSE 0 END) AS retracted
-         FROM source_version WHERE connection_id = ?`,
-      ).get(conn.id);
+    const countRows = connectionId
+      ? db.prepare(
+          `SELECT connection_id, COUNT(*) AS total, SUM(CASE WHEN retracted = 1 THEN 1 ELSE 0 END) AS retracted
+           FROM source_version WHERE connection_id = ? GROUP BY connection_id`,
+        ).all(connectionId)
+      : db.prepare(
+          `SELECT connection_id, COUNT(*) AS total, SUM(CASE WHEN retracted = 1 THEN 1 ELSE 0 END) AS retracted
+           FROM source_version GROUP BY connection_id`,
+        ).all();
+    for (const row of countRows) {
+      countsByConn.set(row.connection_id, row);
+    }
 
-      const credentials = db.prepare(
-        `SELECT id, connection_id, kind, key_version, expires_at, status, updated_at
-         FROM credential WHERE connection_id = ?
-         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC, rowid DESC`,
-      ).all(conn.id).map((row) => redactCredentialMetadata(row, nowMs));
+    const credRows = connectionId
+      ? db.prepare(
+          `SELECT id, connection_id, kind, key_version, expires_at, status, updated_at
+           FROM credential WHERE connection_id = ?
+           ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC, rowid DESC`,
+        ).all(connectionId)
+      : db.prepare(
+          `SELECT id, connection_id, kind, key_version, expires_at, status, updated_at
+           FROM credential
+           ORDER BY connection_id ASC, CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC, rowid DESC`,
+        ).all();
+    for (const row of credRows) {
+      let arr = credsByConn.get(row.connection_id);
+      if (!arr) {
+        arr = [];
+        credsByConn.set(row.connection_id, arr);
+      }
+      arr.push(redactCredentialMetadata(row, nowMs));
+    }
 
+    return connections.map((conn) => {
+      const cursors = cursorsByConn.get(conn.id) || [];
+      const counts = countsByConn.get(conn.id);
+      const credentials = credsByConn.get(conn.id) || [];
       const primaryCred = credentials.find((c) => c.status === 'active') || credentials[0] || null;
 
       let coverageStatus = 'pending';
@@ -553,12 +650,16 @@ export function createConnectionsModule({
         else coverageStatus = 'complete';
       }
 
+      const rawScope = safeParseJson(conn.scope_json) || {};
+      const organizationName = organizationNameFromScope(rawScope);
       return {
         id: conn.id,
         channel: conn.channel,
         tenantKey: conn.tenant_key,
         displayName: conn.display_name,
-        scope: redactSecrets(safeParseJson(conn.scope_json) || {}),
+        organizationName,
+        sourceLabel: formatConnectionLabel(conn.display_name, organizationName),
+        scope: redactSecrets(rawScope),
         status: conn.status,
         coverageStatus,
         lastSyncedAt: conn.last_synced_at,
@@ -590,6 +691,7 @@ export function createConnectionsModule({
     getCredentialMetadata,
     markCredentialStatus,
     upsertConnectionConfig,
+    rememberConversationName,
     listConnectionMetadata,
     recordModelPreflight,
     listModelPreflights,

@@ -116,12 +116,17 @@ export function registerAuthGuard(app, { store, requireAuth = false, adminKey = 
     const isApiRoute = path === '/api/v1' || path.startsWith('/api/v1/');
     if (!isApiRoute) return;
 
-    const headerCheck = authenticateHeaders(request, { store, resolvedAdminKey });
-    if (headerCheck.ok) {
-      request.auth = headerCheck.auth;
+    if (!requireAuth) {
+      if (
+        request.headers.authorization ||
+        request.headers['x-briefdesk-admin-key'] ||
+        request.headers['x-admin-key']
+      ) {
+        const headerCheck = authenticateHeaders(request, { store, resolvedAdminKey });
+        if (headerCheck.ok) request.auth = headerCheck.auth;
+      }
+      return;
     }
-
-    if (!requireAuth) return;
 
     const method = String(request.method || 'GET').toUpperCase();
     if ((method === 'GET' || method === 'HEAD') && path === '/api/v1/health') {
@@ -130,6 +135,12 @@ export function registerAuthGuard(app, { store, requireAuth = false, adminKey = 
     if (method === 'POST' && path === '/api/v1/pairing/exchange') {
       return;
     }
+
+    const headerCheck = authenticateHeaders(request, { store, resolvedAdminKey });
+    if (headerCheck.ok) {
+      request.auth = headerCheck.auth;
+    }
+
     // POST /api/v1/pairing/codes may authenticate with body.adminKey, checked in preHandler after JSON parsing
     if (method === 'POST' && path === '/api/v1/pairing/codes') {
       return;

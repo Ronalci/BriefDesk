@@ -273,7 +273,6 @@ export function parseRawEmail(rawSource, envelopeFallback = null) {
       return;
     }
 
-    const decodedBuf = decodeTransferBody(entBodyBuf, cte);
     const rawFilename = cd.params?.filename || ct.params?.name || '';
     const filename = rawFilename ? libmime.decodeWords(rawFilename).trim() : '';
 
@@ -281,6 +280,32 @@ export function parseRawEmail(rawSource, envelopeFallback = null) {
       (mimeType === 'text/plain' || mimeType === 'text/html') &&
       disposition !== 'attachment' &&
       !filename;
+
+    // Avoid decoding multi-MB binary attachments only to measure byte length and discard
+    const isLargeBinary =
+      !isInlineText &&
+      !TEXT_ATTACHMENT_TYPES.has(mimeType) &&
+      entBodyBuf.length > 512 * 1024;
+    if (isLargeBinary) {
+      const normalizedCte = String(cte || '').trim().toLowerCase();
+      const approxBytes =
+        normalizedCte === 'base64'
+          ? Math.floor((entBodyBuf.length * 3) / 4)
+          : entBodyBuf.length;
+      attachments.push({
+        filename: filename || `attachment-${partId}`,
+        contentType: mimeType,
+        sizeBytes: approxBytes,
+        disposition: disposition || 'attachment',
+        partId,
+        parsed: false,
+        status: 'unparsed',
+        reason: 'complex_or_binary_attachment_not_auto_parsed',
+      });
+      return;
+    }
+
+    const decodedBuf = decodeTransferBody(entBodyBuf, cte);
 
     if (isInlineText) {
       let decoded = decodeTextBuffer(decodedBuf, ct.params?.charset);
@@ -449,6 +474,9 @@ export function createImapCollector({
     return new ImapFlow({
       disableAutoIdle: true,
       logger: false,
+      connectionTimeout: 20_000,
+      greetingTimeout: 15_000,
+      socketTimeout: 30_000,
       ...(connectionConfig.imap || {}),
     });
   }

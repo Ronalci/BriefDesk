@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { withImmediateTransaction } from '../schema.mjs';
-import { nowIso, safeParseJson } from './shared.mjs';
+import { isSourceUnauthorized, nowIso, safeParseJson } from './shared.mjs';
 
 export function createDraftsModule({ db }) {
   function computeSourceVersionsKey(workItemId) {
@@ -15,13 +15,7 @@ export function createDraftsModule({ db }) {
   }
 
   function isSourceRowRevokedOrRestricted(svRow) {
-    if (!svRow) return true;
-    return (
-      svRow.connection_status === 'revoked' ||
-      svRow.allowed_scope === 'revoked' ||
-      svRow.allowed_scope === 'restricted' ||
-      svRow.allowed_scope === 'confidential'
-    );
+    return isSourceUnauthorized(svRow);
   }
 
   function isSourceRowAuthorized(svRow) {
@@ -49,14 +43,15 @@ export function createDraftsModule({ db }) {
     // (a) Any used source (or any item/judgment_run source for legacy drafts) is revoked/restricted/confidential
     if (hasMeta) {
       if (usedSourceIds.length > 0) {
-        const svStmt = db.prepare(
+        const svRows = db.prepare(
           `SELECT sv.id, sv.allowed_scope, sv.retracted, c.status AS connection_status
            FROM source_version sv
            JOIN connection c ON c.id = sv.connection_id
-           WHERE sv.id = ?`,
-        );
+           WHERE sv.id IN (SELECT value FROM json_each(?))`,
+        ).all(JSON.stringify(usedSourceIds));
+        const byId = new Map(svRows.map((r) => [r.id, r]));
         for (const svId of usedSourceIds) {
-          const svRow = svStmt.get(svId);
+          const svRow = byId.get(svId);
           if (!svRow || isSourceRowRevokedOrRestricted(svRow)) {
             shouldRedact = true;
             redactionReason = 'used_source_revoked_or_restricted';
@@ -83,14 +78,19 @@ export function createDraftsModule({ db }) {
         }
       }
       if (legacyIds.size > 0) {
-        const svStmt = db.prepare(
-          `SELECT sv.id, sv.allowed_scope, sv.retracted, c.status AS connection_status
-           FROM source_version sv
-           JOIN connection c ON c.id = sv.connection_id
-           WHERE sv.id = ?`,
-        );
+        const evById = new Map(evidenceRows.map((r) => [r.id, r]));
+        const missingIds = [...legacyIds].filter((id) => !evById.has(id));
+        if (missingIds.length > 0) {
+          const extraRows = db.prepare(
+            `SELECT sv.id, sv.allowed_scope, sv.retracted, c.status AS connection_status
+             FROM source_version sv
+             JOIN connection c ON c.id = sv.connection_id
+             WHERE sv.id IN (SELECT value FROM json_each(?))`,
+          ).all(JSON.stringify(missingIds));
+          for (const row of extraRows) evById.set(row.id, row);
+        }
         for (const svId of legacyIds) {
-          const svRow = svStmt.get(svId);
+          const svRow = evById.get(svId);
           if (!svRow || isSourceRowRevokedOrRestricted(svRow)) {
             shouldRedact = true;
             redactionReason = 'legacy_source_revoked_or_restricted';

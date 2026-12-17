@@ -4,9 +4,9 @@ import {
   createHash,
   randomBytes,
   randomUUID,
-  scryptSync,
+  scrypt,
 } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import {
   lstat,
   mkdir,
@@ -23,8 +23,14 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
+import { createGzip, gunzip } from 'node:zlib';
 import { AES_GCM_IV_BYTES, AES_GCM_TAG_BYTES, MASTER_KEY_BYTES, normalizeMasterKey } from './credentials.mjs';
+
+const scryptAsync = promisify(scrypt);
+const gunzipAsync = promisify(gunzip);
 
 export const BACKUP_MAGIC = 'BDESKBK1';
 export const BACKUP_FORMAT_VERSION = 1;
@@ -81,7 +87,7 @@ function toKeyMaterialBytes(recoveryKey) {
   throw makeBackupError('recovery_key_required', 'recoveryKey is required');
 }
 
-function deriveEncryptionKeyForBackup(recoveryKey) {
+async function deriveEncryptionKeyForBackup(recoveryKey) {
   toKeyMaterialBytes(recoveryKey);
   const salt = randomBytes(16);
   const raw32 = tryParseRaw32ByteKey(recoveryKey);
@@ -93,7 +99,7 @@ function deriveEncryptionKeyForBackup(recoveryKey) {
     };
   }
   const keyBytes = toKeyMaterialBytes(recoveryKey);
-  const aesKey = scryptSync(keyBytes, salt, MASTER_KEY_BYTES, SCRYPT_PARAMS);
+  const aesKey = await scryptAsync(keyBytes, salt, MASTER_KEY_BYTES, SCRYPT_PARAMS);
   return {
     kdf: 'scrypt-v1',
     salt,
@@ -101,7 +107,7 @@ function deriveEncryptionKeyForBackup(recoveryKey) {
   };
 }
 
-function deriveDecryptionKeyForRestore(recoveryKey, header) {
+async function deriveDecryptionKeyForRestore(recoveryKey, header) {
   toKeyMaterialBytes(recoveryKey);
   if (header.kdf === 'raw-aes-256') {
     const raw32 = tryParseRaw32ByteKey(recoveryKey);
@@ -115,7 +121,7 @@ function deriveDecryptionKeyForRestore(recoveryKey, header) {
     if (salt.length !== 16) {
       throw makeBackupError('invalid_backup_format', '备份文件头缺少有效的盐值');
     }
-    return scryptSync(toKeyMaterialBytes(recoveryKey), salt, MASTER_KEY_BYTES, SCRYPT_PARAMS);
+    return scryptAsync(toKeyMaterialBytes(recoveryKey), salt, MASTER_KEY_BYTES, SCRYPT_PARAMS);
   }
   throw makeBackupError('invalid_backup_format', `不支持的密钥派生方式: ${header.kdf}`);
 }
@@ -153,6 +159,16 @@ async function atomicWriteFile(filePath, buffer, mode = 0o600) {
   }
 }
 
+async function hashFileStreaming(filePath) {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  for await (const chunk of createReadStream(filePath)) {
+    bytes += chunk.length;
+    hash.update(chunk);
+  }
+  return { bytes, sha256: hash.digest('hex') };
+}
+
 async function collectVaultFiles(vaultDir) {
   if (!vaultDir || !existsSync(vaultDir)) return [];
   const files = [];
@@ -167,12 +183,12 @@ async function collectVaultFiles(vaultDir) {
       } else if (entry.isFile()) {
         const relPosix = relative(vaultDir, fullPath).split(sep).join('/');
         const safeRel = assertSafeRelativePosixPath(relPosix);
-        const data = await readFile(fullPath);
+        const { bytes, sha256: digest } = await hashFileStreaming(fullPath);
         files.push({
           relativePath: safeRel,
-          bytes: data.length,
-          sha256: sha256(data),
-          data,
+          fullPath,
+          bytes,
+          sha256: digest,
         });
       }
     }
@@ -247,7 +263,7 @@ export async function createEncryptedBackup({
     throw makeBackupError('output_path_required', 'outputPath is required');
   }
 
-  const { kdf, salt, aesKey } = deriveEncryptionKeyForBackup(recoveryKey);
+  const { kdf, salt, aesKey } = await deriveEncryptionKeyForBackup(recoveryKey);
   const tempDir = await mkdtemp(join(tmpdir(), 'briefdesk-backup-'));
 
   try {
@@ -268,8 +284,7 @@ export async function createEncryptedBackup({
       snapDb.close();
     }
 
-    const sqliteBytes = await readFile(snapshotPath);
-    const sqliteSha256 = sha256(sqliteBytes);
+    const { bytes: sqliteByteLength, sha256: sqliteSha256 } = await hashFileStreaming(snapshotPath);
 
     const vaultEntries = await collectVaultFiles(vaultDir);
 
@@ -294,7 +309,7 @@ export async function createEncryptedBackup({
       schemaVersion: snapshotMeta.schemaVersion,
       sqlite: {
         filename: 'briefdesk.sqlite',
-        bytes: sqliteBytes.length,
+        bytes: sqliteByteLength,
         sha256: sqliteSha256,
         snapshotMethod: 'vacuum_into',
       },
@@ -311,11 +326,6 @@ export async function createEncryptedBackup({
     const manifestLenBuf = Buffer.alloc(4);
     manifestLenBuf.writeUInt32BE(manifestBuf.length, 0);
 
-    const archiveParts = [manifestLenBuf, manifestBuf, sqliteBytes];
-    if (masterKeyBytes) archiveParts.push(masterKeyBytes);
-    for (const entry of vaultEntries) archiveParts.push(entry.data);
-
-    const compressed = gzipSync(Buffer.concat(archiveParts));
     const iv = randomBytes(AES_GCM_IV_BYTES);
 
     const header = {
@@ -336,11 +346,51 @@ export async function createEncryptedBackup({
 
     const cipher = createCipheriv('aes-256-gcm', aesKey, iv, { authTagLength: AES_GCM_TAG_BYTES });
     cipher.setAAD(aad);
-    const ciphertext = Buffer.concat([cipher.update(compressed), cipher.final()]);
-    const authTag = cipher.getAuthTag();
 
-    const finalPayload = Buffer.concat([aad, authTag, ciphertext]);
-    await atomicWriteFile(outputPath, finalPayload, 0o600);
+    await mkdir(dirname(outputPath), { recursive: true });
+    const tmpOutPath = `${outputPath}.tmp.${randomUUID()}`;
+    const fh = await open(tmpOutPath, 'w', 0o600);
+    try {
+      // Reserve prefix: [AAD][16-byte authTag placeholder]
+      const prefix = Buffer.concat([aad, Buffer.alloc(AES_GCM_TAG_BYTES)]);
+      let writePos = 0;
+      await fh.write(prefix, 0, prefix.length, writePos);
+      writePos += prefix.length;
+
+      async function* archiveStream() {
+        yield manifestLenBuf;
+        yield manifestBuf;
+        for await (const chunk of createReadStream(snapshotPath)) yield chunk;
+        if (masterKeyBytes) yield masterKeyBytes;
+        for (const entry of vaultEntries) {
+          for await (const chunk of createReadStream(entry.fullPath)) yield chunk;
+        }
+      }
+
+      const sink = new Writable({
+        write(chunk, _enc, cb) {
+          fh.write(chunk, 0, chunk.length, writePos)
+            .then(({ bytesWritten }) => {
+              writePos += bytesWritten;
+              cb();
+            })
+            .catch(cb);
+        },
+      });
+
+      await pipeline(Readable.from(archiveStream()), createGzip(), cipher, sink);
+
+      const authTag = cipher.getAuthTag();
+      await fh.write(authTag, 0, authTag.length, aad.length);
+      await fh.sync();
+      await fh.close();
+      await rename(tmpOutPath, outputPath);
+    } catch (error) {
+      await fh.close().catch(() => {});
+      await rm(tmpOutPath, { force: true }).catch(() => {});
+      throw error;
+    }
+
     const outStat = await stat(outputPath);
 
     return {
@@ -350,7 +400,7 @@ export async function createEncryptedBackup({
       createdAt,
       schemaVersion: snapshotMeta.schemaVersion,
       sqliteSha256,
-      sqliteBytes: sqliteBytes.length,
+      sqliteBytes: sqliteByteLength,
       vaultFileCount: vaultEntries.length,
       hasMasterKey: Boolean(masterKeyMeta),
       manifest,
@@ -560,7 +610,7 @@ export async function restoreEncryptedBackup({
     throw makeBackupError('invalid_backup_format', '备份文件头 IV 长度无效');
   }
 
-  const aesKey = deriveDecryptionKeyForRestore(recoveryKey, header);
+  const aesKey = await deriveDecryptionKeyForRestore(recoveryKey, header);
   const aad = raw.subarray(0, tagStart);
   const authTag = raw.subarray(tagStart, cipherStart);
   const ciphertext = raw.subarray(cipherStart);
@@ -582,7 +632,7 @@ export async function restoreEncryptedBackup({
 
   let unpacked;
   try {
-    unpacked = header.compression === 'gzip' ? gunzipSync(plaintext) : plaintext;
+    unpacked = header.compression === 'gzip' ? await gunzipAsync(plaintext) : plaintext;
   } catch (error) {
     throw makeBackupError(
       'backup_corrupted',

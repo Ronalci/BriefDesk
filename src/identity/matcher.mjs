@@ -2,171 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { withImmediateTransaction } from '../db/schema.mjs';
+import { PUBLIC_EMAIL_DOMAINS } from '../shared/identity-constants.mjs';
+import {
+  BASE_PINYIN_CHAR_MAP,
+  BILINGUAL_ALIASES,
+  COMPOUND_SURNAMES,
+  KNOWN_EN_SURNAME_PINYINS,
+} from './pinyin-dict.mjs';
 
-export const PUBLIC_EMAIL_DOMAINS = new Set([
-  'gmail.com',
-  'googlemail.com',
-  'qq.com',
-  'foxmail.com',
-  '163.com',
-  '126.com',
-  'yeah.net',
-  'sina.com',
-  'sohu.com',
-  'aliyun.com',
-  'outlook.com',
-  'hotmail.com',
-  'live.com',
-  'msn.com',
-  'icloud.com',
-  'me.com',
-  'mac.com',
-  'yahoo.com',
-  'proton.me',
-  'protonmail.com',
-  '139.com',
-  '189.cn',
-  'wo.cn',
-]);
-
-const SHARED_EMAIL_PREFIXES = new Set([
-  'ir', 'info', 'team', 'support', 'sales', 'hello', 'contact', 'admin', 'hr', 'legal', 'finance',
-]);
-const BOT_EMAIL_PREFIXES = new Set([
-  'noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon', 'notifications', 'bot',
-]);
-
-const COMPOUND_SURNAMES = new Set([
-  '欧阳', '司马', '上官', '诸葛', '东方', '皇甫', '令狐', '慕容',
-  '司徒', '宇文', '长孙', '夏侯', '端木', '公孙', '南宫', '百里',
-  '独孤', '鲜于', '太史', '申屠',
-]);
-
-// Built-in Chinese character -> pinyin readings (extensible via registerPinyinEntries / options.pinyinMap)
-const BASE_PINYIN_CHAR_MAP = {
-  // Top surnames + compound surname chars
-  '张': ['zhang'], '王': ['wang'], '李': ['li'], '刘': ['liu'], '陈': ['chen'],
-  '杨': ['yang'], '赵': ['zhao'], '黄': ['huang'], '周': ['zhou'], '吴': ['wu'],
-  '徐': ['xu'], '孙': ['sun'], '胡': ['hu'], '朱': ['zhu'], '高': ['gao'],
-  '林': ['lin'], '何': ['he'], '郭': ['guo'], '马': ['ma'], '罗': ['luo'],
-  '梁': ['liang'], '宋': ['song'], '郑': ['zheng'], '谢': ['xie'], '韩': ['han'],
-  '唐': ['tang'], '冯': ['feng'], '于': ['yu'], '董': ['dong'], '萧': ['xiao'],
-  '肖': ['xiao'], '程': ['cheng'], '曹': ['cao'], '袁': ['yuan'], '邓': ['deng'],
-  '许': ['xu'], '傅': ['fu'], '沈': ['shen'], '曾': ['zeng'], '彭': ['peng'],
-  '吕': ['lv', 'lyu'], '苏': ['su'], '卢': ['lu'], '蒋': ['jiang'], '蔡': ['cai'],
-  '贾': ['jia'], '丁': ['ding'], '魏': ['wei'], '薛': ['xue'], '叶': ['ye'],
-  '阎': ['yan'], '闫': ['yan'], '余': ['yu'], '潘': ['pan'], '杜': ['du'],
-  '戴': ['dai'], '夏': ['xia'], '钟': ['zhong'], '汪': ['wang'], '田': ['tian'],
-  '任': ['ren'], '姜': ['jiang'], '范': ['fan'], '方': ['fang'], '石': ['shi'],
-  '姚': ['yao'], '谭': ['tan'], '廖': ['liao'], '邹': ['zou'], '熊': ['xiong'],
-  '金': ['jin'], '陆': ['lu'], '郝': ['hao'], '孔': ['kong'], '白': ['bai'],
-  '崔': ['cui'], '康': ['kang'], '毛': ['mao'], '邱': ['qiu'], '秦': ['qin'],
-  '江': ['jiang'], '史': ['shi'], '顾': ['gu'], '侯': ['hou'], '邵': ['shao'],
-  '孟': ['meng'], '龙': ['long'], '万': ['wan'], '段': ['duan'], '雷': ['lei'],
-  '钱': ['qian'], '汤': ['tang'], '尹': ['yin'], '黎': ['li'], '易': ['yi'],
-  '常': ['chang'], '武': ['wu'], '乔': ['qiao'], '贺': ['he'], '赖': ['lai'],
-  '龚': ['gong'], '文': ['wen'], '庞': ['pang'], '樊': ['fan'], '兰': ['lan'],
-  '殷': ['yin'], '施': ['shi'], '陶': ['tao'], '洪': ['hong'], '翟': ['zhai'],
-  '安': ['an'], '颜': ['yan'], '倪': ['ni'], '严': ['yan'], '牛': ['niu'],
-  '温': ['wen'], '芦': ['lu'], '季': ['ji'], '俞': ['yu'], '章': ['zhang'],
-  '鲁': ['lu'], '葛': ['ge'], '伍': ['wu'], '韦': ['wei'], '申': ['shen'],
-  '尤': ['you'], '毕': ['bi'], '聂': ['nie'], '丛': ['cong'], '焦': ['jiao'],
-  '向': ['xiang'], '柳': ['liu'], '邢': ['xing'], '路': ['lu'], '岳': ['yue'],
-  '齐': ['qi'], '沿': ['yan'], '梅': ['mei'], '莫': ['mo'], '庄': ['zhuang'],
-  '辛': ['xin'], '管': ['guan'], '祝': ['zhu'], '左': ['zuo'], '涂': ['tu'],
-  '谷': ['gu'], '祁': ['qi'], '时': ['shi'], '舒': ['shu'], '耿': ['geng'],
-  '牟': ['mu', 'mou'], '卜': ['bu'], '路': ['lu'], '詹': ['zhan'], '关': ['guan'],
-  '苗': ['miao'], '凌': ['ling'], '费': ['fei'], '纪': ['ji'], '靳': ['jin'],
-  '盛': ['sheng'], '童': ['tong'], '欧': ['ou'], '阳': ['yang'], '司': ['si'],
-  '诸': ['zhu'], '上': ['shang'], '官': ['guan'], '东': ['dong'], '皇': ['huang'],
-  '甫': ['fu'], '令': ['ling'], '狐': ['hu'], '慕': ['mu'], '容': ['rong'],
-  '徒': ['tu'], '宇': ['yu'], '长': ['chang', 'zhang'], '侯': ['hou'], '端': ['duan'],
-  '木': ['mu'], '公': ['gong'], '南': ['nan'], '宫': ['gong'], '百': ['bai'],
-  '里': ['li'], '独': ['du'], '孤': ['gu'], '鲜': ['xian'], '太': ['tai'],
-  '单': ['shan', 'dan'], '解': ['xie', 'jie'], '仇': ['qiu', 'chou'], '查': ['zha', 'cha'],
-  '区': ['ou', 'qu'], '乐': ['yue', 'le'],
-
-  // Common given-name & transliteration characters
-  '伟': ['wei'], '磊': ['lei'], '明': ['ming'], '瑞': ['rui'], '小': ['xiao'],
-  '强': ['qiang'], '敏': ['min'], '静': ['jing'], '杰': ['jie'], '超': ['chao'],
-  '芳': ['fang'], '娟': ['juan'], '涛': ['tao'], '华': ['hua'], '建': ['jian'],
-  '国': ['guo'], '军': ['jun'], '勇': ['yong'], '艳': ['yan'], '娜': ['na'],
-  '洋': ['yang'], '辉': ['hui'], '宇': ['yu'], '晨': ['chen'], '浩': ['hao'],
-  '欣': ['xin'], '怡': ['yi'], '涵': ['han'], '思': ['si'], '雨': ['yu'],
-  '子': ['zi'], '博': ['bo'], '天': ['tian'], '嘉': ['jia'], '智': ['zhi'],
-  '远': ['yuan'], '诚': ['cheng'], '信': ['xin'], '西': ['xi'], '北': ['bei'],
-  '中': ['zhong'], '大': ['da'], '平': ['ping'], '海': ['hai'], '飞': ['fei'],
-  '翔': ['xiang'], '凤': ['feng'], '云': ['yun'], '峰': ['feng'], '山': ['shan'],
-  '青': ['qing'], '红': ['hong'], '紫': ['zi'], '银': ['yin'], '玉': ['yu'],
-  '竹': ['zhu'], '松': ['song'], '柏': ['bai', 'bo'], '春': ['chun'], '秋': ['qiu'],
-  '冬': ['dong'], '光': ['guang'], '月': ['yue'], '星': ['xing'], '辰': ['chen'],
-  '晓': ['xiao'], '亮': ['liang'], '旭': ['xu'], '凯': ['kai'], '俊': ['jun'],
-  '豪': ['hao'], '帅': ['shuai'], '哲': ['zhe'], '轩': ['xuan'], '铭': ['ming'],
-  '泽': ['ze'], '霖': ['lin'], '睿': ['rui'], '昊': ['hao'], '然': ['ran'],
-  '宁': ['ning'], '永': ['yong'], '昌': ['chang'], '荣': ['rong'], '富': ['fu'],
-  '贵': ['gui'], '德': ['de'], '仁': ['ren'], '义': ['yi'], '礼': ['li'],
-  '慧': ['hui'], '颖': ['ying'], '洁': ['jie'], '清': ['qing'], '雪': ['xue'],
-  '冰': ['bing'], '心': ['xin'], '琪': ['qi'], '瑶': ['yao'], '琳': ['lin'],
-  '瑜': ['yu'], '瑾': ['jin'], '璇': ['xuan'], '璐': ['lu'], '婷': ['ting'],
-  '妮': ['ni'], '薇': ['wei'], '菲': ['fei'], '莉': ['li'], '莎': ['sha'],
-  '萍': ['ping'], '蓉': ['rong'], '荷': ['he'], '莲': ['lian'], '雅': ['ya'],
-  '雯': ['wen'], '诗': ['shi'], '画': ['hua'], '琴': ['qin'], '棋': ['qi'],
-  '书': ['shu'], '立': ['li'], '新': ['xin'], '正': ['zheng'], '兴': ['xing'],
-  '旺': ['wang'], '达': ['da'], '成': ['cheng'], '功': ['gong'], '利': ['li'],
-  '宏': ['hong'], '广': ['guang'], '福': ['fu'], '寿': ['shou'], '喜': ['xi'],
-  '庆': ['qing'], '祥': ['xiang'], '兆': ['zhao'], '吉': ['ji'], '顺': ['shun'],
-  '畅': ['chang'], '通': ['tong'], '亨': ['heng'], '振': ['zhen'], '威': ['wei'],
-  '刚': ['gang'], '毅': ['yi'], '坚': ['jian'], '实': ['shi'], '稳': ['wen'],
-  '健': ['jian'], '勤': ['qin'], '奋': ['fen'], '进': ['jin'], '发': ['fa'],
-  '展': ['zhan'], '跃': ['yue'], '腾': ['teng'], '升': ['sheng'], '巍': ['wei'],
-  '峻': ['jun'], '崇': ['chong'], '岭': ['ling'], '川': ['chuan'], '河': ['he'],
-  '湖': ['hu'], '波': ['bo'], '浪': ['lang'], '涌': ['yong'], '泉': ['quan'],
-  '溪': ['xi'], '源': ['yuan'], '润': ['run'], '沛': ['pei'], '洲': ['zhou'],
-  '岛': ['dao'], '森': ['sen'], '禾': ['he'], '丰': ['feng'], '盈': ['ying'],
-  '满': ['man'], '全': ['quan'], '一': ['yi'], '二': ['er'], '三': ['san'],
-  '四': ['si'], '五': ['wu'], '六': ['liu'], '七': ['qi'], '八': ['ba'],
-  '九': ['jiu'], '十': ['shi'], '老': ['lao'], '久': ['jiu'], '恒': ['heng'],
-  '真': ['zhen'], '善': ['shan'], '美': ['mei'], '好': ['hao'], '佳': ['jia'],
-  '优': ['you'], '秀': ['xiu'], '良': ['liang'], '英': ['ying'], '雄': ['xiong'],
-  '才': ['cai'], '学': ['xue'], '知': ['zhi'], '理': ['li'], '梦': ['meng'],
-  '希': ['xi'], '望': ['wang'], '志': ['zhi'], '力': ['li'], '科': ['ke'],
-  '技': ['ji'], '玛': ['ma'], '莱': ['lai'], '特': ['te'], '简': ['jian'],
-  '让': ['rang'], '迪': ['di'], '奥': ['ao'], '亚': ['ya'], '历': ['li'],
-  '彼': ['bi'], '得': ['de'], '约': ['yue'], '翰': ['han'], '保': ['bao'],
-  '迈': ['mai'], '克': ['ke'], '尔': ['er'], '艾': ['ai'], '伦': ['lun'],
-  '汤': ['tang'], '姆': ['mu'], '丹': ['dan'], '尼': ['ni'], '露': ['lu'],
-  '丝': ['si'], '珊': ['shan'], '爱': ['ai'], '卡': ['ka'], '伊': ['yi'],
-  '维': ['wei'], '夏': ['xia'], '洛': ['luo'], '威': ['wei'], '斯': ['si'],
-  '布': ['bu'], '朗': ['lang'], '琼': ['qiong'], '福': ['fu'], '德': ['de'],
-};
+export { PUBLIC_EMAIL_DOMAINS };
 
 const CUSTOM_PINYIN_CHAR_MAP = new Map();
 const CUSTOM_PINYIN_PHRASE_MAP = new Map();
-
-// Common bilingual transliteration hints (lower-cased)
-const BILINGUAL_ALIASES = new Map([
-  ['colin', ['科林']],
-  ['ryan', ['瑞安']],
-  ['andy', ['安迪']],
-  ['leo', ['利奥', '雷欧']],
-  ['maya', ['玛雅']],
-  ['jean', ['简', '让']],
-  ['colette', ['科莱特']],
-  ['david', ['大卫']],
-  ['michael', ['迈克尔']],
-  ['peter', ['彼得']],
-  ['john', ['约翰']],
-  ['alex', ['亚历克斯']],
-  ['科林', ['colin']],
-  ['瑞安', ['ryan']],
-  ['安迪', ['andy']],
-  ['玛雅', ['maya']],
-  ['科莱特', ['colette']],
-]);
-
-const KNOWN_EN_SURNAME_PINYINS = new Set(
-  Object.values(BASE_PINYIN_CHAR_MAP).flat(),
-);
 
 export function registerPinyinEntries(entries = {}) {
   for (const [key, val] of Object.entries(entries || {})) {
@@ -1304,9 +1151,35 @@ function normalizeContinuityPairs(continuityPairs) {
   return map;
 }
 
-function loadIdentityScoringState(store, pinyinMap) {
+function buildPersonResolver(db) {
+  const mergedMap = new Map();
+  for (const row of db.prepare(`SELECT id, merged_into FROM person`).all()) {
+    mergedMap.set(row.id, row.merged_into || null);
+  }
+  const cache = new Map();
+  return function resolveFast(personId) {
+    if (!personId) return null;
+    if (cache.has(personId)) return cache.get(personId);
+    if (!mergedMap.has(personId)) return null;
+    const visited = [];
+    let current = personId;
+    const seen = new Set();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      visited.push(current);
+      const next = mergedMap.get(current);
+      if (!next || !mergedMap.has(next)) break;
+      current = next;
+    }
+    for (const id of visited) cache.set(id, current);
+    return current;
+  };
+}
+
+export function loadIdentityScoringState(store, pinyinMap) {
   const db = store.db;
   const vaultDir = store.vaultDir;
+  const resolvePersonFast = buildPersonResolver(db);
 
   // Load all group members for conflict checks and score eligible accounts.
   const identities = db.prepare(`SELECT * FROM identity ORDER BY id ASC`).all();
@@ -1317,7 +1190,7 @@ function loadIdentityScoringState(store, pinyinMap) {
 
   const personActiveIdentities = new Map();
   for (const row of linkRows) {
-    const pid = store.resolvePersonId(row.person_id);
+    const pid = resolvePersonFast(row.person_id);
     if (!pid) continue;
     const ident = identById.get(row.identity_id);
     if (!ident) continue;
@@ -1342,7 +1215,7 @@ function loadIdentityScoringState(store, pinyinMap) {
   for (const row of db.prepare(
     `SELECT il.identity_id, il.person_id FROM identity_link il WHERE il.status = 'rejected'`,
   ).all()) {
-    const pid = store.resolvePersonId(row.person_id);
+    const pid = resolvePersonFast(row.person_id);
     if (pid) rejectedPairs.add(`${row.identity_id}::${pid}`);
   }
 
@@ -1370,7 +1243,7 @@ function loadIdentityScoringState(store, pinyinMap) {
 
   const personAffiliations = new Map();
   for (const aff of db.prepare(`SELECT * FROM affiliation`).all()) {
-    const pid = store.resolvePersonId(aff.person_id);
+    const pid = resolvePersonFast(aff.person_id);
     if (!pid) continue;
     const list = personAffiliations.get(pid) || [];
     list.push({
@@ -1758,11 +1631,13 @@ export function recomputeIdentitySuggestions(
     midZoneJudge = null,
     midZoneRange = null,
     highConfidenceAutoMerge = null,
+    scoringState = null,
   } = {},
 ) {
   const db = store.db;
+  const resolvePersonFast = buildPersonResolver(db);
   const { identById, personActiveIdentities, profiles, coParticipantPairs, isPersonPairBlocked } =
-    loadIdentityScoringState(store, pinyinMap);
+    scoringState || loadIdentityScoringState(store, pinyinMap);
 
   // Load person metadata & open work item counts for impact ranking
   const personRows = db.prepare(`SELECT * FROM person WHERE merged_into IS NULL`).all();
@@ -1771,7 +1646,7 @@ export function recomputeIdentitySuggestions(
   for (const row of db.prepare(
     `SELECT person_id, COUNT(*) AS c FROM work_item WHERE status IN ('published', 'pending_verification') AND person_id IS NOT NULL GROUP BY person_id`,
   ).all()) {
-    const pid = store.resolvePersonId(row.person_id);
+    const pid = resolvePersonFast(row.person_id);
     if (pid) openWorkItemCounts.set(pid, (openWorkItemCounts.get(pid) || 0) + row.c);
   }
 
@@ -1805,10 +1680,15 @@ export function recomputeIdentitySuggestions(
     for (const ch of prof.chatIds) addBucket(`chat:${ch}`, id);
   }
 
+  const MAX_RECALL_BUCKET_SIZE = 60;
   const candidatePairs = new Map(); // `${idA}::${idB}` -> Set<recallReason>
   for (const [bucketKey, memberSet] of buckets.entries()) {
     if (memberSet.size < 2) continue;
     const reason = bucketKey.split(':')[0];
+    // Prevent O(K^2) explosion in huge group chats or broad projects
+    if ((reason === 'chat' || reason === 'project') && memberSet.size > MAX_RECALL_BUCKET_SIZE) {
+      continue;
+    }
     const members = [...memberSet].sort();
     for (let i = 0; i < members.length; i += 1) {
       for (let j = i + 1; j < members.length; j += 1) {
@@ -2144,42 +2024,86 @@ export function computeColdStartContacts(
   const people = db.prepare(
     `SELECT * FROM person WHERE merged_into IS NULL AND is_self = 0`,
   ).all();
+  if (people.length === 0) return [];
+
+  // Batch load active non-bot/non-shared identities per active person
+  const identitiesByPerson = new Map();
+  const identRows = db.prepare(
+    `SELECT il.person_id, i.*
+     FROM identity_link il
+     JOIN identity i ON i.id = il.identity_id
+     JOIN person p ON p.id = il.person_id
+     WHERE p.merged_into IS NULL AND p.is_self = 0
+       AND il.status IN ('auto', 'confirmed')
+       AND i.kind NOT IN ('bot', 'shared')`,
+  ).all();
+  for (const row of identRows) {
+    let list = identitiesByPerson.get(row.person_id);
+    if (!list) {
+      list = [];
+      identitiesByPerson.set(row.person_id, list);
+    }
+    list.push(row);
+  }
+
+  // Batch aggregate source_version stats per sender_identity_id
+  const svStatsByIdent = new Map();
+  for (const row of db.prepare(
+    `SELECT sender_identity_id,
+            COUNT(*) AS total_count,
+            SUM(CASE WHEN occurred_at >= ? THEN 1 ELSE 0 END) AS recent_count,
+            MAX(occurred_at) AS total_last_at,
+            MAX(CASE WHEN occurred_at >= ? THEN occurred_at END) AS recent_last_at
+     FROM source_version
+     WHERE retracted = 0 AND sender_identity_id IS NOT NULL
+     GROUP BY sender_identity_id`,
+  ).all(cutoffIso, cutoffIso)) {
+    svStatsByIdent.set(row.sender_identity_id, row);
+  }
+
+  // Batch aggregate open work items per person
+  const openWiByPerson = new Map();
+  for (const row of db.prepare(
+    `SELECT person_id, COUNT(*) AS c
+     FROM work_item
+     WHERE person_id IS NOT NULL AND status IN ('published', 'pending_verification')
+     GROUP BY person_id`,
+  ).all()) {
+    openWiByPerson.set(row.person_id, row.c);
+  }
 
   const contacts = [];
   for (const p of people) {
-    const identities = db.prepare(
-      `SELECT i.*
-       FROM identity_link il
-       JOIN identity i ON i.id = il.identity_id
-       WHERE il.person_id = ? AND il.status IN ('auto', 'confirmed') AND i.kind NOT IN ('bot', 'shared')`,
-    ).all(p.id);
-    if (identities.length === 0) continue;
+    const identities = identitiesByPerson.get(p.id);
+    if (!identities || identities.length === 0) continue;
 
-    const identIds = identities.map((i) => i.id);
-    const placeholders = identIds.map(() => '?').join(',');
+    let recentMessageCount = 0;
+    let totalSvCount = 0;
+    let recentLastAt = null;
+    let totalLastAt = null;
+    let identityMsgSum = 0;
+    let identLastAt = null;
 
-    const recentStats = db.prepare(
-      `SELECT COUNT(*) AS recent_count, MAX(occurred_at) AS last_at
-       FROM source_version
-       WHERE sender_identity_id IN (${placeholders})
-         AND retracted = 0
-         AND occurred_at >= ?`,
-    ).get(...identIds, cutoffIso);
+    for (const ident of identities) {
+      identityMsgSum += ident.message_count || 0;
+      if (ident.last_seen_at && (!identLastAt || ident.last_seen_at > identLastAt)) {
+        identLastAt = ident.last_seen_at;
+      }
+      const stats = svStatsByIdent.get(ident.id);
+      if (!stats) continue;
+      recentMessageCount += stats.recent_count || 0;
+      totalSvCount += stats.total_count || 0;
+      if (stats.recent_last_at && (!recentLastAt || stats.recent_last_at > recentLastAt)) {
+        recentLastAt = stats.recent_last_at;
+      }
+      if (stats.total_last_at && (!totalLastAt || stats.total_last_at > totalLastAt)) {
+        totalLastAt = stats.total_last_at;
+      }
+    }
 
-    const totalStats = db.prepare(
-      `SELECT COUNT(*) AS total_count, MAX(occurred_at) AS last_at
-       FROM source_version
-       WHERE sender_identity_id IN (${placeholders})
-         AND retracted = 0`,
-    ).get(...identIds);
-
-    const identityMsgSum = identities.reduce((sum, i) => sum + (i.message_count || 0), 0);
-    const recentMessageCount = recentStats?.recent_count || 0;
-    const totalMessageCount = totalStats?.total_count || identityMsgSum;
-    if ((totalStats?.total_count || 0) > 0 && recentMessageCount === 0) continue;
-    const openWorkItems = db.prepare(
-      `SELECT COUNT(*) AS c FROM work_item WHERE person_id = ? AND status IN ('published', 'pending_verification')`,
-    ).get(p.id).c;
+    const totalMessageCount = totalSvCount || identityMsgSum;
+    if (totalSvCount > 0 && recentMessageCount === 0) continue;
+    const openWorkItems = openWiByPerson.get(p.id) || 0;
 
     contacts.push({
       personId: p.id,
@@ -2190,7 +2114,7 @@ export function computeColdStartContacts(
       recentMessageCount,
       totalMessageCount,
       openWorkItemCount: openWorkItems,
-      lastSeenAt: recentStats?.last_at || totalStats?.last_at || identities.map((i) => i.last_seen_at).filter(Boolean).sort().pop() || null,
+      lastSeenAt: recentLastAt || totalLastAt || identLastAt || null,
       identities: identities.map((i) => ({
         id: i.id,
         channel: i.channel,

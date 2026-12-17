@@ -131,7 +131,12 @@ export function createSessionsModule({ db }) {
 
   function verifySessionToken(arg1, arg2 = {}) {
     const opts = typeof arg1 === 'string' ? { ...arg2, token: arg1 } : { ...(arg1 || {}) };
-    const { token, touchLastSeen = true, nowMs = Date.now() } = opts;
+    const {
+      token,
+      touchLastSeen = true,
+      lastSeenThrottleMs = 60_000,
+      nowMs = Date.now(),
+    } = opts;
     const rawToken = typeof token === 'string' ? token.trim() : '';
     if (!rawToken) {
       return { valid: false, ok: false, error: 'session_revoked_or_invalid', session: null };
@@ -151,13 +156,21 @@ export function createSessionsModule({ db }) {
       };
     }
 
-    const timestamp = nowIso(nowMs);
     if (touchLastSeen) {
-      db.prepare(`UPDATE device_session SET last_seen_at = ? WHERE id = ? AND status = 'active'`).run(
-        timestamp,
-        row.id,
-      );
-      row.last_seen_at = timestamp;
+      const prevMs = row.last_seen_at ? Date.parse(row.last_seen_at) : NaN;
+      const shouldUpdate =
+        !row.last_seen_at ||
+        Number.isNaN(prevMs) ||
+        lastSeenThrottleMs <= 0 ||
+        Math.abs(nowMs - prevMs) >= lastSeenThrottleMs;
+      if (shouldUpdate) {
+        const timestamp = nowIso(nowMs);
+        db.prepare(`UPDATE device_session SET last_seen_at = ? WHERE id = ? AND status = 'active'`).run(
+          timestamp,
+          row.id,
+        );
+        row.last_seen_at = timestamp;
+      }
     }
 
     return {

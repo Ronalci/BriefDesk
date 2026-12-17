@@ -43,14 +43,36 @@ function formatDateKey({ year, month, day }) {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function validateTimeZone(tz) {
+const TZ_FORMATTER_CACHE = new Map();
+const MAX_TZ_CACHE_SIZE = 128;
+
+function getTimeZoneFormatter(tz) {
   const candidate = String(tz || DEFAULT_TIMEZONE).trim() || DEFAULT_TIMEZONE;
+  let cached = TZ_FORMATTER_CACHE.get(candidate);
+  if (cached) return { tz: candidate, formatter: cached };
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: candidate }).format(0);
-    return candidate;
+    cached = new Intl.DateTimeFormat('en-US', {
+      timeZone: candidate,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    cached.format(0);
+    if (TZ_FORMATTER_CACHE.size >= MAX_TZ_CACHE_SIZE) TZ_FORMATTER_CACHE.clear();
+    TZ_FORMATTER_CACHE.set(candidate, cached);
+    return { tz: candidate, formatter: cached };
   } catch {
     throw new Error(`invalid_timezone: ${candidate}`);
   }
+}
+
+function validateTimeZone(tz) {
+  return getTimeZoneFormatter(tz).tz;
 }
 
 export function parseTimeOfDayMinutes(value) {
@@ -80,18 +102,7 @@ function normalizeTimeOfDay(value) {
  * Convert a UTC epoch millisecond timestamp into local wall-clock parts in an IANA timezone.
  */
 export function getLocalTimeParts(nowMs = Date.now(), timezone = DEFAULT_TIMEZONE) {
-  const tz = validateTimeZone(timezone);
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
+  const { tz, formatter } = getTimeZoneFormatter(timezone);
   const parts = formatter.formatToParts(new Date(nowMs));
   const map = Object.create(null);
   for (const part of parts) {
@@ -279,10 +290,13 @@ export function parseDeadlineInfo(rawDeadline, nowMs = Date.now(), timezone = DE
  * Ensure notification scheduling tables exist. Startup owns the core schema,
  * while this guard also supports isolated scheduler tests and callers.
  */
+const schedulerSchemaDbs = new WeakSet();
+
 export function ensureSchedulerSchema(db) {
   if (!db || typeof db.exec !== 'function') {
     throw new Error('sqlite_db_required');
   }
+  if (schedulerSchemaDbs.has(db)) return;
   db.exec(`
     CREATE TABLE IF NOT EXISTS notification_rule (
       id TEXT PRIMARY KEY,
@@ -329,6 +343,7 @@ export function ensureSchedulerSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_daily_brief_run_generated
       ON daily_brief_run(recorded_at DESC);
   `);
+  schedulerSchemaDbs.add(db);
 }
 
 export function listDailyBriefRuns(store, { limit = 30 } = {}) {
@@ -686,16 +701,9 @@ async function loadActiveWorkItemsForRule(store, rule, effectivePolicy = null) {
       return true;
     }
 
+    // Any unauthorized input switches safeTitle/safeNextStep to static placeholders,
+    // so vault disk reads for redaction tokens are unnecessary here.
     collectBlockedTokens(ev?.quote, blockedFragments);
-    if (ev?.file_path) {
-      try {
-        const vaultData = await readEvidenceFile(store.vaultDir, ev.file_path, ev.content_hash);
-        collectBlockedTokens(vaultData?.text, blockedFragments);
-        collectBlockedTokens(vaultData?.metadata?.subject, blockedFragments);
-      } catch {
-        // ignore unreadable vault files when collecting redaction tokens
-      }
-    }
     return false;
   }
 

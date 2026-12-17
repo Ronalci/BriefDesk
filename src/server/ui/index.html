@@ -23,10 +23,12 @@
     <symbol id="i-brief-assistant" viewBox="0 0 24 24"><rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><path d="M8.5 8.5h7m-7 4h7m-7 4h4"/><path d="M4.5 6.5H3"/></symbol>
     <symbol id="i-contact-followup" viewBox="0 0 24 24"><circle cx="8.5" cy="7" r="3.25"/><path d="M3 19v-1.5a5.5 5.5 0 0 1 8.75-4.43"/><circle cx="17" cy="16.5" r="4.5"/><path d="M17 14v2.5l1.5 1"/></symbol>
     <symbol id="i-evidence" viewBox="0 0 24 24"><path d="M10.5 20H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/><path d="M7.5 7.5h4.5m-4.5 4h1.25"/><circle cx="15.5" cy="14" r="4.5"/><path d="m18.75 17.25 3 3"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m20.2 11.5-7.7 7.7a6 6 0 0 1-8.5-8.5l8.2-8.2a4 4 0 0 1 5.7 5.7l-8.2 8.2a2 2 0 0 1-2.8-2.8l7.7-7.7"/></symbol>
     <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5v1"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
@@ -73,50 +75,41 @@
 
       <div class="sidebar-spacer"></div>
 
-      <button type="button" class="account-settings" id="account-trigger" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel" title="实例会话与同步状态">
-        <span class="avatar account-avatar" aria-hidden="true">BD</span>
-        <span class="account-meta">
-          <b id="account-device-label">私有实例</b>
-          <small class="account-sync"><i id="sync-dot"></i><span id="sidebar-sync-text">已就绪</span></small>
-        </span>
+      <button type="button" class="account-settings" id="account-trigger" aria-label="工作区设置" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel">
+        <svg class="account-trigger-icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+        <span class="account-label">设置</span>
         <b class="account-alert-count" id="account-alert-count" hidden>0</b>
-        <svg aria-hidden="true"><use href="#i-sliders"/></svg>
       </button>
     </aside>
 
-    <!-- Account menu is global so it stays above workspace content on every breakpoint. -->
-    <div class="account-settings-panel" id="account-menu-panel" role="dialog" aria-label="实例与账户菜单" hidden>
+    <div class="account-settings-panel" id="account-menu-panel" role="dialog" aria-labelledby="account-menu-title" hidden>
       <div class="settings-title">
-        <div class="settings-account">
-          <span class="avatar account-avatar" aria-hidden="true">BD</span>
-          <span>
-            <b id="menu-device-name">私有实例</b>
-            <small id="menu-auth-state">实例模式</small>
-          </span>
-        </div>
-        <button type="button" class="icon-btn" id="account-menu-close" aria-label="关闭账户菜单">
+        <h2 id="account-menu-title">工作区设置</h2>
+        <span class="settings-session" id="menu-auth-state">待配对</span>
+        <button type="button" class="icon-btn" id="account-menu-close" aria-label="关闭设置">
           <svg aria-hidden="true"><use href="#i-close"/></svg>
         </button>
       </div>
-      <p class="settings-last-sync"><i id="menu-sync-dot"></i><span id="menu-sync-text">最近同步：--</span></p>
       <div class="settings-links">
         <button type="button" data-governance-tab="connections">
+          <svg aria-hidden="true"><use href="#i-refresh"/></svg>
           <span>来源与同步</span>
           <b class="settings-link-count" id="menu-connections-badge" hidden>0</b>
-          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
         </button>
         <button type="button" data-governance-tab="identity">
+          <svg aria-hidden="true"><use href="#i-people"/></svg>
           <span>身份确认</span>
           <b class="settings-link-count" id="menu-identity-badge" hidden>0</b>
-          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
         </button>
         <button type="button" data-governance-tab="notifications">
+          <svg aria-hidden="true"><use href="#i-bell"/></svg>
           <span>简报与提醒</span>
-          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
         </button>
+      </div>
+      <div class="settings-links settings-device">
         <button type="button" id="menu-auth-action">
-          <span>设备会话与配对</span>
-          <svg aria-hidden="true"><use href="#i-chevron"/></svg>
+          <svg aria-hidden="true"><use href="#i-shield"/></svg>
+          <span>设备与配对</span>
         </button>
       </div>
     </div>
@@ -134,7 +127,7 @@
             <span class="topbar-icon assistant-icon" id="topbar-icon" aria-hidden="true">
               <svg><use href="#i-brief-assistant"/></svg>
             </span>
-            <h1 class="topbar-section" id="topbar-title">我的简报</h1>
+            <h1 class="topbar-section" id="topbar-title" tabindex="-1">我的简报</h1>
           </div>
         </div>
 
@@ -150,14 +143,9 @@
             </button>
           </form>
 
-          <button type="button" class="topbar-pill icon-label" id="topbar-sync-btn" title="同步所有已授权来源">
-            <svg aria-hidden="true"><use href="#i-refresh"/></svg>
-            <span id="topbar-sync-label">最近同步: --</span>
-          </button>
-
-          <button type="button" class="topbar-pill mobile-account-btn icon-label" id="mobile-auth-btn" title="设备会话与设置" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel">
+          <button type="button" class="topbar-pill mobile-account-btn icon-label" id="mobile-auth-btn" aria-label="工作区设置" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel">
             <svg aria-hidden="true"><use href="#i-sliders"/></svg>
-            <span>账户</span>
+            <span>设置</span>
           </button>
         </div>
       </header>
@@ -201,43 +189,16 @@
         <!-- Screen 1: 我的简报 -->
         <section class="screen-panel" id="screen-brief" aria-labelledby="topbar-title">
           <section class="workspace-onboarding" id="workspace-onboarding" aria-labelledby="workspace-onboarding-title" hidden>
-            <div class="onboarding-heading">
-              <span class="onboarding-mark" aria-hidden="true">
-                <svg class="brand-mark" viewBox="0 0 32 32"><use href="#brand-mark-monogram"/></svg>
-              </span>
-              <span class="onboarding-eyebrow">开始使用 BriefDesk</span>
-              <h2 id="workspace-onboarding-title">先连接你的信息来源</h2>
-              <p>BriefDesk 会把你授权的邮件、群聊和公开信源整理成可追溯的每日简报。</p>
+            <h2 id="workspace-onboarding-title">先连接你的信息来源</h2>
+            <p>同步后的邮件和群聊会整理成每日简报。</p>
+            <div class="onboarding-actions">
+              <button type="button" class="btn-primary" id="onboarding-connect-btn">添加第一个邮箱</button>
+              <a class="btn-ghost" id="sample-mode-option" href="http://127.0.0.1:3457/" target="_blank" rel="noopener noreferrer" hidden>查看样例</a>
             </div>
-            <div class="onboarding-options" aria-label="选择使用方式">
-              <article class="onboarding-option is-primary">
-                <span class="onboarding-option-index">01</span>
-                <div>
-                  <h3>创建我的工作区</h3>
-                  <p>从空白实例开始。先添加邮箱，再配置其他来源。</p>
-                </div>
-                <button type="button" class="btn-primary btn-sm" id="onboarding-connect-btn">添加第一个邮箱</button>
-              </article>
-              <article class="onboarding-option" id="sample-mode-option" hidden>
-                <span class="onboarding-option-index">02</span>
-                <div>
-                  <h3>先看看样例</h3>
-                  <p>使用虚构人物和内容体验简报、引用与来源覆盖。</p>
-                </div>
-                <a class="btn-secondary btn-sm" href="http://127.0.0.1:3457/" target="_blank" rel="noopener noreferrer">打开样例演示</a>
-              </article>
-            </div>
-            <p class="onboarding-note">连接凭证保存在当前私有实例中。同步完成后，这里才会生成你的真实事项。</p>
           </section>
           <section class="sample-mode-banner" id="sample-mode-banner" aria-label="样例模式" hidden>
-            <div>
-              <span class="sample-mode-badge">样例模式</span>
-              <p>以下人物、公司和事项均为虚构内容，用于体验产品。</p>
-            </div>
-            <div class="sample-mode-actions">
-              <button type="button" class="btn-secondary btn-sm" id="sample-connect-btn">连接我的来源</button>
-              <a class="sample-workspace-link" id="sample-workspace-link" href="http://127.0.0.1:3456/">进入我的工作区 <span aria-hidden="true">→</span></a>
-            </div>
+            <p><strong>样例模式</strong> 点开一条事项，查看建议和原文依据。</p>
+            <a class="sample-workspace-link" id="sample-workspace-link" href="http://127.0.0.1:3456/">进入工作区</a>
           </section>
           <button type="button" class="brief-run-link" id="brief-run-link" hidden>
             <span class="brief-run-main">
@@ -303,6 +264,10 @@
               <aside class="followup-brief" id="contact-followup" aria-label="下一步建议"></aside>
             </div>
           </div>
+        </section>
+
+        <section class="screen-panel contact-record" id="screen-contact-record" aria-labelledby="topbar-title" hidden>
+          <div id="contact-record-body" class="contact-record-body"></div>
         </section>
 
         <!-- Account workspace: sources, identity review and delivery records -->
@@ -428,7 +393,6 @@
       <!-- Bottom Status Bar -->
       <footer class="product-statusbar" id="product-statusbar">
         <span id="statusbar-coverage">来源覆盖: 加载中</span>
-        <span class="product-statusbar-note" id="statusbar-sync">最近同步: --</span>
       </footer>
     </div>
   </div>
