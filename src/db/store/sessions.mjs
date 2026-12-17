@@ -6,7 +6,7 @@ import {
   hashSecret,
   normalizePairingCode,
 } from '../../server/auth.mjs';
-import { withImmediateTransaction } from '../schema.mjs';
+import { prepareCached, withImmediateTransaction } from '../schema.mjs';
 import { nowIso } from './shared.mjs';
 
 export function createSessionsModule({ db }) {
@@ -54,8 +54,14 @@ export function createSessionsModule({ db }) {
     const cleanDeviceName = String(deviceName || '').trim();
     const cleanCreatedBy = String(createdBy || 'admin').trim() || 'admin';
 
+    const pruneCutoffIso = nowIso(nowMs - 86_400_000);
     withImmediateTransaction(db, () => {
-      db.prepare(
+      prepareCached(
+        db,
+        `DELETE FROM pairing_code WHERE expires_at <= ? AND (consumed_at IS NULL OR consumed_at <= ?)`,
+      ).run(pruneCutoffIso, pruneCutoffIso);
+      prepareCached(
+        db,
         `INSERT INTO pairing_code (id, code_hash, device_name, created_by, expires_at, consumed_at, created_at)
          VALUES (?, ?, ?, ?, ?, NULL, ?)`,
       ).run(id, codeHash, cleanDeviceName, cleanCreatedBy, resolvedExpiresIso, createdAt);
@@ -143,7 +149,8 @@ export function createSessionsModule({ db }) {
     }
 
     const tokenHash = hashSecret(rawToken);
-    const row = db.prepare(
+    const row = prepareCached(
+      db,
       `SELECT id, device_name, platform, status, created_at, last_seen_at, revoked_at
        FROM device_session WHERE token_hash = ?`,
     ).get(tokenHash);
@@ -165,10 +172,10 @@ export function createSessionsModule({ db }) {
         Math.abs(nowMs - prevMs) >= lastSeenThrottleMs;
       if (shouldUpdate) {
         const timestamp = nowIso(nowMs);
-        db.prepare(`UPDATE device_session SET last_seen_at = ? WHERE id = ? AND status = 'active'`).run(
-          timestamp,
-          row.id,
-        );
+        prepareCached(
+          db,
+          `UPDATE device_session SET last_seen_at = ? WHERE id = ? AND status = 'active'`,
+        ).run(timestamp, row.id);
         row.last_seen_at = timestamp;
       }
     }

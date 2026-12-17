@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { normalizeEmail } from '../../identity/matcher.mjs';
 import { BOT_EMAIL_PREFIXES, SHARED_EMAIL_PREFIXES } from '../../shared/identity-constants.mjs';
 import { resolvePersonId as resolvePersonIdInDb } from '../brief-query.mjs';
-import { withImmediateTransaction } from '../schema.mjs';
+import { prepareCached, withImmediateTransaction } from '../schema.mjs';
 import { orderedPair, nowIso, safeParseJson } from './shared.mjs';
 
 export function normalizeNativeId(channel, nativeId) {
@@ -28,7 +28,8 @@ export function createIdentityModule({ db }) {
   }
 
   function getActivePersonForIdentity(identityId) {
-    const link = db.prepare(
+    const link = prepareCached(
+      db,
       `SELECT person_id, status, version FROM identity_link
        WHERE identity_id = ? AND status IN ('auto', 'confirmed')`,
     ).get(identityId);
@@ -37,7 +38,8 @@ export function createIdentityModule({ db }) {
   }
 
   function hasCannotConstraintBetweenSets(idsA, idsB) {
-    const stmt = db.prepare(
+    const stmt = prepareCached(
+      db,
       `SELECT 1 FROM link_constraint WHERE identity_a = ? AND identity_b = ? AND type = 'cannot'`,
     );
     for (const a of idsA) {
@@ -62,7 +64,8 @@ export function createIdentityModule({ db }) {
     incrementCount = true,
   }) {
     const normNative = normalizeNativeId(channel, nativeId);
-    const existing = db.prepare(
+    const existing = prepareCached(
+      db,
       `SELECT * FROM identity WHERE channel = ? AND tenant_key = ? AND native_id = ?`,
     ).get(channel, tenantKey, normNative);
 
@@ -71,7 +74,8 @@ export function createIdentityModule({ db }) {
     if (existing) {
       identityId = existing.id;
       resolvedKind = existing.kind;
-      db.prepare(
+      prepareCached(
+        db,
         `UPDATE identity
          SET display_name = COALESCE(NULLIF(?, ''), display_name),
              last_seen_at = CASE WHEN last_seen_at IS NULL OR ? > last_seen_at THEN ? ELSE last_seen_at END,
@@ -81,30 +85,35 @@ export function createIdentityModule({ db }) {
     } else {
       identityId = `id_${randomUUID().slice(0, 12)}`;
       resolvedKind = classifyInitialKind({ channel, nativeId: normNative, senderType, kind });
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT INTO identity (id, channel, tenant_key, native_id, kind, display_name, first_seen_at, last_seen_at, message_count)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       ).run(identityId, channel, tenantKey, normNative, resolvedKind, displayName || normNative, occurredAt, occurredAt);
     }
 
-    for (const attr of attrs) {
-      const normVal = String(attr.normValue ?? attr.rawValue ?? '').trim().toLowerCase();
-      if (!normVal) continue;
-      db.prepare(
+    if (attrs.length > 0) {
+      const insertAttrStmt = prepareCached(
+        db,
         `INSERT OR IGNORE INTO identity_attr
          (id, identity_id, type, norm_value, raw_value, authority, source, evidence_version, observed_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        `attr_${randomUUID().slice(0, 12)}`,
-        identityId,
-        attr.type,
-        normVal,
-        String(attr.rawValue ?? normVal),
-        attr.authority || 'observed',
-        attr.source || channel,
-        attr.evidenceVersion ?? 1,
-        occurredAt,
       );
+      for (const attr of attrs) {
+        const normVal = String(attr.normValue ?? attr.rawValue ?? '').trim().toLowerCase();
+        if (!normVal) continue;
+        insertAttrStmt.run(
+          `attr_${randomUUID().slice(0, 12)}`,
+          identityId,
+          attr.type,
+          normVal,
+          String(attr.rawValue ?? normVal),
+          attr.authority || 'observed',
+          attr.source || channel,
+          attr.evidenceVersion ?? 1,
+          occurredAt,
+        );
+      }
     }
 
     // Bots and shared mailboxes do not get linked to a person (R5/R6)

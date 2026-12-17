@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { withImmediateTransaction } from '../db/schema.mjs';
+import { ensureSourceIdentityContextTable } from '../db/source-identity-context.mjs';
 import { PUBLIC_EMAIL_DOMAINS } from '../shared/identity-constants.mjs';
 import {
   BASE_PINYIN_CHAR_MAP,
@@ -194,6 +195,36 @@ function buildPinyinVariants(zhName, customCharMap, customPhraseMap) {
   };
 }
 
+const EMPTY_PINYIN_MAPS = {
+  customCharMap: new Map(),
+  customPhraseMap: new Map(),
+};
+const compiledPinyinCache = new WeakMap();
+
+function getCompiledPinyinMaps(pinyinMap) {
+  if (!pinyinMap || typeof pinyinMap !== 'object') return EMPTY_PINYIN_MAPS;
+  let cached = compiledPinyinCache.get(pinyinMap);
+  if (cached) return cached;
+  const customCharMap = new Map();
+  const customPhraseMap = new Map();
+  for (const [k, v] of Object.entries(pinyinMap)) {
+    const cleanK = String(k || '').trim();
+    if (!cleanK) continue;
+    const readings = (Array.isArray(v) ? v : [v])
+      .map((x) => String(x || '').trim().toLowerCase())
+      .filter(Boolean);
+    if (!readings.length) continue;
+    if (cleanK.length === 1 && /[\u4e00-\u9fff]/.test(cleanK)) {
+      customCharMap.set(cleanK, readings);
+    } else {
+      customPhraseMap.set(cleanK, readings);
+    }
+  }
+  cached = { customCharMap, customPhraseMap };
+  compiledPinyinCache.set(pinyinMap, cached);
+  return cached;
+}
+
 /**
  * §4.1 Name normalization:
  * - NFKC full-width -> half-width
@@ -202,23 +233,7 @@ function buildPinyinVariants(zhName, customCharMap, customPhraseMap) {
  * - Generate Chinese pinyin variants ("张伟" -> "zhang wei", "wei zhang", "zhangwei")
  */
 export function normalizeName(raw, { pinyinMap = null } = {}) {
-  const customCharMap = new Map();
-  const customPhraseMap = new Map();
-  if (pinyinMap && typeof pinyinMap === 'object') {
-    for (const [k, v] of Object.entries(pinyinMap)) {
-      const cleanK = String(k || '').trim();
-      if (!cleanK) continue;
-      const readings = (Array.isArray(v) ? v : [v])
-        .map((x) => String(x || '').trim().toLowerCase())
-        .filter(Boolean);
-      if (!readings.length) continue;
-      if (cleanK.length === 1 && /[\u4e00-\u9fff]/.test(cleanK)) {
-        customCharMap.set(cleanK, readings);
-      } else {
-        customPhraseMap.set(cleanK, readings);
-      }
-    }
-  }
+  const { customCharMap, customPhraseMap } = getCompiledPinyinMaps(pinyinMap);
 
   const empty = {
     raw: String(raw || ''),
@@ -1324,12 +1339,28 @@ export function loadIdentityScoringState(store, pinyinMap) {
   }
 
   const svRows = db.prepare(`SELECT * FROM source_version WHERE retracted = 0`).all();
+  const contextBySvId = new Map();
+  try {
+    ensureSourceIdentityContextTable(db);
+    for (const row of db.prepare(
+      `SELECT source_version_id, chat_id, conversation_id, message_id, in_reply_to,
+              references_json, participant_emails_json, participant_natives_json
+       FROM source_identity_context`,
+    ).all()) {
+      contextBySvId.set(row.source_version_id, row);
+    }
+  } catch {
+    // Fallback cleanly to vault reads on read-only or legacy schemas without the table
+  }
+
   const emailThreadsForSv = [];
   const chatParticipants = new Map(); // chatKey -> Set<identityId>
   const coParticipantPairs = new Map(); // `${idA}::${idB}` -> detail string
+  const MAX_COPARTICIPANT_EXPAND = 80;
 
   const recordCoParticipants = (identIds, detail) => {
     const uniq = [...new Set(identIds)].filter((id) => identById.has(id)).sort();
+    if (uniq.length > MAX_COPARTICIPANT_EXPAND) return;
     for (let i = 0; i < uniq.length; i += 1) {
       for (let j = i + 1; j < uniq.length; j += 1) {
         const key = `${uniq[i]}::${uniq[j]}`;
@@ -1345,8 +1376,9 @@ export function loadIdentityScoringState(store, pinyinMap) {
     const extra = getExtra(sv.sender_identity_id);
     if (sv.project_id) extra.projectIds.add(sv.project_id);
 
+    const indexedCtx = contextBySvId.get(sv.id) || null;
     let vaultMeta = null;
-    if (vaultDir && sv.file_path) {
+    if (!indexedCtx && vaultDir && sv.file_path) {
       try {
         const rawJson = JSON.parse(readFileSync(join(vaultDir, sv.file_path), 'utf8'));
         vaultMeta = rawJson?.metadata || null;
@@ -1359,10 +1391,13 @@ export function loadIdentityScoringState(store, pinyinMap) {
     const conn = connById.get(sv.connection_id);
 
     if (sv.channel === 'email' || sv.channel === 'msgraph') {
-      const msgId = clue?.message_id || vaultMeta?.messageIdNormalized || vaultMeta?.messageId || null;
-      const inReplyTo = clue?.in_reply_to || vaultMeta?.inReplyTo || null;
-      const refs = clue?.references || vaultMeta?.references || [];
-      const convId = vaultMeta?.conversationId || null;
+      const indexedRefs = indexedCtx?.references_json ? (safeParseJson(indexedCtx.references_json) || []) : [];
+      const msgId = clue?.message_id || indexedCtx?.message_id || vaultMeta?.messageIdNormalized || vaultMeta?.messageId || null;
+      const inReplyTo = clue?.in_reply_to || indexedCtx?.in_reply_to || vaultMeta?.inReplyTo || null;
+      const refs = (Array.isArray(clue?.references) && clue.references.length > 0)
+        ? clue.references
+        : (Array.isArray(indexedRefs) && indexedRefs.length > 0 ? indexedRefs : (vaultMeta?.references || []));
+      const convId = indexedCtx?.conversation_id || vaultMeta?.conversationId || null;
       const allThreadIds = [msgId, inReplyTo, ...refs, convId ? `conv:${convId}` : null].filter(Boolean);
 
       if (allThreadIds.length > 0) {
@@ -1373,13 +1408,23 @@ export function loadIdentityScoringState(store, pinyinMap) {
       // Detect co-participants on the same email (From / To / Cc) -> -6 negative signal
       const participantEmails = new Set();
       if (clue?.from_address) participantEmails.add(normalizeEmail(clue.from_address));
-      for (const field of ['from', 'to', 'cc', 'replyTo']) {
-        const list = vaultMeta?.[field];
-        if (!Array.isArray(list)) continue;
-        for (const entry of list) {
-          const addr = typeof entry === 'string' ? entry : entry?.address || entry?.emailAddress?.address;
-          const ne = normalizeEmail(addr);
-          if (ne) participantEmails.add(ne);
+      if (indexedCtx) {
+        const indexedEmails = safeParseJson(indexedCtx.participant_emails_json) || [];
+        if (Array.isArray(indexedEmails)) {
+          for (const addr of indexedEmails) {
+            const ne = normalizeEmail(addr);
+            if (ne) participantEmails.add(ne);
+          }
+        }
+      } else {
+        for (const field of ['from', 'to', 'cc', 'replyTo']) {
+          const list = vaultMeta?.[field];
+          if (!Array.isArray(list)) continue;
+          for (const entry of list) {
+            const addr = typeof entry === 'string' ? entry : entry?.address || entry?.emailAddress?.address;
+            const ne = normalizeEmail(addr);
+            if (ne) participantEmails.add(ne);
+          }
         }
       }
 
@@ -1398,6 +1443,7 @@ export function loadIdentityScoringState(store, pinyinMap) {
     } else {
       // Feishu / WeCom / group chat
       const chatId =
+        indexedCtx?.chat_id ||
         vaultMeta?.chatId ||
         vaultMeta?.chat_id ||
         vaultMeta?.roomid ||
@@ -1407,38 +1453,55 @@ export function loadIdentityScoringState(store, pinyinMap) {
         conn?.scope?.roomId ||
         (sv.channel === 'feishu' ? `conn:${sv.connection_id}` : null);
 
+      const indexedNatives = indexedCtx?.participant_natives_json
+        ? (safeParseJson(indexedCtx.participant_natives_json) || [])
+        : null;
+
       if (chatId) {
         extra.chatIds.add(chatId);
         addToBucket(chatParticipants, chatId, sv.sender_identity_id);
 
-        // Also check @mentions / tolist in the same message
-        if (Array.isArray(vaultMeta?.tolist)) {
-          for (const targetNative of vaultMeta.tolist) {
+        if (Array.isArray(indexedNatives)) {
+          for (const targetNative of indexedNatives) {
             for (const tid of nativeIdToIdentIds.get(String(targetNative)) || []) {
               addToBucket(chatParticipants, chatId, tid);
             }
           }
-        }
-        if (Array.isArray(vaultMeta?.mentions)) {
-          for (const m of vaultMeta.mentions) {
-            const targetNative = m?.id?.open_id || m?.open_id || m?.id || null;
-            if (targetNative) {
+        } else {
+          // Also check @mentions / tolist in the same message
+          if (Array.isArray(vaultMeta?.tolist)) {
+            for (const targetNative of vaultMeta.tolist) {
               for (const tid of nativeIdToIdentIds.get(String(targetNative)) || []) {
                 addToBucket(chatParticipants, chatId, tid);
               }
             }
           }
-        }
-      } else if (Array.isArray(vaultMeta?.tolist) && vaultMeta.tolist.length > 0) {
-        // Direct WeCom message without roomid: sender & explicit tolist recipients are distinct participants
-        const dmParticipants = [sv.sender_identity_id];
-        for (const targetNative of vaultMeta.tolist) {
-          for (const tid of nativeIdToIdentIds.get(String(targetNative)) || []) {
-            dmParticipants.push(tid);
+          if (Array.isArray(vaultMeta?.mentions)) {
+            for (const m of vaultMeta.mentions) {
+              const targetNative = m?.id?.open_id || m?.open_id || m?.id || null;
+              if (targetNative) {
+                for (const tid of nativeIdToIdentIds.get(String(targetNative)) || []) {
+                  addToBucket(chatParticipants, chatId, tid);
+                }
+              }
+            }
           }
         }
-        if (dmParticipants.length >= 2) {
-          recordCoParticipants(dmParticipants, `同一企微对话 (${sv.native_id}) 中的收发参与者`);
+      } else {
+        const directTargets = Array.isArray(indexedNatives)
+          ? indexedNatives
+          : (Array.isArray(vaultMeta?.tolist) ? vaultMeta.tolist : []);
+        if (directTargets.length > 0) {
+          // Direct WeCom message without roomid: sender & explicit tolist recipients are distinct participants
+          const dmParticipants = [sv.sender_identity_id];
+          for (const targetNative of directTargets) {
+            for (const tid of nativeIdToIdentIds.get(String(targetNative)) || []) {
+              dmParticipants.push(tid);
+            }
+          }
+          if (dmParticipants.length >= 2) {
+            recordCoParticipants(dmParticipants, `同一企微对话 (${sv.native_id}) 中的收发参与者`);
+          }
         }
       }
     }
@@ -1875,6 +1938,9 @@ export function recomputeIdentitySuggestions(
      WHERE il.status = 'suggested'`,
   ).all();
 
+  const deleteInvalidSuggestedStmt = db.prepare(
+    `DELETE FROM identity_link WHERE identity_id = ? AND person_id = ? AND status = 'suggested'`,
+  );
   for (const row of existingSuggestedRows) {
     const targetPid = store.resolvePersonId(row.person_id);
     const currentIdent = identById.get(row.identity_id);
@@ -1886,8 +1952,7 @@ export function recomputeIdentitySuggestions(
       currentIdent.resolvedPersonId === targetPid ||
       isPersonPairBlocked(currentIdent.resolvedPersonId, targetPid);
     if (invalid) {
-      db.prepare(`DELETE FROM identity_link WHERE identity_id = ? AND person_id = ? AND status = 'suggested'`)
-        .run(row.identity_id, row.person_id);
+      deleteInvalidSuggestedStmt.run(row.identity_id, row.person_id);
     }
   }
 
@@ -1917,6 +1982,9 @@ export function recomputeIdentitySuggestions(
       }
     : null;
 
+  const selectLinkStatusStmt = db.prepare(
+    `SELECT status FROM identity_link WHERE identity_id = ? AND person_id = ?`,
+  );
   for (const cand of rankedCandidates) {
     if (autoMergeCriteria && !cand.hasCoParticipantInteraction &&
         cand.ruleScore >= autoMergeCriteria.minAutoMergeScore && cand.score >= autoMergeCriteria.minAutoMergeScore) {
@@ -1929,13 +1997,8 @@ export function recomputeIdentitySuggestions(
       }
     }
 
-    const existingRow = db.prepare(
-      `SELECT status FROM identity_link WHERE identity_id = ? AND person_id = ?`,
-    ).get(cand.identityId, cand.personId);
-
-    const reverseRow = db.prepare(
-      `SELECT status FROM identity_link WHERE identity_id = ? AND person_id = ?`,
-    ).get(cand.targetIdentityId, cand.candidatePersonId);
+    const existingRow = selectLinkStatusStmt.get(cand.identityId, cand.personId);
+    const reverseRow = selectLinkStatusStmt.get(cand.targetIdentityId, cand.candidatePersonId);
 
     if (reverseRow && reverseRow.status === 'suggested') {
       // Refresh existing reverse direction without creating duplicates

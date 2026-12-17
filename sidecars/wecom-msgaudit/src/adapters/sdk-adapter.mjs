@@ -171,6 +171,200 @@ function defaultRunProcess(binaryPath, args, { env, stdin = null, timeoutMs, sig
   });
 }
 
+/**
+ * Framed stdio worker session for `wecom_bridge worker`.
+ * Reuses one child process + one SDK Init() across getchatdata and every decrypt in a batch.
+ */
+function createBridgeWorkerSession(binaryPath, { env, signal } = {}) {
+  if (signal.aborted) {
+    throw bridgeAborted(signal);
+  }
+
+  const child = spawn(binaryPath, ['worker'], {
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  let stdoutBuf = Buffer.alloc(0);
+  let stderrBytes = 0;
+  let fatalError = null;
+  let closed = false;
+  let pending = null; // { resolve, reject, timer }
+
+  const closePromise = new Promise((resolve) => {
+    child.once('close', (exitCode, termSignal) => {
+      closed = true;
+      signal.removeEventListener('abort', onAbort);
+      if (pending) {
+        const cur = pending;
+        pending = null;
+        clearTimeout(cur.timer);
+        cur.reject(
+          fatalError ||
+          bridgeIoError(
+            'native_bridge_failed',
+            termSignal ? 'Native WeCom worker terminated unexpectedly' : `Native WeCom worker exited (${exitCode})`,
+          ),
+        );
+      }
+      resolve({ exitCode, termSignal });
+    });
+  });
+
+  function killWithError(error) {
+    if (!fatalError) fatalError = error;
+    if (pending) {
+      const cur = pending;
+      pending = null;
+      clearTimeout(cur.timer);
+      cur.reject(fatalError);
+    }
+    if (!closed) {
+      child.kill('SIGKILL');
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }
+  }
+
+  const onAbort = () => killWithError(bridgeAborted(signal));
+  signal.addEventListener('abort', onAbort, { once: true });
+
+  child.on('error', (cause) => {
+    const isMissing = cause.code === 'ENOENT';
+    killWithError(new WecomSdkAdapterError('Failed to launch native WeCom bridge', {
+      code: isMissing ? 'native_bridge_missing' : 'native_bridge_spawn_failed',
+      errcode: 10003,
+      statusCode: 500,
+      cause,
+    }));
+  });
+
+  child.stdin.on('error', (cause) => {
+    killWithError(bridgeIoError('native_bridge_stdin_failed', 'Native WeCom bridge closed its input early', cause));
+  });
+
+  child.stderr.on('data', (chunk) => {
+    if (fatalError) return;
+    stderrBytes += chunk.length;
+    if (stderrBytes > MAX_STDERR_BYTES) {
+      killWithError(bridgeIoError('native_bridge_output_limit', 'Native WeCom bridge exceeded its output limit'));
+    }
+  });
+  child.stderr.on('error', (cause) => {
+    killWithError(bridgeIoError('native_bridge_io_failed', 'Native WeCom bridge stream failed', cause));
+  });
+
+  function tryDrainResponse() {
+    if (!pending || fatalError) return;
+    const nlIdx = stdoutBuf.indexOf(0x0a); // '\n'
+    if (nlIdx === -1) {
+      if (stdoutBuf.length > 256) {
+        killWithError(bridgeIoError('invalid_bridge_output', 'Native WeCom worker emitted malformed header'));
+      }
+      return;
+    }
+
+    const header = stdoutBuf.subarray(0, nlIdx).toString('utf8').trim();
+    if (header === 'ERR') {
+      const bodyStart = nlIdx + 1;
+      const errNlIdx = stdoutBuf.indexOf(0x0a, bodyStart);
+      if (errNlIdx === -1) {
+        if (stdoutBuf.length - bodyStart > MAX_STDERR_BYTES) {
+          killWithError(bridgeIoError('native_bridge_output_limit', 'Native WeCom bridge exceeded its output limit'));
+        }
+        return;
+      }
+      const errText = stdoutBuf.subarray(bodyStart, errNlIdx).toString('utf8');
+      stdoutBuf = stdoutBuf.subarray(errNlIdx + 1);
+      const cur = pending;
+      pending = null;
+      clearTimeout(cur.timer);
+      cur.resolve({ exitCode: 1, stdout: errText, stderr: '' });
+      return;
+    }
+
+    if (header.startsWith('OK ')) {
+      const byteLen = Number(header.slice(3));
+      if (!Number.isSafeInteger(byteLen) || byteLen <= 0 || byteLen >= MAX_STDOUT_BYTES) {
+        killWithError(bridgeIoError('native_bridge_output_limit', 'Native WeCom bridge exceeded its output limit'));
+        return;
+      }
+      const frameEnd = nlIdx + 1 + byteLen + 1; // payload + trailing '\n'
+      if (stdoutBuf.length < frameEnd) return;
+      const payload = stdoutBuf.subarray(nlIdx + 1, nlIdx + 1 + byteLen).toString('utf8');
+      stdoutBuf = stdoutBuf.subarray(frameEnd);
+      const cur = pending;
+      pending = null;
+      clearTimeout(cur.timer);
+      cur.resolve({ exitCode: 0, stdout: payload, stderr: '' });
+      return;
+    }
+
+    killWithError(bridgeIoError('invalid_bridge_output', 'Native WeCom worker emitted unknown response header'));
+  }
+
+  child.stdout.on('data', (chunk) => {
+    if (fatalError) return;
+    if (stdoutBuf.length + chunk.length > MAX_STDOUT_BYTES + 128) {
+      killWithError(bridgeIoError('native_bridge_output_limit', 'Native WeCom bridge exceeded its output limit'));
+      return;
+    }
+    stdoutBuf = stdoutBuf.length === 0 ? chunk : Buffer.concat([stdoutBuf, chunk]);
+    tryDrainResponse();
+  });
+  child.stdout.on('error', (cause) => {
+    killWithError(bridgeIoError('native_bridge_io_failed', 'Native WeCom bridge stream failed', cause));
+  });
+
+  function sendCommand(payload, timeoutMs) {
+    if (fatalError) return Promise.reject(fatalError);
+    if (signal.aborted) return Promise.reject(bridgeAborted(signal));
+    if (closed) {
+      return Promise.reject(bridgeIoError('native_bridge_failed', 'Native WeCom worker is closed'));
+    }
+    if (pending) {
+      return Promise.reject(bridgeIoError('native_bridge_busy', 'Native WeCom worker already has an in-flight command'));
+    }
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => killWithError(bridgeTimeout()), timeoutMs);
+      pending = { resolve, reject, timer };
+      try {
+        child.stdin.write(payload);
+      } catch (cause) {
+        killWithError(bridgeIoError('native_bridge_stdin_failed', 'Native WeCom bridge closed its input early', cause));
+      }
+      tryDrainResponse();
+    });
+  }
+
+  async function close() {
+    if (!closed) {
+      if (!fatalError && !child.stdin.destroyed && !child.stdin.writableEnded) {
+        try {
+          child.stdin.end('QUIT\n');
+        } catch {
+          child.kill('SIGKILL');
+        }
+      } else {
+        child.kill('SIGKILL');
+      }
+      const killTimer = setTimeout(() => {
+        if (!closed) child.kill('SIGKILL');
+      }, 500);
+      try {
+        await closePromise;
+      } finally {
+        clearTimeout(killTimer);
+      }
+    }
+  }
+
+  return { sendCommand, close };
+}
+
 function isEncryptedEnvelope(item) {
   return Boolean(
     item &&
@@ -325,6 +519,7 @@ export function createNativeCommandAdapter({
   maxConcurrentBatches = 2,
   keyMap = new Map(),
   runProcess = defaultRunProcess,
+  persistentWorker = process.env.WECOM_BRIDGE_WORKER === '1',
 } = {}) {
   const batchLimit = Math.min(4, Math.max(1, Math.floor(Number(maxConcurrentBatches) || 2)));
   const batchTimeout = Math.min(MAX_TIMEOUT_MS, Math.max(1, Number(batchTimeoutMs) || 45_000));
@@ -397,6 +592,9 @@ export function createNativeCommandAdapter({
     const pageLimit = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(Number(limit) || 100)));
     const env = buildChildEnv(effectiveCorpId);
 
+    const useWorker = Boolean(persistentWorker) && runProcess === defaultRunProcess;
+    const workerSession = useWorker ? createBridgeWorkerSession(binaryPath, { env, signal }) : null;
+
     function timeRemaining() {
       if (signal.aborted) throw bridgeAborted(signal);
       const remaining = deadline - performance.now();
@@ -407,6 +605,23 @@ export function createNativeCommandAdapter({
     async function runBridge(args, stdin = null) {
       const timeoutMs = Math.min(commandTimeout, timeRemaining());
       try {
+        if (workerSession) {
+          let frame;
+          if (args[0] === 'getchatdata') {
+            frame = `GETCHATDATA ${args[1]} ${args[2]} ${args[3] || 10}\n`;
+          } else if (args[0] === 'decrypt') {
+            frame = `DECRYPT\n${stdin || ''}`;
+          } else {
+            throw new WecomSdkAdapterError(`Unsupported worker command: ${args[0]}`, {
+              code: 'sdk_param_error',
+              errcode: 10000,
+              statusCode: 400,
+            });
+          }
+          const result = await workerSession.sendCommand(frame, timeoutMs);
+          timeRemaining();
+          return result;
+        }
         const result = await runProcess(binaryPath, args, { env, stdin, timeoutMs, signal });
         timeRemaining();
         return result;
@@ -416,84 +631,90 @@ export function createNativeCommandAdapter({
       }
     }
 
-    const res = await runBridge(['getchatdata', String(startSeq), String(pageLimit), String(Math.max(1, Math.floor(timeoutSec)))]);
-
-    let parsed = null;
     try {
-      parsed = JSON.parse(res.stdout);
-    } catch {
-      parsed = null;
-    }
+      const res = await runBridge(['getchatdata', String(startSeq), String(pageLimit), String(Math.max(1, Math.floor(timeoutSec)))]);
 
-    if (res.exitCode !== 0) {
-      if (parsed && parsed.errcode != null && Number(parsed.errcode) !== 0) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(res.stdout);
+      } catch {
+        parsed = null;
+      }
+
+      if (res.exitCode !== 0) {
+        if (parsed && parsed.errcode != null && Number(parsed.errcode) !== 0) {
+          throw classifyUpstreamErrcode(parsed.errcode, parsed.errmsg);
+        }
+        throw new WecomSdkAdapterError(
+          'Native bridge getchatdata failed',
+          {
+            code: 'native_bridge_failed',
+            errcode: 10003,
+            statusCode: 502,
+            retryable: true,
+          },
+        );
+      }
+
+      if (!parsed || typeof parsed !== 'object') {
+        throw new WecomSdkAdapterError('Native bridge returned non-JSON output for getchatdata', {
+          code: 'invalid_bridge_output',
+          errcode: 10002,
+          statusCode: 502,
+          retryable: false,
+        });
+      }
+
+      if (parsed.errcode !== undefined && Number(parsed.errcode) !== 0) {
         throw classifyUpstreamErrcode(parsed.errcode, parsed.errmsg);
       }
-      throw new WecomSdkAdapterError(
-        'Native bridge getchatdata failed',
-        {
-          code: 'native_bridge_failed',
-          errcode: 10003,
-          statusCode: 502,
-          retryable: true,
-        },
-      );
-    }
 
-    if (!parsed || typeof parsed !== 'object') {
-      throw new WecomSdkAdapterError('Native bridge returned non-JSON output for getchatdata', {
-        code: 'invalid_bridge_output',
-        errcode: 10002,
-        statusCode: 502,
-        retryable: false,
-      });
-    }
+      const rawList = Array.isArray(parsed.chatdata) ? parsed.chatdata : [];
+      if (rawList.length > pageLimit) {
+        throw bridgeIoError('invalid_bridge_output', 'Native bridge returned too many items');
+      }
+      const chatdata = [];
+      let nextSeq = startSeq;
+      let pageBytes = 0;
 
-    if (parsed.errcode !== undefined && Number(parsed.errcode) !== 0) {
-      throw classifyUpstreamErrcode(parsed.errcode, parsed.errmsg);
-    }
-
-    const rawList = Array.isArray(parsed.chatdata) ? parsed.chatdata : [];
-    if (rawList.length > pageLimit) {
-      throw bridgeIoError('invalid_bridge_output', 'Native bridge returned too many items');
-    }
-    const chatdata = [];
-    let nextSeq = startSeq;
-    let pageBytes = 0;
-
-    for (const rawItem of rawList) {
+      for (const rawItem of rawList) {
+        timeRemaining();
+        const itemSeq = Number(rawItem?.seq);
+        if (Number.isFinite(itemSeq) && itemSeq > nextSeq) {
+          nextSeq = itemSeq;
+        }
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const item = isEncryptedEnvelope(rawItem)
+          ? await decryptEncryptedChatItem(rawItem, keyMap, {
+            payloadDecryptor: (encryptKey, encryptChatMsg, publickeyVer) =>
+              decryptViaBridge(encryptKey, encryptChatMsg, publickeyVer, runBridge),
+          })
+          : rawItem;
+        pageBytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+        if (pageBytes > MAX_STDOUT_BYTES) {
+          throw bridgeIoError('native_bridge_output_limit', 'Decrypted WeCom batch exceeded its output limit');
+        }
+        chatdata.push(item);
+      }
       timeRemaining();
-      const itemSeq = Number(rawItem?.seq);
-      if (Number.isFinite(itemSeq) && itemSeq > nextSeq) {
-        nextSeq = itemSeq;
+
+      const hasMore =
+        typeof parsed.hasMore === 'boolean'
+          ? parsed.hasMore
+          : rawList.length >= pageLimit && nextSeq > startSeq;
+
+      return {
+        errcode: 0,
+        errmsg: 'ok',
+        hasMore,
+        nextSeq,
+        chatdata,
+      };
+    } finally {
+      if (workerSession) {
+        await workerSession.close();
       }
-      if (!rawItem || typeof rawItem !== 'object') continue;
-      const item = isEncryptedEnvelope(rawItem)
-        ? await decryptEncryptedChatItem(rawItem, keyMap, {
-          payloadDecryptor: (encryptKey, encryptChatMsg, publickeyVer) =>
-            decryptViaBridge(encryptKey, encryptChatMsg, publickeyVer, runBridge),
-        })
-        : rawItem;
-      pageBytes += Buffer.byteLength(JSON.stringify(item)) + 1;
-      if (pageBytes > MAX_STDOUT_BYTES) {
-        throw bridgeIoError('native_bridge_output_limit', 'Decrypted WeCom batch exceeded its output limit');
-      }
-      chatdata.push(item);
     }
-    timeRemaining();
-
-    const hasMore =
-      typeof parsed.hasMore === 'boolean'
-        ? parsed.hasMore
-        : rawList.length >= pageLimit && nextSeq > startSeq;
-
-    return {
-      errcode: 0,
-      errmsg: 'ok',
-      hasMore,
-      nextSeq,
-      chatdata,
-    };
   }
 
   return {

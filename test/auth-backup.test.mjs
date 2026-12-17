@@ -1034,3 +1034,58 @@ test('CLI (src/cli.mjs): preflight, pair, sync, backup, verify-backup & restore 
     assert.equal(existsSync(restoreVaultDir), true);
   });
 });
+
+test('Sliding-window rate limiter enforces 429 Retry-After and createPairingCode prunes >24h expired codes', async () => {
+  await withTempDir(async (dir) => {
+    let clockMs = Date.parse('2026-06-10T10:00:00Z');
+    const app = buildApp({
+      dbPath: join(dir, 'rate.sqlite'),
+      vaultDir: join(dir, 'vault'),
+      rateLimit: {
+        now: () => clockMs,
+        rules: [
+          {
+            name: 'pairing_exchange',
+            method: 'POST',
+            match: (path) => path === '/api/v1/pairing/exchange',
+            windowMs: 60_000,
+            max: 2,
+          },
+        ],
+      },
+    });
+    try {
+      // Create an old expired pairing code (>24h old), then create a fresh one -> old code should be pruned
+      app.store.createPairingCode({
+        deviceName: 'Old Device',
+        nowMs: clockMs - 48 * 3600_000,
+        ttlSeconds: 60,
+      });
+      assert.equal(app.store.db.prepare(`SELECT COUNT(*) AS c FROM pairing_code`).get().c, 1);
+
+      app.store.createPairingCode({
+        deviceName: 'Fresh Device',
+        nowMs: clockMs,
+        ttlSeconds: 600,
+      });
+      assert.equal(app.store.db.prepare(`SELECT COUNT(*) AS c FROM pairing_code`).get().c, 1);
+
+      // First 2 requests pass through rate limiter (returning 401 invalid_pairing_code), 3rd gets 429
+      const r1 = await app.inject({ method: 'POST', url: '/api/v1/pairing/exchange', payload: { code: 'BAD-1' } });
+      const r2 = await app.inject({ method: 'POST', url: '/api/v1/pairing/exchange', payload: { code: 'BAD-2' } });
+      const r3 = await app.inject({ method: 'POST', url: '/api/v1/pairing/exchange', payload: { code: 'BAD-3' } });
+      assert.equal(r1.statusCode, 401);
+      assert.equal(r2.statusCode, 401);
+      assert.equal(r3.statusCode, 429);
+      assert.equal(r3.json().error, 'rate_limit_exceeded');
+      assert.ok(Number(r3.headers['retry-after']) >= 1);
+
+      // Advancing past the sliding window restores access
+      clockMs += 61_000;
+      const r4 = await app.inject({ method: 'POST', url: '/api/v1/pairing/exchange', payload: { code: 'BAD-4' } });
+      assert.equal(r4.statusCode, 401);
+    } finally {
+      await app.close();
+    }
+  });
+});

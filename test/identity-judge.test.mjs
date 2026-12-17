@@ -901,3 +901,54 @@ test('§5.4 Deterministic replay via POST /api/v1/work-items/:id/replay (zero mo
     }
   });
 });
+
+test('source_identity_context avoids vault reads during identity scoring and co-participant detection', async () => {
+  await withTempDir(async (dir) => {
+    const store = createStore({ dbPath: join(dir, 'db.sqlite'), vaultDir: join(dir, 'vault') });
+    try {
+      await store.ingestSources({
+        connection: { id: 'conn_mail_ctx', channel: 'email' },
+        sources: [
+          {
+            nativeId: 'mail-ctx-1',
+            channel: 'email',
+            occurredAt: '2026-06-01T10:00:00Z',
+            sender: { channel: 'email', nativeId: 'wei1@acme.com', displayName: '张伟' },
+            text: 'Hi Zhang Wei, please review the deck.',
+            metadata: {
+              messageId: '<msg-1@acme.com>',
+              from: [{ address: 'wei1@acme.com' }],
+              to: [{ address: 'wei2@acme.com' }],
+            },
+          },
+          {
+            nativeId: 'mail-ctx-2',
+            channel: 'email',
+            occurredAt: '2026-06-01T10:05:00Z',
+            sender: { channel: 'email', nativeId: 'wei2@acme.com', displayName: '张伟' },
+            text: 'Sure, reviewing now.',
+            metadata: {
+              messageId: '<msg-2@acme.com>',
+              inReplyTo: '<msg-1@acme.com>',
+              from: [{ address: 'wei2@acme.com' }],
+              to: [{ address: 'wei1@acme.com' }],
+            },
+          },
+        ],
+      });
+
+      const ctxCount = store.db.prepare(`SELECT COUNT(*) AS c FROM source_identity_context`).get().c;
+      assert.equal(ctxCount, 2);
+
+      // Remove the entire vault directory so any fallback readFileSync would fail to see metadata
+      await rm(join(dir, 'vault'), { recursive: true, force: true });
+
+      const res = recomputeIdentitySuggestions(store, { minScore: 4 });
+      // Even though both have identical names and same domain, co-participant -6 penalty from
+      // source_identity_context must suppress any merge suggestion without reading vault files
+      assert.equal(res.suggestions.length, 0);
+    } finally {
+      store.close();
+    }
+  });
+});

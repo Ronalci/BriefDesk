@@ -300,6 +300,83 @@ test('P2-2 | native C bridge rejects oversized lines and slices before emitting 
   }
 });
 
+test('P2-2 | native C bridge persistent worker handles multi-item batch in one process with single SDK Init', async t => {
+  const dir = await tempDir(t);
+  const pair = rsaPair();
+  const env1 = encryptFixtureChatItem({ seq: 1, msgid: 'w1', action: 'send', msgtype: 'text', text: { content: 'hello-1' } }, { publicKeyPem: pair.publicKey, publickeyVer: 1 });
+  const env2 = encryptFixtureChatItem({ seq: 2, msgid: 'w2', action: 'send', msgtype: 'text', text: { content: 'hello-2' } }, { publicKeyPem: pair.publicKey, publickeyVer: 1 });
+  const batchJson = JSON.stringify({ errcode: 0, errmsg: 'ok', chatdata: [env1, env2] });
+  const batchFile = join(dir, 'batch.json');
+  const initCountFile = join(dir, 'init-count.txt');
+  await fs.writeFile(batchFile, batchJson, 'utf8');
+
+  const output = join(dir, 'wecom_bridge_worker');
+  await fs.writeFile(join(dir, 'WeWorkFinanceSdk_C.h'), `
+    typedef struct { char *content; int len; int owned; } Slice_t;
+    typedef void WeWorkFinanceSdk_t;
+    static Slice_t *NewSlice(void) { return calloc(1, sizeof(Slice_t)); }
+    static void FreeSlice(Slice_t *s) { if (s && s->owned) free(s->content); free(s); }
+    static const char *GetContentFromSlice(Slice_t *s) { return s->content; }
+    static int GetSliceLen(Slice_t *s) { return s->len; }
+    static WeWorkFinanceSdk_t *NewSdk(void) { return malloc(1); }
+    static void DestroySdk(WeWorkFinanceSdk_t *sdk) { free(sdk); }
+    static int Init(WeWorkFinanceSdk_t *sdk, const char *corp, const char *secret) {
+      (void)sdk; (void)corp; (void)secret;
+      FILE *f = fopen(${JSON.stringify(initCountFile)}, "a");
+      if (f) { fputs("1\\n", f); fclose(f); }
+      return 0;
+    }
+    static int DecryptData(const char *key, const char *msg, Slice_t *slice) {
+      (void)key;
+      /* Echo fixture JSON carrying the ciphertext length to prove roundtrip */
+      char *buf = malloc(128);
+      int n = snprintf(buf, 128, "{\\"msgtype\\":\\"text\\",\\"text\\":{\\"content\\":\\"dec-%zu\\"}}", strlen(msg));
+      slice->content = buf;
+      slice->len = n;
+      slice->owned = 1;
+      return 0;
+    }
+    static int GetChatData(WeWorkFinanceSdk_t *sdk, unsigned long long seq, unsigned int limit,
+                           const char *proxy, const char *password, int timeout, Slice_t *slice) {
+      (void)sdk; (void)seq; (void)limit; (void)proxy; (void)password; (void)timeout;
+      FILE *f = fopen(${JSON.stringify(batchFile)}, "rb");
+      if (!f) return 10002;
+      fseek(f, 0, SEEK_END);
+      long sz = ftell(f);
+      fseek(f, 0, SEEK_SET);
+      char *buf = malloc((size_t)sz + 1);
+      size_t rd = fread(buf, 1, (size_t)sz, f);
+      fclose(f);
+      buf[rd] = '\\0';
+      slice->content = buf;
+      slice->len = (int)rd;
+      slice->owned = 1;
+      return 0;
+    }
+  `);
+
+  await run('cc', ['-Wall', '-Wextra', '-Werror', '-std=c11', '-I', dir,
+    join(root, 'sidecars/wecom-msgaudit/native/wecom_bridge.c'), '-o', output]);
+
+  const adapter = createNativeCommandAdapter({
+    binaryPath: output,
+    corpId: 'wwtest',
+    secret: 'fixture-secret',
+    keyMap: new Map([['1', pair.privateKey]]),
+    persistentWorker: true,
+  });
+
+  const res = await adapter.getChatData({ seq: 0, limit: 10 });
+  assert.equal(res.errcode, 0);
+  assert.equal(res.nextSeq, 2);
+  assert.equal(res.chatdata.length, 2);
+  assert.match(res.chatdata[0].text.content, /^dec-\d+$/);
+  assert.match(res.chatdata[1].text.content, /^dec-\d+$/);
+
+  const inits = (await fs.readFile(initCountFile, 'utf8')).trim().split('\n');
+  assert.equal(inits.length, 1);
+});
+
 test('P2-1 | exact RSA modulus byte length is checked before OpenSSL, and HTTP errors redact underlying text', async () => {
   const pair = rsaPair();
   const keys = new Map([['1', pair.privateKey]]);

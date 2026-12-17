@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { redactSecrets } from '../credentials.mjs';
-import { withImmediateTransaction } from '../schema.mjs';
+import { prepareCached, withImmediateTransaction } from '../schema.mjs';
+import { upsertSourceIdentityContextTx } from '../source-identity-context.mjs';
 import { writeEvidenceFile } from '../vault.mjs';
 import { normalizeNativeId } from './identity.mjs';
 import { EVIDENCE_READ_CONCURRENCY, mapWithConcurrency, nowIso, orderedPair } from './shared.mjs';
@@ -11,12 +12,13 @@ export function createIngestionModule({ db, vaultDir, identity }) {
   const { ensureIdentityTx } = identity;
 
   function enqueueJobTx({ type, dedupeKey, payload, nowMs = Date.now() }) {
-    const existing = db.prepare('SELECT id, status FROM job_queue WHERE dedupe_key = ?').get(dedupeKey);
+    const existing = prepareCached(db, 'SELECT id, status FROM job_queue WHERE dedupe_key = ?').get(dedupeKey);
     if (existing) {
       return { id: existing.id, created: false, status: existing.status };
     }
     const id = `job_${randomUUID().slice(0, 12)}`;
-    db.prepare(
+    prepareCached(
+      db,
       `INSERT INTO job_queue (id, type, dedupe_key, status, payload_json, attempts, available_at, created_at, updated_at)
        VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?)`,
     ).run(id, type, dedupeKey, JSON.stringify(payload), nowMs, nowMs, nowMs);
@@ -87,21 +89,32 @@ export function createIngestionModule({ db, vaultDir, identity }) {
       const ingestedSources = [];
       const identities = [];
 
+      const selectExactSvStmt = prepareCached(
+        db,
+        `SELECT id, version, content_hash, retracted FROM source_version
+         WHERE connection_id = ? AND native_id = ? AND version = ?`,
+      );
+      const selectLatestSvStmt = prepareCached(
+        db,
+        `SELECT id, version, content_hash, file_path, retracted FROM source_version
+         WHERE connection_id = ? AND native_id = ?
+         ORDER BY version DESC LIMIT 1`,
+      );
+      const insertSvStmt = prepareCached(
+        db,
+        `INSERT INTO source_version
+         (id, connection_id, channel, native_id, version, content_hash, file_path, sender_identity_id, project_id, occurred_at, allowed_scope, retracted, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
       for (const { src, file } of persistedFiles) {
         let existingSv = null;
         let resolvedVersion = src.version ?? 1;
 
         if (src.version != null) {
-          existingSv = db.prepare(
-            `SELECT id, version, content_hash, retracted FROM source_version
-             WHERE connection_id = ? AND native_id = ? AND version = ?`,
-          ).get(connection.id, src.nativeId, resolvedVersion);
+          existingSv = selectExactSvStmt.get(connection.id, src.nativeId, resolvedVersion);
         } else {
-          const latestSv = db.prepare(
-            `SELECT id, version, content_hash, file_path, retracted FROM source_version
-             WHERE connection_id = ? AND native_id = ?
-             ORDER BY version DESC LIMIT 1`,
-          ).get(connection.id, src.nativeId);
+          const latestSv = selectLatestSvStmt.get(connection.id, src.nativeId);
           if (latestSv) {
             let sameSource =
               latestSv.content_hash === file.contentHash &&
@@ -183,11 +196,7 @@ export function createIngestionModule({ db, vaultDir, identity }) {
         } else {
           sourceVersionId = src.id || `sv_${randomUUID().slice(0, 12)}`;
           created = true;
-          db.prepare(
-            `INSERT INTO source_version
-             (id, connection_id, channel, native_id, version, content_hash, file_path, sender_identity_id, project_id, occurred_at, allowed_scope, retracted, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).run(
+          insertSvStmt.run(
             sourceVersionId,
             connection.id,
             src.channel || connection.channel,
@@ -225,6 +234,8 @@ export function createIngestionModule({ db, vaultDir, identity }) {
               timestamp,
             );
           }
+
+          upsertSourceIdentityContextTx(db, sourceVersionId, src.metadata || {}, src.mailClue || null);
         }
 
         ingestedSources.push({

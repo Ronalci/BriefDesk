@@ -1,0 +1,136 @@
+export const TOKEN_STORAGE_KEY = 'briefdesk_session_token';
+export const DEVICE_STORAGE_KEY = 'briefdesk_device_name';
+
+export const CHANNEL_LABELS = {
+  email: '邮件',
+  feishu: '飞书',
+  wecom: '企微',
+  msgraph: 'M365',
+  public: '公开信源',
+};
+
+export const WORK_ITEM_STATUS = {
+  published: { label: '待处理', tone: 'tone-priority' },
+  pending_verification: { label: '待核实', tone: 'tone-gold' },
+  stale: { label: '需重算', tone: 'tone-error' },
+  completed: { label: '已完成', tone: 'tone-green' },
+  muted: { label: '已静音', tone: 'tone-neutral' },
+};
+
+export const COVERAGE_META = {
+  complete: { label: '覆盖完整', tone: 'tone-green' },
+  partial: { label: '部分覆盖', tone: 'tone-gold' },
+  gap: { label: '存在缺口', tone: 'tone-error' },
+  pending: { label: '待首次同步', tone: 'tone-neutral' },
+};
+
+export const DECISION_ACTIONS = [
+  { action: 'proceed', label: '继续推进' },
+  { action: 'verify', label: '先核实' },
+  { action: 'defer', label: '稍后处理' },
+  { action: 'close', label: '标记完成' },
+  { action: 'mute', label: '静音' },
+];
+
+export const BRIEF_DELIVERY_LABELS = {
+  delivered: '飞书已送达',
+  pending: '飞书投递中',
+  failed: '飞书发送失败',
+  unknown: '飞书投递结果未知',
+  blocked: '飞书暂未投递',
+  not_attempted: '飞书尚未投递',
+};
+
+export const BRIEF_DELIVERY_REASONS = {
+  notifier_not_configured: '未配置飞书通知',
+  recipient_not_approved: '接收人未获批准',
+  quiet_hours: '免打扰时段',
+  rule_disabled: '规则已停用',
+  rule_deleted: '规则已删除',
+  rule_changed: '规则已变更，等待重新生成',
+  dispatch_failed: '发起投递失败',
+};
+
+export const state = {
+  requireAuth: false,
+  workspaceMode: 'workspace',
+  sampleData: false,
+  connectionCount: 0,
+  token: localStorage.getItem(TOKEN_STORAGE_KEY) || '',
+  deviceName: localStorage.getItem(DEVICE_STORAGE_KEY) || '私有实例',
+  authenticated: false,
+  pendingDeepWorkItemId: null,
+
+  activeScreen: 'brief', // brief | relationships | governance | evidence | contact-record
+  evidenceReturnTo: 'brief', // brief | relationships
+
+  brief: {
+    groupBy: 'person',
+    status: 'pending',
+    q: '',
+    loading: false,
+    error: null,
+    data: { items: [], groups: null, counts: { pending: 0, completed: 0, total: 0 } },
+    scrollTop: 0,
+    lastFocusedWorkItemId: null,
+  },
+
+  relationships: {
+    loaded: false,
+    people: [],
+    selectedPersonId: null,
+    recordPersonId: null,
+    selectedDetail: null,
+    mobileDetailOpen: false,
+    loading: false,
+  },
+
+  evidence: {
+    workItemId: null,
+    item: null,
+    activeCitationIdx: 0,
+    activePane: 'summary', // summary | sources
+    decisionNotes: new Map(),
+    loading: false,
+    draftOpen: false,
+    draftDirtyByItem: new Map(),
+    draftEditCounterByItem: new Map(),
+    draftTriggerEl: null,
+  },
+
+  governance: {
+    loaded: false,
+    tab: 'connections', // connections | identity | notifications
+    returnTo: 'brief',
+    connections: [],
+    suggestions: [],
+    notifications: [],
+    briefRuns: [],
+    briefRunsUnavailable: false,
+    triggerEl: null,
+  },
+
+  lastSyncAt: null,
+  syncStatus: 'ready', // ready | syncing
+  isComposingSearch: false,
+};
+
+export function setBoundedMapEntry(map, key, value, maxEntries = 64) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+export function resetTransientState() {
+  state.relationships.loaded = false;
+  state.relationships.selectedDetail = null;
+  state.governance.loaded = false;
+  state.evidence.item = null;
+  state.evidence.decisionNotes.clear();
+  state.evidence.draftDirtyByItem.clear();
+  state.evidence.draftEditCounterByItem.clear();
+}

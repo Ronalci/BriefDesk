@@ -5,12 +5,14 @@ import { assertSupportedSchemaVersion } from './migrations.mjs';
 import { ensureSchedulerSchema } from '../notify/scheduler.mjs';
 import { ensureBriefIndexes, registerSearchFunctions } from './brief-query.mjs';
 import { ensureExtendedQueryIndexes, ensureQueryIndexes } from './query-indexes.mjs';
+import { ensureSourceIdentityContextTable } from './source-identity-context.mjs';
 
 export function ensureCoreSchema(db) {
   ensureSchedulerSchema(db);
   ensureBriefIndexes(db);
   ensureQueryIndexes(db);
   ensureExtendedQueryIndexes(db);
+  ensureSourceIdentityContextTable(db);
 }
 
 export const SCHEMA_VERSION = 6;

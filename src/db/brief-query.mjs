@@ -1,4 +1,5 @@
 import { PUBLIC_EMAIL_DOMAINS, PUBLIC_EMAIL_DOMAINS_LIST } from '../shared/identity-constants.mjs';
+import { prepareCached } from './schema.mjs';
 
 const PUBLIC_EMAIL_DOMAINS_FOR_ORG = PUBLIC_EMAIL_DOMAINS_LIST;
 const PUBLIC_EMAIL_DOMAIN_SET = PUBLIC_EMAIL_DOMAINS;
@@ -106,9 +107,10 @@ function safeParseJson(value) {
 export function resolvePersonId(db, personId) {
   let current = personId;
   const visited = new Set();
+  const stmt = prepareCached(db, 'SELECT id, merged_into FROM person WHERE id = ?');
   while (current && !visited.has(current)) {
     visited.add(current);
-    const row = db.prepare('SELECT id, merged_into FROM person WHERE id = ?').get(current);
+    const row = stmt.get(current);
     if (!row) return null;
     if (!row.merged_into) return row.id;
     current = row.merged_into;
@@ -118,14 +120,15 @@ export function resolvePersonId(db, personId) {
 
 export function resolvePersonCompany(db, personId, projectOrgId = null) {
   if (projectOrgId) {
-    const org = db.prepare('SELECT id, name FROM organization WHERE id = ?').get(projectOrgId);
+    const org = prepareCached(db, 'SELECT id, name FROM organization WHERE id = ?').get(projectOrgId);
     if (org?.name) return { id: org.id, name: org.name };
   }
   if (!personId) return null;
   const resolvedId = resolvePersonId(db, personId);
   if (!resolvedId) return null;
 
-  const affiliation = db.prepare(
+  const affiliation = prepareCached(
+    db,
     `SELECT o.id, o.name
      FROM affiliation a
      JOIN organization o ON o.id = a.organization_id
@@ -135,7 +138,8 @@ export function resolvePersonCompany(db, personId, projectOrgId = null) {
   ).get(resolvedId);
   if (affiliation?.name) return { id: affiliation.id, name: affiliation.name };
 
-  const attr = db.prepare(
+  const attr = prepareCached(
+    db,
     `SELECT ia.raw_value
      FROM identity_link il
      JOIN identity_attr ia ON ia.identity_id = il.identity_id
@@ -149,7 +153,8 @@ export function resolvePersonCompany(db, personId, projectOrgId = null) {
     if (name) return { id: `company:${name.toLowerCase()}`, name };
   }
 
-  const emailIdentity = db.prepare(
+  const emailIdentity = prepareCached(
+    db,
     `SELECT i.native_id
      FROM identity_link il
      JOIN identity i ON i.id = il.identity_id

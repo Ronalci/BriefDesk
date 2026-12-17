@@ -461,7 +461,9 @@ test('Feishu personal notifier: approved open_id DM, scope filtering, determinis
 
 test('Web client UI console: static assets, responsive workspace, account menu, drafts, decisions, connections & identity confirmation', async () => {
   // Verify browser ESM module syntax via node --check
-  await execFileAsync('node', ['--check', join(REPO_ROOT, 'src/server/ui/app.mjs')]);
+  for (const mod of ['app.mjs', 'state.mjs', 'dom.mjs', 'evidence.mjs', 'relationships.mjs']) {
+    await execFileAsync('node', ['--check', join(REPO_ROOT, 'src/server/ui', mod)]);
+  }
 
   await withTempDir(async (dir) => {
     const store = createStore({ dbPath: join(dir, 'ui.sqlite'), vaultDir: join(dir, 'vault') });
@@ -555,6 +557,12 @@ test('Web client UI console: static assets, responsive workspace, account menu, 
       const healthRes = await app.inject({ method: 'GET', url: '/api/v1/health' });
       assert.equal(healthRes.json().workspaceMode, 'workspace');
       assert.equal(healthRes.json().sampleData, false);
+
+      for (const modPath of ['/ui/state.mjs', '/ui/dom.mjs', '/ui/evidence.mjs', '/ui/relationships.mjs']) {
+        const modRes = await app.inject({ method: 'GET', url: modPath });
+        assert.equal(modRes.statusCode, 200, `Expected 200 for ${modPath}`);
+        assert.match(modRes.headers['content-type'], /javascript/);
+      }
 
       for (const assetPath of ['/favicon.svg', '/ui/paperclip-b-mark.svg', '/ui/paperclip-b-avatar.svg', '/ui/jian.svg']) {
         const assetRes = await app.inject({ method: 'GET', url: assetPath });

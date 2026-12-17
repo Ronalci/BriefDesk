@@ -1470,7 +1470,7 @@ function findSharedQuotes(srcA, srcB) {
   return shared;
 }
 
-function loadSourcesForContinuity(storeOrSources) {
+function loadSourcesForContinuity(storeOrSources, { windowDays = 14 } = {}) {
   if (Array.isArray(storeOrSources)) {
     return {
       sources: storeOrSources.filter((s) => {
@@ -1499,19 +1499,54 @@ function loadSourcesForContinuity(storeOrSources) {
     identKind.set(row.id, row.kind);
   }
 
+  const mergedMap = new Map();
+  for (const row of db.prepare(`SELECT id, merged_into FROM person`).all()) {
+    mergedMap.set(row.id, row.merged_into || null);
+  }
+  const resolvePersonFast = (personId) => {
+    if (!personId || !mergedMap.has(personId)) return null;
+    let cur = personId;
+    const seen = new Set();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const next = mergedMap.get(cur);
+      if (!next || !mergedMap.has(next)) break;
+      cur = next;
+    }
+    return cur;
+  };
+
   const identToPerson = new Map();
   for (const row of db.prepare(
     `SELECT identity_id, person_id FROM identity_link WHERE status IN ('auto', 'confirmed')`,
   ).all()) {
-    const pid = store.resolvePersonId(row.person_id);
+    const pid = resolvePersonFast(row.person_id);
     if (pid) identToPerson.set(row.identity_id, pid);
   }
 
-  const svRows = db.prepare(
-    `SELECT sv.* FROM source_version sv
+  const maxRow = db.prepare(
+    `SELECT MAX(sv.occurred_at) AS max_at FROM source_version sv
      JOIN connection c ON c.id = sv.connection_id AND c.status = 'active'
-     WHERE sv.retracted = 0 ORDER BY sv.occurred_at ASC`,
-  ).all();
+     WHERE sv.retracted = 0`,
+  ).get();
+  const maxMs = maxRow?.max_at ? Date.parse(maxRow.max_at) : NaN;
+  const lookbackDays = Math.max(90, (Number(windowDays) || 14) * 6);
+  const cutoffIso = Number.isFinite(maxMs)
+    ? new Date(maxMs - lookbackDays * 86_400_000).toISOString()
+    : null;
+
+  const svRows = cutoffIso
+    ? db.prepare(
+        `SELECT sv.* FROM source_version sv
+         JOIN connection c ON c.id = sv.connection_id AND c.status = 'active'
+         WHERE sv.retracted = 0 AND sv.occurred_at >= ?
+         ORDER BY sv.occurred_at ASC`,
+      ).all(cutoffIso)
+    : db.prepare(
+        `SELECT sv.* FROM source_version sv
+         JOIN connection c ON c.id = sv.connection_id AND c.status = 'active'
+         WHERE sv.retracted = 0 ORDER BY sv.occurred_at ASC`,
+      ).all();
   const sources = [];
   for (const sv of svRows) {
     if (!sv.sender_identity_id) continue;
@@ -1554,7 +1589,7 @@ export function detectContentContinuitySignals(
     weight = DEFAULT_SIGNAL_WEIGHTS.content_continuity,
   } = {},
 ) {
-  const { sources, samePersonCheck } = loadSourcesForContinuity(storeOrSources);
+  const { sources, samePersonCheck } = loadSourcesForContinuity(storeOrSources, { windowDays });
   const windowMs = Math.max(1, Number(windowDays) || 14) * 86_400_000;
 
   const enriched = sources
