@@ -1995,6 +1995,10 @@ components:
           description: Channel identifier (`feishu`, `email`, `msgraph`, `gmail`, `wecom`, etc.)
         tenantKey: { type: string }
         displayName: { type: string }
+        organizationName: { type: string }
+        sourceLabel:
+          type: string
+          description: Combined source label such as "BriefDesk 群消息助手 · 示例集团".
         scope:
           type: object
           additionalProperties: true
@@ -2074,6 +2078,10 @@ components:
           enum: [feishu, email, msgraph, gmail, wecom]
         tenantKey: { type: string }
         displayName: { type: string }
+        organizationName:
+          type: string
+          maxLength: 120
+          description: Optional organization name included in the source label.
         status:
           type: string
           enum: [active, paused, revoked, error]
@@ -2437,6 +2445,7 @@ components:
       properties:
         id: { type: string }
         sourceVersionId: { type: string }
+        connectionId: { type: string }
         channel: { type: string }
         nativeId: { type: string }
         version: { type: integer }
@@ -2450,6 +2459,22 @@ components:
         availabilityNotice: { type: [string, 'null'] }
         quote: { type: [string, 'null'] }
         originalText: { type: [string, 'null'] }
+        documentLinks:
+          type: array
+          description: Feishu document links found in the message, enriched with cached title metadata when available.
+          items:
+            type: object
+            required: [url, label, host, status, title]
+            properties:
+              url: { type: string, format: uri }
+              label: { type: string }
+              host: { type: string }
+              kind: { type: [string, 'null'] }
+              status: { type: string, enum: [resolved, unavailable] }
+              title: { type: [string, 'null'] }
+              documentType: { type: [string, 'null'] }
+              canonicalUrl: { type: [string, 'null'], format: uri }
+              resolvedAt: { type: [string, 'null'], format: date-time }
         sender:
           type: [object, string, 'null']
           additionalProperties: true
