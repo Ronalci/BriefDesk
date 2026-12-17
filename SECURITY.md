@@ -60,9 +60,9 @@ BriefDesk is designed to run on user-controlled infrastructure (e.g., an on-prem
    - Collectors must maintain read-only behavior against upstream work platforms (e.g., IMAP `EXAMINE`, read-only OAuth scopes) and never mutate remote mailboxes or chats.
 5. **SSRF Protection on Public Feeds**
    - Public web / RSS / Atom / JSON Feed monitoring (`src/monitoring/`) validates URLs and schemes and blocks requests targeting loopback, link-local, RFC 1918 private networks, and cloud instance metadata endpoints. Bypassing these checks (including via DNS rebinding or HTTP redirects) is in scope.
-6. **Safe macOS & Linux Operational Scripts and Containers**
-   - `deploy/macos/install.sh`, `deploy/macos/upgrade.sh`, `deploy/macos/uninstall.sh`, and launchd plists must avoid unsafe shell injection, symlink/path traversal attacks, and overly permissive file modes, while supporting `--dry-run`.
+6. **Safe Container Deployment & Operational CLI**
    - Production containers (`deploy/docker/Dockerfile`, `sidecars/wecom-msgaudit/Dockerfile`) run as dedicated non-root users with restricted secret/key mount permissions.
+   - CLI upgrade/uninstall/backup operations (`src/cli.mjs`) must avoid symlink/path traversal attacks and overly permissive file modes while supporting `--dry-run`.
 
 ### Out of Scope
 
@@ -103,4 +103,4 @@ BriefDesk 处理高敏感度的工作沟通、客户承诺与内部项目信息�
 - **设备会话鉴权与即时撤权：** 管理密钥与配对设备会话支持即时吊销，并在 HTTP API 与只读 MCP Server 同步生效。
 - **撤权隔离边界：** 已被撤销授权的连接或原文严禁泄露至 AI 回复草稿生成、三阶段判断与回放、定时简报/即时提醒推送，以及强制开启 SQLite `query_only` 的只读 MCP 查询接口。
 - **公开舆情源 SSRF 防护：** 公开 RSS/Atom/JSON Feed 采集器拦截内网、回环、链路本地及云元数据地址访问（含重定向绕过）。
-- **macOS / Linux 运维脚本与容器安全：** 安装/升级/卸载脚本（含 `--dry-run`）、launchd plist 与非 root 容器镜像须防范命令注入、路径穿越与密钥权限过宽。
+- **容器镜像与运维 CLI 安全：** 非 root 容器镜像与 `src/cli.mjs` 升级/卸载/备份命令须防范路径穿越、符号链接绕过与密钥权限过宽。

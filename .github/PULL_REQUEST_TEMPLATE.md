@@ -19,8 +19,6 @@ Describe the commands run locally and their results:
 
 - [ ] `npm test`
 - [ ] `npm run eval:mock`
-- [ ] `bash -n scripts/*.sh` (if shell scripts were touched)
-- [ ] `plutil -lint deploy/com.briefdesk.daemon.plist deploy/com.briefdesk.worker.plist` (if plists were touched)
 
 ## Checklist
 

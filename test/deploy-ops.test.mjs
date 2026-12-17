@@ -65,77 +65,6 @@ async function seedInstance(dir) {
   return { dataDir, dbPath, vaultDir, keyFilePath, backupDir };
 }
 
-test('macOS dual LaunchDaemon plists pass XML/plutil validation and match shared data & key paths', async () => {
-  const daemonPlistPath = join(REPO_ROOT, 'deploy', 'macos', 'com.briefdesk.daemon.plist');
-  const workerPlistPath = join(REPO_ROOT, 'deploy', 'macos', 'com.briefdesk.worker.plist');
-
-  assert.equal(existsSync(daemonPlistPath), true);
-  assert.equal(existsSync(workerPlistPath), true);
-
-  const daemonXml = await readFile(daemonPlistPath, 'utf8');
-  const workerXml = await readFile(workerPlistPath, 'utf8');
-  assert.match(daemonXml, /<plist version="1\.0">/);
-  assert.match(workerXml, /<plist version="1\.0">/);
-
-  if (process.platform === 'darwin') {
-    for (const plistPath of [daemonPlistPath, workerPlistPath]) {
-      const lint = await execFileAsync('plutil', ['-lint', plistPath]);
-      assert.match(lint.stdout, /OK/);
-    }
-
-    const daemonJson = JSON.parse(
-      (await execFileAsync('plutil', ['-convert', 'json', '-o', '-', daemonPlistPath])).stdout,
-    );
-    const workerJson = JSON.parse(
-      (await execFileAsync('plutil', ['-convert', 'json', '-o', '-', workerPlistPath])).stdout,
-    );
-
-    assert.equal(daemonJson.Label, 'com.briefdesk.daemon');
-    assert.equal(workerJson.Label, 'com.briefdesk.worker');
-
-    for (const plist of [daemonJson, workerJson]) {
-      assert.equal(plist.UserName, '_briefdesk');
-      assert.equal(plist.GroupName, '_briefdesk');
-      assert.equal(plist.RunAtLoad, true);
-      assert.equal(plist.KeepAlive.SuccessfulExit, false);
-      assert.equal(plist.ThrottleInterval, 10);
-      assert.equal(plist.WorkingDirectory, '/opt/briefdesk/app');
-    }
-
-    assert.deepEqual(daemonJson.ProgramArguments, [
-      '/opt/briefdesk/node/bin/node',
-      '/opt/briefdesk/app/src/server/start.mjs',
-    ]);
-    assert.deepEqual(workerJson.ProgramArguments, [
-      '/opt/briefdesk/node/bin/node',
-      '/opt/briefdesk/app/src/server/worker-start.mjs',
-    ]);
-
-    for (const sharedEnv of [
-      'BRIEFDESK_DATA_DIR',
-      'BRIEFDESK_DB_PATH',
-      'BRIEFDESK_VAULT_DIR',
-      'BRIEFDESK_KEY_FILE',
-    ]) {
-      assert.ok(daemonJson.EnvironmentVariables[sharedEnv]);
-      assert.equal(
-        workerJson.EnvironmentVariables[sharedEnv],
-        daemonJson.EnvironmentVariables[sharedEnv],
-        `worker plist env ${sharedEnv} must match daemon plist`,
-      );
-    }
-
-    assert.equal(workerJson.StandardOutPath, '/var/log/briefdesk/worker.stdout.log');
-    assert.equal(workerJson.StandardErrorPath, '/var/log/briefdesk/worker.stderr.log');
-  } else {
-    assert.match(workerXml, /<string>com\.briefdesk\.worker<\/string>/);
-    assert.match(workerXml, /worker-start\.mjs/);
-    assert.match(workerXml, /<string>_briefdesk<\/string>/);
-    assert.match(workerXml, /<key>RunAtLoad<\/key>\s*<true\/>/);
-    assert.match(workerXml, /<key>ThrottleInterval<\/key>\s*<integer>10<\/integer>/);
-  }
-});
-
 test('Linux Docker Compose, TLS overlay, Caddyfile, Dockerfile and deploy README structure', async () => {
   const dockerfile = await readFile(join(REPO_ROOT, 'deploy', 'docker', 'Dockerfile'), 'utf8');
   const baseCompose = await readFile(join(REPO_ROOT, 'deploy', 'docker', 'docker-compose.yml'), 'utf8');
@@ -185,54 +114,12 @@ test('Linux Docker Compose, TLS overlay, Caddyfile, Dockerfile and deploy README
   assert.match(caddyfile, /X-Frame-Options "DENY"/);
   assert.match(caddyfile, /-Server/);
 
-  // docs/guides/deployment.md covers Mac mini + Linux + runbook essentials
-  assert.match(deployReadme, /FileVault/);
-  assert.match(deployReadme, /SSH/);
-  assert.match(deployReadme, /pmset/);
+  // docs/guides/deployment.md covers Docker + TLS + runbook essentials
   assert.match(deployReadme, /24\.15\.0/);
   assert.match(deployReadme, /出站/);
   assert.match(deployReadme, /verify-backup/);
   assert.match(deployReadme, /restore/);
   assert.match(deployReadme, /uninstall/);
-});
-
-test('macOS deployment scripts are executable, pass bash -n, and succeed safely in --dry-run mode', async () => {
-  const scripts = [
-    join(REPO_ROOT, 'deploy', 'macos', 'install.sh'),
-    join(REPO_ROOT, 'deploy', 'macos', 'upgrade.sh'),
-    join(REPO_ROOT, 'deploy', 'macos', 'uninstall.sh'),
-  ];
-
-  for (const scriptPath of scripts) {
-    const info = await stat(scriptPath);
-    if (process.platform !== 'win32') {
-      assert.notEqual(info.mode & 0o111, 0, `${scriptPath} must be executable`);
-    }
-    await execFileAsync('bash', ['-n', scriptPath]);
-  }
-
-  const installDry = await execFileAsync('bash', [scripts[0], '--dry-run']);
-  assert.match(installDry.stdout, /_briefdesk/);
-  assert.match(installDry.stdout, /0700/);
-  assert.match(installDry.stdout, /0600/);
-  assert.match(installDry.stdout, /com\.briefdesk\.daemon\.plist/);
-  assert.match(installDry.stdout, /com\.briefdesk\.worker\.plist/);
-  assert.match(installDry.stdout, /launchctl bootstrap system/);
-
-  const upgradeDry = await execFileAsync('bash', [scripts[1], '--dry-run']);
-  assert.match(upgradeDry.stdout, /launchctl bootout system\/com\.briefdesk\.worker/);
-  assert.match(upgradeDry.stdout, /launchctl bootout system\/com\.briefdesk\.daemon/);
-  assert.match(upgradeDry.stdout, /cli\.mjs upgrade/);
-  assert.match(upgradeDry.stdout, /launchctl bootstrap system/);
-
-  const uninstallSafeDry = await execFileAsync('bash', [scripts[2], '--dry-run']);
-  assert.match(uninstallSafeDry.stdout, /com\.briefdesk\.worker/);
-  assert.match(uninstallSafeDry.stdout, /com\.briefdesk\.daemon/);
-  assert.match(uninstallSafeDry.stdout, /Preserved instance data/);
-
-  const uninstallPurgeDry = await execFileAsync('bash', [scripts[2], '--dry-run', '--purge-data']);
-  assert.match(uninstallPurgeDry.stdout, /--purge-data/);
-  assert.match(uninstallPurgeDry.stdout, /encrypted backups preserved/);
 });
 
 test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration_history, idempotent rerun & rollback restore', async () => {

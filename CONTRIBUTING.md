@@ -91,8 +91,6 @@ When adding a new benchmark case:
 Before submitting a Pull Request, please verify:
 
 - [ ] `npm test` and `npm run eval:mock` pass cleanly offline.
-- [ ] If touching launchd plists: `plutil -lint deploy/macos/*.plist` passes.
-- [ ] If touching shell scripts: `bash -n deploy/macos/*.sh` passes and `--dry-run` behavior is preserved.
 - [ ] If modifying HTTP endpoints or schemas: `docs/architecture/openapi.yaml` and relevant documentation are updated and valid YAML.
 - [ ] Security boundaries (read-only collection, AES-256-GCM credential handling, revocation isolation, SSRF protection) are intact and tested.
 - [ ] No secrets, `.env` files, real customer data, or proprietary third-party binaries (such as Tencent's `libWeWorkFinanceSdk_C.so`) are included in the diff.

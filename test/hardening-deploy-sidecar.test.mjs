@@ -23,11 +23,6 @@ import { formatRollbackCommand, getMigrationStatus, runMigrations } from '../src
 const run = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(root, 'src/cli.mjs');
-const install = join(root, 'deploy/macos/install.sh');
-const upgrade = join(root, 'deploy/macos/upgrade.sh');
-const uninstall = join(root, 'deploy/macos/uninstall.sh');
-const daemon = 'com.briefdesk.daemon';
-const worker = 'com.briefdesk.worker';
 const authHeaders = { authorization: 'Bearer fixture-token', 'content-type': 'application/json' };
 const notifierKeys = [
   'BRIEFDESK_SCHEDULER_ENABLED',
@@ -102,7 +97,7 @@ function dispatch(server, { seq, url = '/getchatdata', method = 'POST' } = {}) {
 }
 
 test('P0-2, P1-11, P1-12, P2-4 | deployment protects access/error logs and TLS ports, wires Worker env and shares an external network', async () => {
-  const [caddy, base, tls, sidecar, dockerfile, readme, sidecarReadme, plist] = await Promise.all([
+  const [caddy, base, tls, sidecar, dockerfile, readme, sidecarReadme] = await Promise.all([
     'deploy/docker/Caddyfile',
     'deploy/docker/docker-compose.yml',
     'deploy/docker/docker-compose.tls.yml',
@@ -110,7 +105,6 @@ test('P0-2, P1-11, P1-12, P2-4 | deployment protects access/error logs and TLS p
     'sidecars/wecom-msgaudit/Dockerfile',
     'docs/guides/deployment.md',
     'sidecars/wecom-msgaudit/README.md',
-    'deploy/macos/com.briefdesk.worker.plist',
   ].map(file => fs.readFile(join(root, file), 'utf8')));
   assert.match(caddy, /^\s*admin off$/m);
   const encoders = [...caddy.matchAll(/format filter \{([^}]+)\}/g)].map(match => match[1]);
@@ -127,7 +121,6 @@ test('P0-2, P1-11, P1-12, P2-4 | deployment protects access/error logs and TLS p
   const workerService = base.slice(base.indexOf('\n  worker:\n'));
   for (const key of notifierKeys) {
     assert.ok(workerService.includes(`${key}: "\${${key}:-`), key);
-    assert.ok(plist.includes(`<key>${key}</key>`), key);
   }
   assert.match(workerService, /BRIEFDESK_NOTIFY_FEISHU_APP_SECRET:-\$\{BRIEFDESK_FEISHU_NOTIFY_APP_SECRET:-\}/);
   for (const file of [tls, sidecar]) {
@@ -369,35 +362,6 @@ function pathArgs(paths) {
   ];
 }
 
-test('P0-12 | macOS uninstall resolves aliases and refuses both directions of overlap before bootout', async t => {
-  const dir = await tempDir(t);
-  const paths = await createPaths(dir);
-  const marker = join(paths.app, 'keep.txt');
-  await fs.writeFile(marker, 'untouched');
-  const bad = [
-    ...[paths.app, paths.logs, paths.data].map(path => join(path, 'backup')),
-    dir,
-  ];
-  await fs.symlink(paths.app, join(dir, 'alias'));
-  bad.push(join(dir, 'alias', 'somewhere', '..', 'backup'));
-  const insideApp = join(paths.app, 'backup-alias');
-  await fs.symlink(paths.backups, insideApp);
-  bad.push(insideApp);
-  for (const backups of bad) {
-    await assert.rejects(run('/bin/bash', [uninstall, '--dry-run', '--confirm', '--purge-data', ...pathArgs({ ...paths, backups })]), error => {
-      assert.match(error.stderr, /Paths overlap/);
-      assert.doesNotMatch(error.stdout, /bootout|\[dry-run\] rm/);
-      return true;
-    });
-  }
-  await assert.rejects(run('/bin/bash', [uninstall, '--dry-run', ...pathArgs({ ...paths, backups: join(paths.data, 'backup') })]),
-    { stderr: /Paths overlap/ });
-  assert.equal(await fs.readFile(marker, 'utf8'), 'untouched');
-  await fs.symlink(dir, join(paths.keys, 'bad-parent'));
-  await assert.rejects(run('/bin/bash', [uninstall, '--dry-run', '--purge-data', ...pathArgs({ ...paths, keys: join(paths.keys, 'bad-parent') })]),
-    { stderr: /Refusing symbolic link/ });
-});
-
 test('P0-12 | CLI checks all parents and canonical backup overlaps before deleting the first file', async t => {
   const dir = await tempDir(t);
   const paths = await createPaths(dir);
@@ -425,27 +389,6 @@ test('P0-12 | CLI checks all parents and canonical backup overlaps before deleti
   assert.equal(await fs.readFile(db, 'utf8'), 'old database');
   assert.equal(await fs.readFile(backup, 'utf8'), 'retained');
   assert.ok(existsSync(insideVault));
-});
-
-test('P0-13 | macOS install and upgrade reject master.key and parent symlinks before permission or service changes', async t => {
-  const dir = await tempDir(t);
-  const paths = await createPaths(dir);
-  const unrelated = join(dir, 'unrelated');
-  await fs.writeFile(unrelated, 'outside', { mode: 0o640 });
-  await fs.symlink(unrelated, join(paths.keys, 'master.key'));
-  for (const script of [install, upgrade]) {
-    await assert.rejects(run('/bin/bash', [script, '--dry-run', ...pathArgs(paths)]), error => {
-      assert.match(error.stderr, /Refusing symbolic link.*master\.key/);
-      assert.doesNotMatch(error.stdout, /chown|chmod|bootout/);
-      return true;
-    });
-  }
-  await fs.symlink(paths.keys, join(dir, 'keys-alias'));
-  for (const script of [install, upgrade]) {
-    await assert.rejects(run('/bin/bash', [script, '--dry-run', ...pathArgs({ ...paths, keys: join(dir, 'keys-alias', 'nested') })]),
-      { stderr: /Refusing symbolic link.*keys-alias/ });
-  }
-  assert.equal((await fs.stat(unrelated)).mode & 0o777, 0o640);
 });
 
 function seedDb(dbPath, value) {
@@ -589,127 +532,4 @@ test('P2-3 | printable rollback command round-trips each structured argument thr
     '--in', backupPath, '--target-db', dbPath, '--target-vault', vaultDir,
     '--target-key-file', keyFile, '--recovery-key-file', recoveryKeyFile]);
   assert.equal(existsSync(join(dir, 'sentinel')), false);
-});
-
-test('P0-13 and P1-10 | macOS upgrade preflights ownership/runtime/recovery, backs up while stopped, renders custom paths and rolls back a failed restart', {
-  skip: process.platform !== 'darwin',
-}, async t => {
-  const dir = await tempDir(t);
-  const paths = await createPaths(dir);
-  const bin = join(dir, 'commands');
-  const source = join(dir, 'new release');
-  const state = join(dir, 'launchctl state');
-  const trace = join(dir, 'trace');
-  await Promise.all([bin, source, state].map(path => fs.mkdir(path)));
-  const oldMarker = join(paths.app, 'old-version');
-  await fs.writeFile(oldMarker, 'old release');
-  await fs.writeFile(join(state, daemon), '');
-  await fs.writeFile(join(state, worker), '');
-  const templates = [daemon, worker].map(label => join(root, 'deploy', 'macos', `${label}.plist`));
-  const installed = [daemon, worker].map(label => join(paths.plists, `${label}.plist`));
-  await Promise.all(installed.map((path, index) => fs.copyFile(templates[index], path)));
-  const oldPlists = await Promise.all(installed.map(path => fs.readFile(path)));
-  await fs.mkdir(join(source, 'deploy', 'macos'), { recursive: true });
-  await Promise.all(templates.map((path, index) => fs.copyFile(path, join(source, 'deploy', 'macos', `${[daemon, worker][index]}.plist`))));
-  for (const name of ['src', 'node_modules']) await fs.symlink(join(root, name), join(source, name));
-  await fs.mkdir(join(source, 'eval'));
-  for (const name of ['package.json', 'package-lock.json']) await fs.copyFile(join(root, name), join(source, name));
-
-  const dbPath = join(paths.data, 'briefdesk.sqlite');
-  const vaultDir = join(paths.data, 'vault');
-  const keyFile = join(paths.keys, 'master.key');
-  const key = randomBytes(32).toString('hex');
-  await fs.mkdir(vaultDir);
-  await fs.writeFile(join(vaultDir, 'evidence'), 'preserved');
-  await fs.writeFile(keyFile, key, { mode: 0o600 });
-  seedDb(dbPath, 'preserved');
-  const recoveryFile = join(dir, 'recovery key');
-  await fs.writeFile(recoveryFile, ' \n');
-
-  await executable(join(bin, 'id'), `#!/bin/bash\nif [[ $# == 1 ]]; then echo 0; else echo 499; fi\n`);
-  await executable(join(bin, 'stat'), `#!/bin/bash\nif [[ "$3" == "$H4_UNTRUSTED" ]]; then echo '501 755 1'; else echo '0 755 1'; fi\n`);
-  await executable(join(bin, 'chown'), `#!/bin/bash\nprintf 'chown\\n' >> "$H4_TRACE"\n`);
-  await executable(join(bin, 'sudo'), `#!/bin/bash\nwhile [[ "$1" != -- ]]; do shift; done\nshift\nexec "$@"\n`);
-  const nodeBin = await executable(join(bin, 'node runtime'), `#!/bin/bash
-set -e
-if [[ "$1" == -e && "$2" == *process.versions.node* ]]; then
-  exit "\${H4_RUNTIME_FAILURE:-0}"
-fi
-if [[ "\${2:-}" == upgrade ]]; then
-  [[ ! -e "$H4_STATE/${daemon}" && ! -e "$H4_STATE/${worker}" && -f "$H4_OLD_APP" ]]
-  cmp -s "$H4_OLD_PLIST" "$H4_TEMPLATE"
-  printf 'backup-and-migrate\\n' >> "$H4_TRACE"
-fi
-if [[ "\${2:-}" == restore ]]; then
-  printf 'restore\\n' >> "$H4_TRACE"
-fi
-exec ${quote(process.execPath)} "$@"
-`);
-  await executable(join(bin, 'launchctl'), `#!/bin/bash
-set -e
-name="\${2#system/}"
-case "$1" in
-  print) [[ "$2" == system || -f "$H4_STATE/$name" ]] ;;
-  bootout) printf 'stop %s\\n' "$name" >> "$H4_TRACE"; rm "$H4_STATE/$name" ;;
-  bootstrap) name="$(basename "$3" .plist)"; printf 'bootstrap %s\\n' "$name" >> "$H4_TRACE"; touch "$H4_STATE/$name" ;;
-  kickstart)
-    if [[ "$3" == system/${worker} && "\${H4_FAIL_WORKER:-0}" == 1 && ! -e "$H4_OLD_APP" ]]; then exit 1; fi
-    ;;
-esac
-`);
-  await executable(join(bin, 'curl'), `#!/bin/bash\nprintf 'health %s\\n' "\${@: -1}" >> "$H4_TRACE"\n`);
-  const env = {
-    ...process.env,
-    PATH: `${bin}:${process.env.PATH}`,
-    BRIEFDESK_VAR_DIR: dir,
-    BRIEFDESK_SCHEDULER_ENABLED: 'true',
-    BRIEFDESK_FEISHU_NOTIFY_APP_ID: 'cli_app',
-    BRIEFDESK_FEISHU_NOTIFY_APP_SECRET: 'fixture & <private> with spaces',
-    BRIEFDESK_FEISHU_NOTIFY_APPROVED_OPEN_IDS: 'ou_1,ou_2',
-    BRIEFDESK_INSTANCE_URL: 'https://briefdesk.example.test',
-    H4_STATE: state, H4_TRACE: trace, H4_OLD_APP: oldMarker, H4_OLD_PLIST: installed[0], H4_TEMPLATE: templates[0],
-    H4_UNTRUSTED: '',
-  };
-  const args = [upgrade, ...pathArgs(paths), '--source-dir', source, '--node-bin', nodeBin, '--recovery-key-file', recoveryFile];
-  await assert.rejects(run('/bin/bash', args, { env }), { stderr: /recovery key file must be readable.*non-empty/ });
-  await fs.writeFile(recoveryFile, 'upgrade fixture recovery phrase\n');
-  await assert.rejects(run('/bin/bash', args, { env: { ...env, H4_RUNTIME_FAILURE: '1' } }), { stderr: /Node >=24\.15\.0/ });
-  await assert.rejects(run('/bin/bash', args, { env: { ...env, H4_UNTRUSTED: paths.keys } }), { stderr: /Unexpected owner/ });
-  assert.equal(existsSync(trace), false);
-
-  await assert.rejects(run('/bin/bash', args, { env: { ...env, H4_FAIL_WORKER: '1' } }), error => {
-    assert.match(error.stdout, /Previous application, configuration, and service state restored/);
-    return true;
-  });
-  const firstTrace = await fs.readFile(trace, 'utf8');
-  assert.match(firstTrace, /^stop com\.briefdesk\.worker\nstop com\.briefdesk\.daemon\nbackup-and-migrate/m);
-  assert.match(firstTrace, /bootstrap com\.briefdesk\.worker\nstop com\.briefdesk\.worker\nstop com\.briefdesk\.daemon\nrestore\nbootstrap com\.briefdesk\.daemon\nbootstrap com\.briefdesk\.worker/);
-  assert.equal(await fs.readFile(oldMarker, 'utf8'), 'old release');
-  assert.deepEqual(await Promise.all(installed.map(path => fs.readFile(path))), oldPlists);
-  assert.equal(await fs.readFile(keyFile, 'utf8'), key);
-  assert.equal(await fs.readFile(join(vaultDir, 'evidence'), 'utf8'), 'preserved');
-  const rolledBack = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    assert.equal(getMigrationStatus(rolledBack).currentVersion, 0);
-    assert.equal(rolledBack.prepare('SELECT value FROM fixture').get().value, 'preserved');
-  } finally {
-    rolledBack.close();
-  }
-
-  const success = await run('/bin/bash', args, { env });
-  assert.match(success.stdout, /Upgrade complete/);
-  const plist = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', '--', installed[1]]));
-  assert.equal(plist.WorkingDirectory, paths.app);
-  assert.deepEqual(plist.ProgramArguments, [nodeBin, join(paths.app, 'src/server/worker-start.mjs')]);
-  assert.equal(plist.StandardOutPath, join(paths.logs, 'worker.stdout.log'));
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_DB_PATH, dbPath);
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_VAULT_DIR, vaultDir);
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_KEY_FILE, keyFile);
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_BACKUP_DIR, paths.backups);
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_SCHEDULER_ENABLED, 'true');
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_NOTIFY_FEISHU_APP_SECRET, env.BRIEFDESK_FEISHU_NOTIFY_APP_SECRET);
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_NOTIFY_APPROVED_OPEN_IDS, 'ou_1,ou_2');
-  assert.equal(plist.EnvironmentVariables.BRIEFDESK_INSTANCE_URL, env.BRIEFDESK_INSTANCE_URL);
-  assert.equal((await fs.stat(installed[1])).mode & 0o777, 0o600);
-  assert.equal((await fs.readdir(paths.backups)).filter(name => name.startsWith('pre-upgrade.')).length, 2);
 });

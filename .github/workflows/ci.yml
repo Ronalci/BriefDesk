@@ -37,10 +37,6 @@ jobs:
       - name: Run offline benchmark evaluation (mock provider)
         run: npm run eval:mock
 
-      - name: Check macOS operational shell scripts syntax
-        run: |
-          for script in deploy/macos/*.sh; do bash -n "$script" || exit; done
-
       - name: Validate OpenAPI, Docker Compose & GitHub YAML files
         run: |
           ruby -rpsych -e '
@@ -58,20 +54,6 @@ jobs:
               puts "YAML OK: #{file}"
             end
           '
-
-  macos-server:
-    name: macOS Server Tests & Launchd Plists
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: plutil -lint deploy/macos/com.briefdesk.daemon.plist deploy/macos/com.briefdesk.worker.plist
 
   docker-build-verify:
     name: Docker Image Build Verification
