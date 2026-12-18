@@ -1,4 +1,5 @@
 import { mapWithConcurrency } from '../db/store/shared.mjs';
+import { resolveConnectionSyncSchedule } from '../db/sync-settings.mjs';
 import { createFeishuCollector } from './feishu-collector.mjs';
 import { createGmailCollector } from './gmail-collector.mjs';
 import { createImapCollector } from './imap-collector.mjs';
@@ -732,18 +733,99 @@ export function createCollectorRunner({
     }
   }
 
+  const lastAutoAttemptByConn = new Map();
+
   async function syncAll(options = {}) {
     if (syncAllPromise) return syncAllPromise;
 
     syncAllPromise = (async () => {
       const nowMs = options.nowMs ?? now();
       const targetIds = listTargetConnectionIds(options.connectionIds || null);
+      const respectSchedule = Boolean(options.respectSchedule);
+
+      let idsToSync = targetIds;
+      const preSkipped = [];
+
+      if (respectSchedule) {
+        const globalSettings = typeof store?.getSyncSettings === 'function'
+          ? store.getSyncSettings({ fallbackIntervalMs: options.fallbackIntervalMs ?? null })
+          : { enabled: true, defaultIntervalMs: options.fallbackIntervalMs ?? 60_000 };
+
+        if (!globalSettings.enabled) {
+          return {
+            ok: true,
+            autoSyncDisabled: true,
+            total: targetIds.length,
+            succeeded: 0,
+            failed: 0,
+            skipped: targetIds.length,
+            revokedCount: 0,
+            fetchedCount: 0,
+            createdCount: 0,
+            deduplicatedCount: 0,
+            retractedCount: 0,
+            results: targetIds.map((connId) => ({
+              ok: true,
+              found: true,
+              skipped: true,
+              reason: 'auto_sync_disabled',
+              connectionId: connId,
+            })),
+          };
+        }
+
+        const metaById = new Map(
+          (store?.listConnectionMetadata ? store.listConnectionMetadata({ nowMs }) : []).map((m) => [m.id, m]),
+        );
+        idsToSync = [];
+        for (const connId of targetIds) {
+          const meta = metaById.get(connId) || null;
+          if (!meta) {
+            idsToSync.push(connId);
+            continue;
+          }
+          const schedule = resolveConnectionSyncSchedule(
+            meta,
+            globalSettings,
+            nowMs,
+            lastAutoAttemptByConn.get(connId) ?? null,
+          );
+          if (!schedule.autoSyncActive) {
+            preSkipped.push({
+              ok: true,
+              found: true,
+              skipped: true,
+              reason: schedule.paused ? 'connection_paused' : schedule.mode === 'manual' ? 'manual_only' : 'schedule_inactive',
+              connectionId: connId,
+              channel: meta.channel,
+              nextSyncDueAt: null,
+            });
+            continue;
+          }
+          if (!schedule.due) {
+            preSkipped.push({
+              ok: true,
+              found: true,
+              skipped: true,
+              reason: 'not_due',
+              connectionId: connId,
+              channel: meta.channel,
+              nextSyncDueAt: schedule.nextSyncDueAt,
+            });
+            continue;
+          }
+          lastAutoAttemptByConn.set(connId, nowMs);
+          idsToSync.push(connId);
+        }
+      }
+
       const concurrency = Math.max(1, Number(options.concurrency) || 3);
-      const results = await mapWithConcurrency(
-        targetIds,
+      const syncedResults = await mapWithConcurrency(
+        idsToSync,
         concurrency,
         (connId) => syncConnection(connId, { ...options, nowMs }),
       );
+      const results = [...syncedResults, ...preSkipped];
 
       const summary = {
         ok: results.every((r) => r.ok || r.skipped),
@@ -770,16 +852,31 @@ export function createCollectorRunner({
     return syncAllPromise;
   }
 
-  function start({ intervalMs = 60_000, runImmediately = true } = {}) {
+  function start({
+    intervalMs = 60_000,
+    runImmediately = true,
+    respectSchedule = false,
+    tickMs = null,
+    fallbackIntervalMs = intervalMs,
+  } = {}) {
     if (timer) return { running: true, intervalMs };
+    const effectiveTickMs = Math.max(
+      1_000,
+      Number(tickMs ?? (respectSchedule ? Math.min(15_000, intervalMs) : intervalMs)),
+    );
+    const runTick = () =>
+      syncAll(
+        respectSchedule
+          ? { respectSchedule: true, fallbackIntervalMs }
+          : {},
+      ).catch(() => {});
+
     if (runImmediately) {
-      syncAll().catch(() => {});
+      runTick();
     }
-    timer = setInterval(() => {
-      syncAll().catch(() => {});
-    }, intervalMs);
+    timer = setInterval(runTick, effectiveTickMs);
     timer.unref?.();
-    return { running: true, intervalMs };
+    return { running: true, intervalMs, tickMs: effectiveTickMs, respectSchedule };
   }
 
   function stop() {

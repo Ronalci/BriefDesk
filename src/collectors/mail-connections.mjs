@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { normalizeSyncIntervalMs } from '../db/sync-settings.mjs';
 
 const LEASE_MS = 60_000;
 const DRIVERS = { msgraph: 'msgraph', gmail: 'gmail', email: 'imap' };
 const CHANNELS = { msgraph: 'msgraph', gmail: 'gmail', imap: 'email' };
 const DEFAULT_SCOPE = { msgraph: 'Inbox', gmail: 'INBOX', imap: 'INBOX' };
+const ALLOWED_MAIL_PRESETS = new Set(['msgraph', 'gmail', 'imap', 'exmail', 'qqmail', 'aliyun', 'netease']);
 
 export function mailDriver(collectorType) {
   return Object.hasOwn(DRIVERS, collectorType) ? DRIVERS[collectorType] : null;
@@ -21,7 +23,19 @@ export function normalizeMailRegistration(input = {}) {
   }
   const keys = [...new Set(scopes.map((value) => value.trim()))];
   if (driver === 'gmail' && keys.some((key) => !/^[a-z0-9_-]+$/i.test(key))) throw new Error('invalid_mail_scopes');
-  const scope = { provider: driver, [driver === 'gmail' ? 'labelIds' : 'folders']: keys };
+  const syncIntervalMs =
+    input?.syncIntervalMs !== undefined
+      ? normalizeSyncIntervalMs(input.syncIntervalMs, { allowNull: true })
+      : null;
+  const preset = typeof input?.preset === 'string' && ALLOWED_MAIL_PRESETS.has(input.preset.trim())
+    ? input.preset.trim()
+    : null;
+  const scope = {
+    provider: driver,
+    [driver === 'gmail' ? 'labelIds' : 'folders']: keys,
+    ...(preset && driver === 'imap' && preset !== 'imap' ? { mailPreset: preset } : {}),
+    ...(syncIntervalMs !== null ? { syncIntervalMs } : {}),
+  };
   const auth = input.credential || {};
   const string = (value) => typeof value === 'string' ? value.trim() : '';
   let credential;

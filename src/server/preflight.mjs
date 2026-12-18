@@ -261,7 +261,7 @@ export function validateCredentialShape(channel, data) {
   };
 }
 
-async function defaultChannelProbe({ connection, credential }) {
+async function defaultChannelProbe({ connection, credential, request = null }) {
   const data = credential.data || {};
   const isGmail =
     connection.channel === 'gmail' ||
@@ -306,11 +306,14 @@ async function defaultChannelProbe({ connection, credential }) {
     }
   }
 
-  if (connection.channel === 'feishu' && data.appId && data.appSecret && data.baseUrl) {
+  const liveRequested = Boolean(request?.body?.live);
+  if (connection.channel === 'feishu' && data.appId && data.appSecret && (data.baseUrl || liveRequested)) {
     const client = feishuClient({
       appId: data.appId,
       appSecret: data.appSecret,
-      baseUrl: data.baseUrl,
+      ...(data.baseUrl ? { baseUrl: data.baseUrl } : {}),
+      requestTimeoutMs: 5_000,
+      maxRetries: 0,
     });
     const token = await client.getTenantAccessToken({ forceRefresh: true });
     return {
@@ -318,6 +321,37 @@ async function defaultChannelProbe({ connection, credential }) {
       details: {
         mode: 'feishu_token_probe',
         tokenObtained: Boolean(token),
+      },
+    };
+  }
+
+  if (connection.channel === 'wecom' && data.sidecarUrl && liveRequested) {
+    const endpoint = `${String(data.sidecarUrl).replace(/\/+$/, '')}/health`;
+    const headers = {};
+    if (data.sidecarToken) headers.Authorization = `Bearer ${data.sidecarToken}`;
+    const res = await fetch(endpoint, { headers, signal: AbortSignal.timeout(5_000) });
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        statusCode: res.status,
+        error: 'sidecar_unauthorized',
+        message: '企业微信 Sidecar 鉴权失败，请检查 Sidecar Token。',
+        credentialStatus: 'revoked',
+      };
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        statusCode: res.status,
+        error: 'sidecar_unhealthy',
+        message: `企业微信 Sidecar 健康检查返回 HTTP ${res.status}。`,
+      };
+    }
+    return {
+      ok: true,
+      details: {
+        mode: 'wecom_sidecar_health',
+        status: res.status,
       },
     };
   }
@@ -418,7 +452,7 @@ export async function runConnectionProbe({
   try {
     const probeRes = probeFn
       ? await probeFn({ connection: existing, credential, store, request })
-      : await defaultChannelProbe({ connection: existing, credential });
+      : await defaultChannelProbe({ connection: existing, credential, request });
 
     if (probeRes && probeRes.ok === false) {
       const authStatus = classifyAuthFailure(probeRes);

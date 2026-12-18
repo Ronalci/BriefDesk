@@ -461,7 +461,7 @@ test('Feishu personal notifier: approved open_id DM, scope filtering, determinis
 
 test('Web client UI console: static assets, responsive workspace, account menu, drafts, decisions, connections & identity confirmation', async () => {
   // Verify browser ESM module syntax via node --check
-  for (const mod of ['app.mjs', 'state.mjs', 'dom.mjs', 'evidence.mjs', 'relationships.mjs']) {
+  for (const mod of ['app.mjs', 'state.mjs', 'dom.mjs', 'evidence.mjs', 'relationships.mjs', 'sources.mjs']) {
     await execFileAsync('node', ['--check', join(REPO_ROOT, 'src/server/ui', mod)]);
   }
 
@@ -558,7 +558,7 @@ test('Web client UI console: static assets, responsive workspace, account menu, 
       assert.equal(healthRes.json().workspaceMode, 'workspace');
       assert.equal(healthRes.json().sampleData, false);
 
-      for (const modPath of ['/ui/state.mjs', '/ui/dom.mjs', '/ui/evidence.mjs', '/ui/relationships.mjs']) {
+      for (const modPath of ['/ui/state.mjs', '/ui/dom.mjs', '/ui/evidence.mjs', '/ui/relationships.mjs', '/ui/sources.mjs']) {
         const modRes = await app.inject({ method: 'GET', url: modPath });
         assert.equal(modRes.statusCode, 200, `Expected 200 for ${modPath}`);
         assert.match(modRes.headers['content-type'], /javascript/);

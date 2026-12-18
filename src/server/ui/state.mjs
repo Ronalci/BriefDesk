@@ -51,6 +51,24 @@ export const BRIEF_DELIVERY_REASONS = {
   dispatch_failed: '发起投递失败',
 };
 
+export const SYNC_FREQUENCY_OPTIONS = [
+  { value: 60_000, label: '每 1 分钟' },
+  { value: 300_000, label: '每 5 分钟' },
+  { value: 900_000, label: '每 15 分钟' },
+  { value: 1_800_000, label: '每 30 分钟' },
+  { value: 3_600_000, label: '每 1 小时' },
+  { value: 0, label: '仅手动同步' },
+];
+
+export function formatSyncIntervalLabel(ms) {
+  const num = Number(ms);
+  if (!Number.isFinite(num) || num <= 0) return '仅手动同步';
+  if (num < 60_000) return `每 ${Math.round(num / 1000)} 秒`;
+  if (num % 3_600_000 === 0) return `每 ${num / 3_600_000} 小时`;
+  if (num % 60_000 === 0) return `每 ${num / 60_000} 分钟`;
+  return `每 ${Math.round(num / 1000)} 秒`;
+}
+
 export const state = {
   requireAuth: false,
   workspaceMode: 'workspace',
@@ -102,6 +120,13 @@ export const state = {
     loaded: false,
     pendingSuggestionCount: 0,
     tab: 'connections', // connections | identity | notifications
+    sourceFormTab: 'mail', // mail | feishu | wecom
+    syncSettings: {
+      enabled: true,
+      defaultIntervalMs: 300_000,
+      updatedAt: null,
+      presets: SYNC_FREQUENCY_OPTIONS,
+    },
     returnTo: 'brief',
     connections: [],
     suggestions: [],

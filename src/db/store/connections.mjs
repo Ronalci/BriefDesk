@@ -19,6 +19,11 @@ import {
   organizationNameFromScope,
 } from '../../connection-display.mjs';
 import { withImmediateTransaction } from '../schema.mjs';
+import {
+  getSyncSettings as getSyncSettingsFromDb,
+  normalizeSyncIntervalMs,
+  saveSyncSettings as saveSyncSettingsInDb,
+} from '../sync-settings.mjs';
 import { nowIso, safeParseJson } from './shared.mjs';
 
 export function createConnectionsModule({
@@ -682,10 +687,57 @@ export function createConnectionsModule({
     return listConnectionMetadata({ nowMs });
   }
 
+  function getSyncSettings(opts = {}) {
+    return getSyncSettingsFromDb(db, opts);
+  }
+
+  function saveSyncSettings(opts = {}) {
+    return saveSyncSettingsInDb(db, opts);
+  }
+
+  function updateConnectionSchedule({ connectionId, syncIntervalMs, status, nowMs = Date.now() } = {}) {
+    const connId = String(connectionId || '').trim();
+    if (!connId) throw new Error('connection_id_required');
+    const hasInterval = syncIntervalMs !== undefined;
+    const normalizedInterval = hasInterval
+      ? normalizeSyncIntervalMs(syncIntervalMs, { allowNull: true })
+      : undefined;
+    if (status !== undefined && status !== null && !['active', 'paused'].includes(status)) {
+      throw new Error('invalid_connection_status');
+    }
+
+    return withImmediateTransaction(db, () => {
+      const row = db.prepare(`SELECT id, status, scope_json FROM connection WHERE id = ?`).get(connId);
+      if (!row) return null;
+
+      const scope = safeParseJson(row.scope_json) || {};
+      if (hasInterval) {
+        if (normalizedInterval === null) {
+          delete scope.syncIntervalMs;
+        } else {
+          scope.syncIntervalMs = normalizedInterval;
+        }
+        db.prepare(`UPDATE connection SET scope_json = ? WHERE id = ?`).run(
+          JSON.stringify(redactSecrets(scope)),
+          connId,
+        );
+      }
+
+      if (status !== undefined && status !== null) {
+        db.prepare(`UPDATE connection SET status = ? WHERE id = ?`).run(status, connId);
+      }
+
+      return listConnectionMetadata({ connectionId: connId, nowMs })[0] || null;
+    });
+  }
+
   return {
     getSyncCursor,
     setSyncCursor,
     updateConnectionStatus,
+    getSyncSettings,
+    saveSyncSettings,
+    updateConnectionSchedule,
     saveConnectionCredential,
     loadConnectionCredential,
     getCredentialMetadata,

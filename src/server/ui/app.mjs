@@ -23,6 +23,19 @@ import {
   renderPersonDetail as renderPersonDetailModule,
 } from './relationships.mjs';
 import {
+  MAIL_DRIVER_MARKS,
+  MAIL_PRESETS,
+  MAIL_PRESET_LABELS,
+  renderConnectionScheduleBar,
+  renderGlobalSyncScheduleCard,
+  setSourceFormOpen,
+  setSourceFormTab,
+  submitFeishuConnection,
+  submitMailConnection,
+  submitWecomConnection,
+  updateMailFormFields,
+} from './sources.mjs';
+import {
   BRIEF_DELIVERY_LABELS,
   BRIEF_DELIVERY_REASONS,
   CHANNEL_LABELS,
@@ -229,12 +242,12 @@ function updateSyncDisplay() {
 
   const conns = state.governance.connections;
   const coverage = (connection) => connection.mail?.coverageStatus || connection.coverageStatus;
-  const completeCount = conns.filter((c) => coverage(c) === 'complete').length;
   const gapCount = conns.filter((c) => ['gap', 'partial'].includes(coverage(c)) || ['revoked', 'error'].includes(c.status)).length;
+  const healthyCount = conns.length - gapCount;
   $('statusbar-coverage').textContent =
     conns.length === 0
       ? '来源覆盖: 暂未接入来源'
-      : `来源 ${completeCount}/${conns.length} 正常${gapCount > 0 ? ` · ${gapCount} 项待检查` : ''}`;
+      : `来源 ${healthyCount}/${conns.length} 正常${gapCount > 0 ? ` · ${gapCount} 项待检查` : ''}`;
 
   const sugCount = state.governance.loaded
     ? (state.governance.suggestions || []).length
@@ -973,6 +986,9 @@ async function refreshGovernanceData({ full = true } = {}) {
     }
     const [connRes, , sugRes, notifRes] = await Promise.all(requests);
     state.governance.connections = connRes.connections || [];
+    if (connRes.syncSettings) {
+      state.governance.syncSettings = connRes.syncSettings;
+    }
     state.connectionCount = state.governance.connections.length;
     if (full) {
       state.governance.suggestions = sugRes?.suggestions || [];
@@ -1013,12 +1029,6 @@ function openGovernancePage(tab = 'connections', triggerEl = null, { pushHistory
   });
 }
 
-const MAIL_DRIVERS = {
-  msgraph: { label: 'Microsoft 365 / Outlook', scope: '文件夹 ID', example: 'Inbox, SentItems' },
-  gmail: { label: 'Gmail / Google Workspace', scope: '标签 ID', example: 'INBOX, SENT' },
-  imap: { label: '通用 IMAP', scope: '文件夹路径', example: 'INBOX, Sent' },
-};
-const MAIL_DRIVER_MARKS = { msgraph: 'M365', gmail: 'G', imap: 'IMAP' };
 const MAIL_STATUS = {
   syncing: '同步中', synced: '已同步', pending: '待首次同步', paused: '已暂停',
   revoked: '已撤权', attention: '需检查', credential_missing: '待配置凭证', disabled: '邮件同步未启用',
@@ -1035,66 +1045,9 @@ const MAIL_ISSUES = {
   history_gap: '历史游标失效，回补范围可能有限', messages_unavailable: '部分邮件无法读取',
   unparsed_attachments: '部分附件未解析',
 };
-const MAIL_FORM_ERRORS = {
-  invalid_mail_name: '请填写连接名称。',
-  invalid_mail_scopes: '请输入有效的文件夹或标签，最多 20 个。',
-  invalid_imap_credentials: '请核对服务器、TLS 端口、邮箱账号和应用密码。',
-  invalid_mail_oauth_credentials: '请输入可用的访问令牌，或填写刷新令牌和应用凭证。',
-  invalid_msgraph_tenant: '请填写有效的 Microsoft 租户 ID。',
-};
 
-function setMailForm(open) {
-  const panel = $('mail-connection-form-panel');
-  const form = $('mail-connection-form');
-  panel.hidden = !open;
-  $('governance-body').hidden = open;
-  form.reset();
-  $('mail-form-error').hidden = true;
-  updateMailFormFields();
-  if (open) $('mail-driver').focus();
-}
-
-function updateMailFormFields() {
-  const driver = $('mail-driver').value;
-  const config = MAIL_DRIVERS[driver];
-  for (const [id, enabled] of [['mail-oauth-fields', driver !== 'imap'], ['mail-imap-fields', driver === 'imap']]) {
-    $(id).disabled = !enabled;
-    $(id).hidden = !enabled;
-  }
-  $('mail-tenant-label').hidden = driver !== 'msgraph';
-  $('mail-scope-label').textContent = config.scope;
-  $('mail-scopes').placeholder = config.example;
-  $('mail-scope-hint').textContent = '用逗号分隔，留空时使用默认收件箱。';
-}
-
-async function submitMailConnection(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const data = Object.fromEntries(new FormData(form));
-  const { driver, displayName } = data;
-  const scopes = String(data.scopes || '').split(/[,，]/u).map((value) => value.trim()).filter(Boolean);
-  const credential = driver === 'imap'
-    ? { host: data.host, port: data.port, user: data.user, pass: data.pass }
-    : { accessToken: data.accessToken, refreshToken: data.refreshToken, clientId: data.clientId,
-      clientSecret: data.clientSecret, tenantId: driver === 'msgraph' ? data.tenantId : undefined };
-  $('mail-form-error').hidden = true;
-  $('mail-form-submit').disabled = true;
-  try {
-    await apiFetch('/api/v1/mail-connections', {
-      method: 'POST', body: JSON.stringify({ driver, displayName, ...(scopes.length ? { scopes } : {}), credential }),
-    });
-    setMailForm(false);
-    showToast('邮箱连接已保存，可以开始同步。');
-    await refreshGovernanceData();
-  } catch (err) {
-    if (err.status === 401) setMailForm(false);
-    else {
-      $('mail-form-error').textContent = MAIL_FORM_ERRORS[err.payload?.error] || '邮箱连接未能保存，请检查配置后再试。';
-      $('mail-form-error').hidden = false;
-    }
-  } finally {
-    $('mail-form-submit').disabled = false;
-  }
+function setMailForm(open, tab = 'mail') {
+  setSourceFormOpen(open, tab);
 }
 
 async function syncSource(conn, button) {
@@ -1159,7 +1112,7 @@ function renderMailConnection(conn) {
         el('span', { class: 'source-mark', 'aria-hidden': 'true', text: MAIL_DRIVER_MARKS[mail.driver] }),
         el('div', { class: 'source-title' },
           el('h4', { text: conn.sourceLabel || conn.displayName }),
-          el('p', { text: MAIL_DRIVERS[mail.driver].label }),
+          el('p', { text: MAIL_PRESET_LABELS[conn.scope?.mailPreset] || MAIL_PRESETS[mail.driver]?.label || mail.driver }),
         ),
       ),
       el('span', { class: `status-badge ${health.tone}`, text: health.label }),
@@ -1193,6 +1146,7 @@ function renderMailConnection(conn) {
         );
       })),
     ),
+    renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceData }),
     el('div', { class: 'source-card-footer' },
       el('span', { class: 'source-timestamp', text: sourceTimestamp }),
       el('div', { class: 'source-actions' },
@@ -1272,26 +1226,35 @@ function renderGovernanceBody() {
         }, el('span', { text: state.syncStatus === 'syncing' ? '同步中…' : '同步全部' })) : null,
       ),
     ));
+    body.appendChild(renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }));
     body.appendChild(el('div', { class: 'source-section-head' },
       el('div', {},
         el('h3', { text: '邮箱' }),
-        el('p', { text: '查看每个邮箱的同步范围与待处理缺口' }),
+        el('p', { text: '支持 Microsoft 365、Gmail、腾讯企业邮箱及通用 IMAP' }),
       ),
-      el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true) }),
+      el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true, 'mail') }),
     ));
     for (const conn of mailConnections) body.appendChild(renderMailConnection(conn));
     if (mailConnections.length === 0) {
       body.appendChild(el('div', { class: 'source-empty' },
         el('strong', { text: '还没有邮箱连接' }),
-        el('p', { text: '连接 Microsoft 365、Gmail 或 IMAP 后，邮件会进入待处理简报。' }),
+        el('p', { text: '连接 Microsoft 365、Gmail、腾讯企业邮箱或通用 IMAP 后，邮件会进入待处理简报。' }),
       ));
     }
-    if (otherConnections.length) {
-      body.appendChild(el('div', { class: 'source-section-head' },
-        el('div', {},
-          el('h3', { text: '其他来源' }),
-          el('p', { text: '群聊、公开信源和企业连接的同步状态' }),
-        ),
+    body.appendChild(el('div', { class: 'source-section-head' },
+      el('div', {},
+        el('h3', { text: '飞书、企微及其他来源' }),
+        el('p', { text: '连接飞书项目群、企业微信会话存档或查看公开信源同步状态' }),
+      ),
+      el('div', { class: 'source-section-actions' },
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'feishu-add-btn', text: '连接飞书', onClick: () => setMailForm(true, 'feishu') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企业微信', onClick: () => setMailForm(true, 'wecom') }),
+      ),
+    ));
+    if (otherConnections.length === 0) {
+      body.appendChild(el('div', { class: 'source-empty' },
+        el('strong', { text: '还没有飞书或企业微信连接' }),
+        el('p', { text: '点击右上角「连接飞书」或「连接企业微信」即可直接配置跨渠道群聊同步。' }),
       ));
     }
     for (const conn of otherConnections) {
@@ -1299,6 +1262,16 @@ function renderGovernanceBody() {
       const isRevoked = conn.status === 'revoked';
       const channelLabel = CHANNEL_LABELS[conn.channel] || conn.channel;
       const scopes = conn.cursors || [];
+      const configuredScopeCount = Array.isArray(conn.scope?.chatIds)
+        ? conn.scope.chatIds.length
+        : Array.isArray(conn.scope?.approvedRooms)
+          ? conn.scope.approvedRooms.length
+          : 0;
+      const scopeSummaryText = scopes.length > 0
+        ? `${channelLabel} · ${scopes.length} 个同步范围`
+        : configuredScopeCount > 0
+          ? `${channelLabel} · 已配置 ${configuredScopeCount} 个群（待首次同步）`
+          : `${channelLabel} · 待首次同步`;
       const incompleteScopes = scopes.filter((scope) => scope.coverageStatus !== 'complete');
       body.appendChild(
         el('article', { class: `source-card source-card-compact${isRevoked || ['gap', 'partial'].includes(conn.coverageStatus) ? ' has-attention' : ''}` },
@@ -1307,7 +1280,7 @@ function renderGovernanceBody() {
               el('span', { class: 'source-mark', 'aria-hidden': 'true', text: channelLabel.slice(0, 1) }),
               el('div', { class: 'source-title' },
                 el('h4', { text: conn.sourceLabel || conn.displayName }),
-                el('p', { text: `${channelLabel} · ${scopes.length} 个同步范围` }),
+                el('p', { text: scopeSummaryText }),
               ),
             ),
             el('span', {
@@ -1327,6 +1300,7 @@ function renderGovernanceBody() {
                 title: incompleteScopes.map((scope) => scope.scopeKey).join(', '),
               })
             : null,
+          renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceData }),
           el('div', { class: 'source-card-footer' },
             el('span', { class: 'source-timestamp', text: `${channelLabel}连接` }),
             el('div', { class: 'source-actions' },
@@ -1340,7 +1314,9 @@ function renderGovernanceBody() {
                     method: 'POST',
                     body: JSON.stringify({}),
                   });
-                  showToast(`探测完成 (${conn.sourceLabel || conn.displayName}): ${res.connectionStatus}`);
+                  const probeLabels = { active: '连接正常', paused: '已暂停', revoked: '授权已失效', error: '连接异常' };
+                  const statusText = probeLabels[res.connectionStatus] || res.connectionStatus || '已完成';
+                  showToast(`检查完成（${conn.sourceLabel || conn.displayName}）：${statusText}`);
                 } catch (err) {
                   showToast(`探测结果: ${err.message}`, { error: true });
                 }
@@ -1720,11 +1696,12 @@ function bindEvents() {
   });
   $('brief-retry-btn').addEventListener('click', () => loadBrief());
   $('brief-run-link').addEventListener('click', (event) => openGovernancePage('notifications', event.currentTarget));
-  const openFirstConnection = () => {
+  const openFirstConnection = (tab = 'mail') => {
     openGovernancePage('connections', $('onboarding-connect-btn'));
-    setMailForm(true);
+    setMailForm(true, tab);
   };
-  $('onboarding-connect-btn').addEventListener('click', openFirstConnection);
+  $('onboarding-connect-btn').addEventListener('click', () => openFirstConnection('mail'));
+  $('onboarding-connect-im-btn')?.addEventListener('click', () => openFirstConnection('feishu'));
 
   // Mobile contact step back
   $('contact-mobile-back').addEventListener('click', () => {
@@ -1780,11 +1757,24 @@ function bindEvents() {
   mobileAccountBtn.addEventListener('click', () => toggleAccountMenu(mobileAccountBtn));
 
   // Account workspace events
+  document.querySelectorAll('[data-source-form-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setSourceFormTab(btn.dataset.sourceFormTab);
+    });
+  });
   $('mail-driver').addEventListener('change', () => {
     $('mail-connection-form').querySelectorAll('[data-mail-secret]').forEach((field) => { field.value = ''; });
     updateMailFormFields();
   });
-  $('mail-connection-form').addEventListener('submit', submitMailConnection);
+  $('mail-connection-form').addEventListener('submit', (event) =>
+    submitMailConnection(event, { apiFetch, refreshGovernanceData }),
+  );
+  $('feishu-connection-form')?.addEventListener('submit', (event) =>
+    submitFeishuConnection(event, { apiFetch, refreshGovernanceData }),
+  );
+  $('wecom-connection-form')?.addEventListener('submit', (event) =>
+    submitWecomConnection(event, { apiFetch, refreshGovernanceData }),
+  );
   $('mail-form-cancel').addEventListener('click', () => {
     setMailForm(false);
     $('mail-add-btn')?.focus();

@@ -214,6 +214,116 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /api/v1/source-connections:
+    post:
+      tags: [Connections & Sync]
+      operationId: createSourceConnection
+      summary: Create a Feishu or WeCom MsgAudit source connection with encrypted credentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, displayName, credential]
+              properties:
+                kind: { type: string, enum: [feishu, wecom] }
+                displayName: { type: string, maxLength: 120 }
+                organizationName: { type: string, maxLength: 120 }
+                chatIds:
+                  description: Feishu group chat IDs (array or comma/newline-separated string)
+                  oneOf:
+                    - type: string
+                    - type: array
+                      items: { type: string }
+                lookbackDays: { type: integer, minimum: 1, maximum: 90, default: 7 }
+                approvedRooms:
+                  description: WeCom approved room IDs (array or comma/newline-separated string)
+                  oneOf:
+                    - type: string
+                    - type: array
+                      items: { type: string }
+                syncIntervalMs:
+                  type: [integer, 'null']
+                  description: Optional per-connection sync interval in milliseconds (0 = manual only, null = inherit global default).
+                credential:
+                  type: object
+                  properties:
+                    appId: { type: string }
+                    appSecret: { type: string, writeOnly: true }
+                    baseUrl: { type: string }
+                    corpId: { type: string }
+                    sidecarUrl: { type: string }
+                    sidecarToken: { type: string, writeOnly: true }
+                    corpSecret: { type: string, writeOnly: true }
+      responses:
+        '201':
+          description: Source connection created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/sync/settings:
+    get:
+      tags: [Connections & Sync]
+      operationId: getSyncSettings
+      summary: Read global background auto-sync settings
+      responses:
+        '200':
+          description: Current global sync policy and supported interval presets
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [Connections & Sync]
+      operationId: updateSyncSettings
+      summary: Update global background auto-sync enabled flag and default interval
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                defaultIntervalMs: { type: integer, description: 0 for manual only, or 10000..86400000 ms }
+      responses:
+        '200':
+          description: Updated global sync policy and refreshed connections list
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/connections/{id}/schedule:
+    patch:
+      tags: [Connections & Sync]
+      operationId: updateConnectionSchedule
+      summary: Update per-connection sync interval or pause/resume state
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                syncIntervalMs: { type: [integer, 'null'], description: null = inherit global default, 0 = manual only, or 10000..86400000 ms }
+                status: { type: string, enum: [active, paused] }
+      responses:
+        '200':
+          description: Updated connection with recomputed syncSchedule
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/v1/mail-connections:
     post:
       tags: [Connections & Sync]
@@ -228,7 +338,11 @@ paths:
               required: [driver, displayName, credential]
               properties:
                 driver: { type: string, enum: [msgraph, gmail, imap] }
+                preset: { type: string, enum: [msgraph, gmail, imap, exmail, qqmail, aliyun, netease], description: Optional preset hint for Chinese enterprise IMAP providers such as Tencent Exmail. }
                 displayName: { type: string, maxLength: 120 }
+                syncIntervalMs:
+                  type: [integer, 'null']
+                  description: Optional per-connection sync interval in milliseconds (0 = manual only, null = inherit global default, 10000..86400000 = custom).
                 scopes:
                   type: array
                   description: Folder IDs, IMAP folder paths, or Gmail label IDs. Defaults to the inbox.

@@ -193,6 +193,7 @@
             <p>同步后的邮件和群聊会整理成每日简报。</p>
             <div class="onboarding-actions">
               <button type="button" class="btn-primary" id="onboarding-connect-btn">添加第一个邮箱</button>
+              <button type="button" class="btn-secondary" id="onboarding-connect-im-btn">连接飞书 / 企微</button>
               <a class="btn-ghost" id="sample-mode-option" href="http://127.0.0.1:3457/" target="_blank" rel="noopener noreferrer" hidden>查看样例</a>
             </div>
           </section>
@@ -285,23 +286,44 @@
           </div>
 
           <div class="mail-connection-form-panel" id="mail-connection-form-panel" hidden>
-            <form id="mail-connection-form" autocomplete="off">
-              <div class="mail-form-heading">
-                <div>
-                  <h3>添加邮箱</h3>
-                  <p>凭证只会加密保存在当前实例。</p>
-                </div>
-                <button type="button" class="btn-ghost btn-sm" id="mail-form-cancel">取消</button>
+            <div class="mail-form-heading">
+              <div>
+                <h3 id="source-form-title">添加邮箱</h3>
+                <p>所有凭证均采用 AES-256-GCM 加密保存在当前私有实例本地。</p>
               </div>
+              <button type="button" class="btn-ghost btn-sm" id="mail-form-cancel">取消</button>
+            </div>
+            <div class="source-form-tabs" role="tablist" aria-label="选择要接入的来源类型">
+              <button type="button" role="tab" data-source-form-tab="mail" aria-selected="true" class="active">邮箱（含腾讯企业邮）</button>
+              <button type="button" role="tab" data-source-form-tab="feishu" aria-selected="false">飞书群聊</button>
+              <button type="button" role="tab" data-source-form-tab="wecom" aria-selected="false">企业微信</button>
+            </div>
+
+            <form id="mail-connection-form" autocomplete="off">
               <div class="mail-form-grid">
                 <label>邮箱服务
                   <select name="driver" id="mail-driver">
                     <option value="msgraph">Microsoft 365 / Outlook</option>
                     <option value="gmail">Gmail / Google Workspace</option>
+                    <option value="exmail">腾讯企业邮箱（IMAP 快捷预设）</option>
+                    <option value="qqmail">QQ 邮箱（IMAP 快捷预设）</option>
+                    <option value="aliyun">阿里企业邮箱（IMAP 快捷预设）</option>
+                    <option value="netease">网易企业邮箱（IMAP 快捷预设）</option>
                     <option value="imap">通用 IMAP</option>
                   </select>
                 </label>
-                <label>连接名称 <input name="displayName" required maxlength="120" placeholder="例如 工作邮箱"></label>
+                <label>连接名称 <input name="displayName" required maxlength="120" placeholder="例如 腾讯企业工作邮箱"></label>
+                <label>自动同步频率
+                  <select name="syncIntervalMs" id="mail-sync-interval">
+                    <option value="inherit">跟随全局默认</option>
+                    <option value="60000">每 1 分钟</option>
+                    <option value="300000">每 5 分钟</option>
+                    <option value="900000">每 15 分钟</option>
+                    <option value="1800000">每 30 分钟</option>
+                    <option value="3600000">每 1 小时</option>
+                    <option value="0">仅手动同步</option>
+                  </select>
+                </label>
                 <label class="mail-form-wide"><span id="mail-scope-label">文件夹 ID</span>
                   <input name="scopes" id="mail-scopes" aria-describedby="mail-scope-hint">
                 </label>
@@ -319,17 +341,76 @@
                 </div>
               </fieldset>
               <fieldset id="mail-imap-fields" hidden disabled>
-                <legend>IMAP 凭证</legend>
+                <legend>IMAP 凭证（只读 EXAMINE，不修改未读状态）</legend>
                 <div class="mail-form-grid">
-                  <label>IMAP 服务器 <input name="host" placeholder="imap.example.com" required></label>
+                  <label>IMAP 服务器 <input name="host" placeholder="imap.exmail.qq.com" required></label>
                   <label>TLS 端口 <input name="port" type="number" value="993" min="1" max="65535" required></label>
-                  <label>邮箱账号 <input name="user" required></label>
-                  <label>应用密码 / 授权码 <input name="pass" type="password" data-mail-secret autocomplete="new-password" required></label>
+                  <label>邮箱账号 <input name="user" placeholder="name@company.com" required></label>
+                  <label>客户端专用密码 / 授权码 <input name="pass" type="password" data-mail-secret autocomplete="new-password" required></label>
                 </div>
               </fieldset>
               <p class="gov-meta" id="mail-form-error" role="alert" hidden></p>
               <div class="gov-actions">
                 <button type="submit" class="btn-primary btn-sm" id="mail-form-submit">保存连接</button>
+              </div>
+            </form>
+
+            <form id="feishu-connection-form" autocomplete="off" hidden>
+              <p class="gov-meta source-form-guide">在飞书开放平台创建企业自建应用，开通只读权限（<code>im:message.group_msg</code>、<code>im:chat:readonly</code>、<code>contact:user.base:readonly</code>），并将机器人加入需要同步的项目群。</p>
+              <div class="mail-form-grid">
+                <label>连接名称 <input id="feishu-display-name" name="displayName" required maxlength="120" placeholder="例如 飞书项目群"></label>
+                <label>企业 / 团队名称（可选） <input name="organizationName" maxlength="120" placeholder="例如 示例科技"></label>
+                <label>飞书 App ID <input name="appId" required maxlength="128" placeholder="cli_xxxxxxxxxxxxxxxx"></label>
+                <label>飞书 App Secret <input name="appSecret" type="password" required maxlength="256" autocomplete="new-password"></label>
+                <label>首次回溯天数 <input name="lookbackDays" type="number" value="7" min="1" max="90"></label>
+                <label>自动同步频率
+                  <select name="syncIntervalMs">
+                    <option value="inherit">跟随全局默认</option>
+                    <option value="60000">每 1 分钟</option>
+                    <option value="300000">每 5 分钟</option>
+                    <option value="900000">每 15 分钟</option>
+                    <option value="1800000">每 30 分钟</option>
+                    <option value="3600000">每 1 小时</option>
+                    <option value="0">仅手动同步</option>
+                  </select>
+                </label>
+                <label class="mail-form-wide">要同步的群 Chat ID（多个用逗号或换行分隔，可选）
+                  <input name="chatIds" placeholder="oc_xxxxxxxxxxxxxxxx, oc_yyyyyyyyyyyyyyyy">
+                </label>
+              </div>
+              <p class="gov-meta" id="feishu-form-error" role="alert" hidden></p>
+              <div class="gov-actions">
+                <button type="submit" class="btn-primary btn-sm" id="feishu-form-submit">保存飞书连接</button>
+              </div>
+            </form>
+
+            <form id="wecom-connection-form" autocomplete="off" hidden>
+              <p class="gov-meta source-form-guide">企业微信消息同步需在企微后台开通「会话内容存档」并部署 Linux x86-64 配套 Sidecar（<code>sidecars/wecom-msgaudit</code>）。</p>
+              <div class="mail-form-grid">
+                <label>连接名称 <input id="wecom-display-name" name="displayName" required maxlength="120" placeholder="例如 企业微信外部群"></label>
+                <label>企业名称（可选） <input name="organizationName" maxlength="120" placeholder="例如 示例科技"></label>
+                <label>企业 Corp ID <input name="corpId" required maxlength="128" placeholder="wwxxxxxxxxxxxxxxxx"></label>
+                <label>Sidecar 服务地址 <input name="sidecarUrl" required maxlength="512" placeholder="http://wecom-sidecar:3460"></label>
+                <label>Sidecar 访问令牌 <input name="sidecarToken" type="password" required maxlength="512" autocomplete="new-password"></label>
+                <label>外部联系人 Secret（可选） <input name="corpSecret" type="password" maxlength="256" autocomplete="new-password" placeholder="用于读取客户备注名与公司"></label>
+                <label>自动同步频率
+                  <select name="syncIntervalMs">
+                    <option value="inherit">跟随全局默认</option>
+                    <option value="60000">每 1 分钟</option>
+                    <option value="300000">每 5 分钟</option>
+                    <option value="900000">每 15 分钟</option>
+                    <option value="1800000">每 30 分钟</option>
+                    <option value="3600000">每 1 小时</option>
+                    <option value="0">仅手动同步</option>
+                  </select>
+                </label>
+                <label class="mail-form-wide">允许同步的群 Room ID（多个用逗号分隔，留空表示同步全部已存档范围）
+                  <input name="approvedRooms" placeholder="wr_xxxxxxxxxxxxxxxx">
+                </label>
+              </div>
+              <p class="gov-meta" id="wecom-form-error" role="alert" hidden></p>
+              <div class="gov-actions">
+                <button type="submit" class="btn-primary btn-sm" id="wecom-form-submit">保存企微连接</button>
               </div>
             </form>
           </div>

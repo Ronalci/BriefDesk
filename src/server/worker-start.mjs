@@ -91,9 +91,11 @@ export function startWorkerDaemon() {
   const runner = createCollectorRunner({
     store,
     onSyncAll(summary) {
-      console.log(
-        `[collector] syncAll total=${summary.total} ok=${summary.succeeded} failed=${summary.failed} created=${summary.createdCount}`,
-      );
+      if (summary.succeeded > 0 || summary.failed > 0 || summary.createdCount > 0) {
+        console.log(
+          `[collector] syncAll total=${summary.total} ok=${summary.succeeded} failed=${summary.failed} skipped=${summary.skipped} created=${summary.createdCount}`,
+        );
+      }
     },
   });
 
@@ -193,7 +195,13 @@ export function startWorkerDaemon() {
     void shutdown('SIGTERM');
   });
 
-  runner.start({ intervalMs: syncIntervalMs, runImmediately: true });
+  runner.start({
+    intervalMs: syncIntervalMs,
+    fallbackIntervalMs: syncIntervalMs,
+    respectSchedule: true,
+    tickMs: Math.min(15_000, syncIntervalMs),
+    runImmediately: true,
+  });
   console.log(
     `BriefDesk Worker/Collector 已启动 (workerId=${workerId}, provider=${provider.name}, syncIntervalMs=${syncIntervalMs}, scheduler=${schedulerActive ? `on(${schedulerIntervalMs}ms)` : 'off'})`,
   );

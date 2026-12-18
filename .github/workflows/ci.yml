@@ -84,6 +84,8 @@ jobs:
           docker compose -p briefdesk-ci -f deploy/docker/docker-compose.yml up --no-build --wait --wait-timeout 90
           curl -fsS http://127.0.0.1:3456/api/v1/health
           curl -fsS http://127.0.0.1:3456/ui/app.mjs > /dev/null
+          curl -fsS http://127.0.0.1:3456/ui/sources.mjs > /dev/null
+          curl -fsS http://127.0.0.1:3456/ui/evidence.mjs > /dev/null
 
       - name: Collect container logs on failure
         if: failure()

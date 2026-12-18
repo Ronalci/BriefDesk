@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { resolveCollectorType } from '../../collectors/runner.mjs';
 import { describeMailConnection, mailDriver, normalizeMailRegistration } from '../../collectors/mail-connections.mjs';
+import { normalizeFeishuRegistration, normalizeWecomRegistration } from '../../collectors/source-connections.mjs';
 import { hasSensitiveData, redactSecrets } from '../../db/credentials.mjs';
+import { normalizeSyncIntervalMs, resolveConnectionSyncSchedule } from '../../db/sync-settings.mjs';
 import { getLocalTimeParts } from '../../notify/scheduler.mjs';
 import { runConnectionProbe, runModelPreflight } from '../preflight.mjs';
 
@@ -130,12 +132,64 @@ export function registerConnectionRoutes(app, {
   });
 
   // ── Connections & Sync Coverage Status ────────────────────────────────────
-  function presentConnection(conn) {
+  function presentConnection(conn, syncSettings = null) {
     if (!conn) return null;
+    const settings = syncSettings || store.getSyncSettings();
     const driver = mailDriver(resolveCollectorType(conn, null, { kind: conn.credentialKind }));
     const mail = describeMailConnection(store, conn, driver);
-    return redactSecrets(mail ? { ...conn, mail } : conn);
+    const syncSchedule = resolveConnectionSyncSchedule(conn, settings);
+    return redactSecrets({ ...conn, ...(mail ? { mail } : {}), syncSchedule });
   }
+
+  app.get('/api/v1/sync/settings', async () => {
+    return {
+      ok: true,
+      settings: store.getSyncSettings(),
+    };
+  });
+
+  app.put('/api/v1/sync/settings', async (request, reply) => {
+    const body = request.body || {};
+    try {
+      const settings = store.saveSyncSettings({
+        ...(Object.hasOwn(body, 'enabled') ? { enabled: Boolean(body.enabled) } : {}),
+        ...(Object.hasOwn(body, 'defaultIntervalMs') ? { defaultIntervalMs: body.defaultIntervalMs } : {}),
+      });
+      return reply.code(200).send({
+        ok: true,
+        settings,
+        connections: store.listConnections().map((conn) => presentConnection(conn, settings)),
+      });
+    } catch (error) {
+      return reply.code(400).send({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.patch('/api/v1/connections/:id/schedule', async (request, reply) => {
+    const body = request.body || {};
+    try {
+      const updated = store.updateConnectionSchedule({
+        connectionId: request.params.id,
+        ...(Object.hasOwn(body, 'syncIntervalMs') ? { syncIntervalMs: body.syncIntervalMs } : {}),
+        ...(Object.hasOwn(body, 'status') ? { status: body.status } : {}),
+      });
+      if (!updated) {
+        return reply.code(404).send({ ok: false, error: 'connection_not_found' });
+      }
+      return reply.code(200).send({
+        ok: true,
+        connection: presentConnection(updated),
+      });
+    } catch (error) {
+      return reply.code(400).send({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
 
   app.post('/api/v1/mail-connections', async (request, reply) => {
     let entry;
@@ -148,10 +202,31 @@ export function registerConnectionRoutes(app, {
     return reply.code(201).send({ ok: true, connection: presentConnection(conn) });
   });
 
+  app.post('/api/v1/source-connections', async (request, reply) => {
+    const body = request.body || {};
+    const kind = typeof body.kind === 'string' ? body.kind.trim().toLowerCase() : typeof body.channel === 'string' ? body.channel.trim().toLowerCase() : '';
+    let entry;
+    try {
+      if (kind === 'feishu') {
+        entry = normalizeFeishuRegistration(body);
+      } else if (kind === 'wecom') {
+        entry = normalizeWecomRegistration(body);
+      } else {
+        return reply.code(400).send({ ok: false, error: 'invalid_source_kind' });
+      }
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+    const conn = store.upsertConnectionConfig({ id: `conn_${kind}_${randomUUID().slice(0, 10)}`, ...entry });
+    return reply.code(201).send({ ok: true, connection: presentConnection(conn) });
+  });
+
   app.get('/api/v1/connections', async () => {
+    const settings = store.getSyncSettings();
     return {
       ok: true,
-      connections: store.listConnections().map(presentConnection),
+      syncSettings: settings,
+      connections: store.listConnections().map((conn) => presentConnection(conn, settings)),
     };
   });
 
@@ -193,9 +268,19 @@ export function registerConnectionRoutes(app, {
       'provider',
       'calendar',
       'organizationName',
+      'syncIntervalMs',
     ]) {
       if (body[scopeField] !== undefined && baseScope[scopeField] === undefined) {
         baseScope[scopeField] = body[scopeField];
+      }
+    }
+    if (baseScope.syncIntervalMs !== undefined) {
+      try {
+        const normalizedInterval = normalizeSyncIntervalMs(baseScope.syncIntervalMs, { allowNull: true });
+        if (normalizedInterval === null) delete baseScope.syncIntervalMs;
+        else baseScope.syncIntervalMs = normalizedInterval;
+      } catch (error) {
+        return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
       }
     }
     if (baseScope.organizationName !== undefined) {
@@ -280,10 +365,12 @@ export function registerConnectionRoutes(app, {
       return reply.code(503).send({ ok: false, error: 'collector_runner_not_configured' });
     }
     const summary = await resolvedRunner.syncAll(request.body || {});
+    const settings = store.getSyncSettings();
     return reply.code(200).send(
       redactSecrets({
         ...summary,
-        connections: store.listConnections().map(presentConnection),
+        syncSettings: settings,
+        connections: store.listConnections().map((conn) => presentConnection(conn, settings)),
       }),
     );
   });
