@@ -206,10 +206,14 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
     item.project_name || candidate.project,
     item.companyName,
   ].filter(Boolean).join(' · ');
-  const attentionReason = candidate.attentionReason ||
+  const reviewNoteSet = new Set(reviewNotes);
+  const rawAttentionReason = candidate.attentionReason ||
     candidate.conflictNotes?.[0] ||
     candidate.unknowns?.[0] ||
     (candidate.riskTriggers || []).map((trigger) => riskLabels[trigger] || trigger).join('；');
+  const attentionReason = rawAttentionReason && !reviewNoteSet.has(rawAttentionReason)
+    ? rawAttentionReason
+    : '';
   const context = [
     ['对象', objectLabel],
     ['原因', attentionReason],

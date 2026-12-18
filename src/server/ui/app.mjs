@@ -236,7 +236,9 @@ function updateSyncDisplay() {
       ? '来源覆盖: 暂未接入来源'
       : `来源 ${completeCount}/${conns.length} 正常${gapCount > 0 ? ` · ${gapCount} 项待检查` : ''}`;
 
-  const sugCount = (state.governance.suggestions || []).length;
+  const sugCount = state.governance.loaded
+    ? (state.governance.suggestions || []).length
+    : (state.governance.pendingSuggestionCount ?? 0);
   const alertCount = sugCount + gapCount;
   const accountBadge = $('account-alert-count');
   accountBadge.textContent = String(alertCount);
@@ -823,6 +825,9 @@ async function saveDraftToServer() {
     });
     item.draft = res.draft;
     state.evidence.draftDirtyByItem.delete(item.id);
+    for (const draftLabel of document.querySelectorAll('.watch-source-draft span')) {
+      draftLabel.textContent = item.draft?.content ? '编辑回复草稿' : 'AI 生成回复';
+    }
     $('draft-sync-hint').textContent = `已保存：${formatLocalTime(res.draft.updatedAt)}`;
     $('draft-status-text').textContent = '草稿已保存到私有实例';
     showToast('草稿已保存');
@@ -863,6 +868,37 @@ function renderBriefRunEntry() {
   }
 }
 
+const SCOPE_KEY_LABELS = {
+  external_chats: '外部群聊',
+  project_groups: '项目群聊',
+  public_feeds: '公开信源',
+  INBOX: '收件箱',
+  Inbox: '收件箱',
+  Sent: '已发送',
+  SentItems: '已发送',
+  SENT: '已发送',
+};
+
+function formatScopeKeyLabel(scopeKey) {
+  const raw = String(scopeKey || '').trim();
+  return SCOPE_KEY_LABELS[raw] || raw;
+}
+
+function formatBriefRuleLabel(ruleId) {
+  const raw = String(ruleId || '').trim();
+  if (!raw) return '定时简报';
+  if (/morning|daily/i.test(raw)) return '每日早报';
+  if (/evening|wrap/i.test(raw)) return '每日晚报';
+  if (/weekly/i.test(raw)) return '每周简报';
+  return /^nrule_/i.test(raw) ? '定时简报' : raw;
+}
+
+function formatGapReason(reason) {
+  return String(reason || '')
+    .replace(/\s*\((?:partial|gap|pending|revoked|error)\)/gi, '')
+    .trim();
+}
+
 function renderDailyBriefRuns(body) {
   const frag = document.createDocumentFragment();
   frag.appendChild(el('h3', { class: 'gov-section-title', text: '定时简报记录' }));
@@ -878,7 +914,7 @@ function renderDailyBriefRuns(body) {
     const gaps = run.coverage?.gaps || [];
     frag.appendChild(el('div', { class: 'gov-card brief-run-card' },
       el('div', { class: 'gov-card-head' },
-        el('h4', { text: run.dateKey + ' · ' + run.ruleId }),
+        el('h4', { text: `${run.dateKey} · ${formatBriefRuleLabel(run.ruleId)}`, title: run.ruleId || undefined }),
         run.timezone ? el('span', { class: 'gov-meta', text: run.timezone }) : null,
       ),
       el('ol', { class: 'brief-run-steps' },
@@ -892,7 +928,7 @@ function renderDailyBriefRuns(body) {
               const connection = connectionById.get(gap.connectionId);
               return el('li', { text: [
                 connection?.sourceLabel || connection?.displayName || CHANNEL_LABELS[gap.channel] || '来源',
-                gap.reason,
+                formatGapReason(gap.reason),
                 gap.lastSyncedAt ? '上次同步 ' + formatLocalTime(gap.lastSyncedAt) : null,
               ].filter(Boolean).join(' · ') });
             }),
@@ -940,6 +976,7 @@ async function refreshGovernanceData({ full = true } = {}) {
     state.connectionCount = state.governance.connections.length;
     if (full) {
       state.governance.suggestions = sugRes?.suggestions || [];
+      state.governance.pendingSuggestionCount = state.governance.suggestions.length;
       state.governance.notifications = notifRes?.notifications || [];
       state.governance.loaded = true;
     }
@@ -1105,6 +1142,17 @@ function renderMailConnection(conn) {
         ? `上次尝试 ${formatLocalTime(mail.lastAttemptAt)} · 尚无成功记录`
         : '尚未同步';
 
+  const attentionSummaries = [];
+  for (const scope of mail.scopes) {
+    const scopeName = formatScopeKeyLabel(scope.key);
+    for (const issue of scope.issues || []) {
+      const text = issue === 'unparsed_attachments'
+        ? `${scopeName}有 ${scope.unparsedMessages || 1} 封邮件附件未解析`
+        : MAIL_ISSUES[issue] ? `${scopeName}：${MAIL_ISSUES[issue]}` : null;
+      if (text && !attentionSummaries.includes(text)) attentionSummaries.push(text);
+    }
+  }
+
   return el('article', { class: `source-card mail-source${health.tone === 'tone-green' ? '' : ' has-attention'}` },
     el('div', { class: 'source-card-head' },
       el('div', { class: 'source-identity' },
@@ -1120,6 +1168,9 @@ function renderMailConnection(conn) {
       el('span', { text: `${mail.scopes.length} 个${scopeLabel} · ${completeScopes} 完整` }),
       el('span', { text: `已入库 ${conn.sourceCount || 0} 条` }),
     ),
+    attentionSummaries.length
+      ? el('p', { class: 'source-gap-note', text: `需检查：${attentionSummaries.join('；')}` })
+      : null,
     el('details', { class: 'source-scopes' },
       el('summary', { class: 'source-scopes-head' },
         el('span', {},
@@ -1135,7 +1186,7 @@ function renderMailConnection(conn) {
           : MAIL_ISSUES[issue]).filter(Boolean);
         return el('li', {},
           el('div', { class: 'scope-line' },
-            el('strong', { text: scope.key }),
+            el('strong', { text: formatScopeKeyLabel(scope.key), title: scope.key }),
             el('span', { class: `scope-state ${meta.tone}` }, el('i'), el('span', { text: meta.label })),
           ),
           issues.length ? el('p', { class: 'scope-issue', text: issues.join(' · ') }) : null,
@@ -1270,7 +1321,11 @@ function renderGovernanceBody() {
             el('span', { text: conn.status === 'active' ? '连接正常' : conn.status === 'paused' ? '已暂停' : '需要检查' }),
           ),
           incompleteScopes.length
-            ? el('p', { class: 'source-gap-note', text: `需检查：${incompleteScopes.map((scope) => scope.scopeKey).join('、')}` })
+            ? el('p', {
+                class: 'source-gap-note',
+                text: `需检查：${incompleteScopes.map((scope) => formatScopeKeyLabel(scope.scopeKey)).join('、')}`,
+                title: incompleteScopes.map((scope) => scope.scopeKey).join(', '),
+              })
             : null,
           el('div', { class: 'source-card-footer' },
             el('span', { class: 'source-timestamp', text: `${channelLabel}连接` }),
@@ -1370,7 +1425,8 @@ function renderGovernanceBody() {
           ),
           el('div', {
             class: 'gov-meta',
-            text: `渠道: ${CHANNEL_LABELS[sug.channel] || sug.channel} (${sug.native_id})`,
+            text: `来源渠道：${CHANNEL_LABELS[sug.channel] || sug.channel}${sug.native_id && sug.native_id.includes('@') ? ` · ${sug.native_id}` : ''}`,
+            title: sug.native_id ? `账号标识：${sug.native_id}` : undefined,
           }),
           (sug.recallReasons || []).length > 0
             ? el('div', { class: 'gov-meta', text: `依据: ${sug.recallReasons.join('；')}` })
@@ -1424,7 +1480,8 @@ function renderGovernanceBody() {
         el('div', { class: 'gov-meta', text: n.bodyPreview || '（仅标题提醒）' }),
         el('div', {
           class: 'gov-meta tabular-nums',
-          text: `接收人: ${n.recipientOpenId} · 尝试次数: ${n.attempts} · uuid: ${n.platformUuid.slice(0, 10)}… · ${formatLocalTime(n.updatedAt)}`,
+          text: `飞书私信 · 尝试 ${n.attempts} 次 · ${formatLocalTime(n.updatedAt)}`,
+          title: `接收人 ID: ${n.recipientOpenId} · uuid: ${n.platformUuid}`,
         }),
         n.lastError ? el('div', { class: 'gov-meta', style: 'color: var(--error);', text: `原因: ${n.lastError}` }) : null,
         n.status === 'unknown' || n.status === 'failed'
@@ -1551,6 +1608,7 @@ async function initApp() {
     state.workspaceMode = health?.workspaceMode === 'demo' ? 'demo' : 'workspace';
     state.sampleData = Boolean(health?.sampleData);
     state.connectionCount = Number(health?.counts?.connections || 0);
+    state.governance.pendingSuggestionCount = Number(health?.counts?.identitySuggestions || 0);
     if (Number.isFinite(Number(health?.counts?.people))) {
       $('nav-people-count').textContent = String(health.counts.people);
     }

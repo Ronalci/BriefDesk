@@ -100,6 +100,7 @@ export const state = {
 
   governance: {
     loaded: false,
+    pendingSuggestionCount: 0,
     tab: 'connections', // connections | identity | notifications
     returnTo: 'brief',
     connections: [],

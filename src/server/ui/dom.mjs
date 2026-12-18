@@ -131,9 +131,17 @@ export function formatMeetingRange(startsAt, endsAt, timeZone) {
 }
 
 export function initialsOf(name) {
-  const raw = String(name || 'BD').trim();
+  const raw = String(name || 'BD')
+    .trim()
+    .replace(/^(?:待处理|待跟进|待核实|需重算|已完成)\s*[·:：]\s*/u, '')
+    .replace(/[()（）[\]【】<>《》「」『』,，、·:：/\\|｜]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!raw) return 'BD';
-  const parts = raw.split(/\s+/);
+  const parts = raw.split(' ').filter(Boolean);
+  if (/^[\u4e00-\u9fff]/.test(parts[0])) {
+    return parts[0].slice(0, 2);
+  }
   if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   return raw.slice(0, 2).toUpperCase();
 }

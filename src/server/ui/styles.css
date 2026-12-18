@@ -3949,6 +3949,9 @@ button:disabled {
   }
 
   .product-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
     min-height: 52px;
     padding: 8px 14px;
     gap: 8px;
