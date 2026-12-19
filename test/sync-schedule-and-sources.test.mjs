@@ -344,6 +344,21 @@ test('Embedded /api/v1/demo/* sandbox provides 1-click sample preview with 100% 
 
       // Mutating a draft inside demo sandbox MUST NOT touch real workspace DB
       const demoItemId = demoBrief.json().items[0].id;
+      const demoDetail = await app.inject({
+        method: 'GET',
+        url: `/api/v1/demo/work-items/${encodeURIComponent(demoItemId)}`,
+      });
+      assert.equal(demoDetail.statusCode, 200);
+      assert.equal(demoDetail.json().item.id, demoItemId);
+      assert.ok(Array.isArray(demoDetail.json().item.evidence) && demoDetail.json().item.evidence.length >= 1);
+
+      // Querying a demo workItemId against real workspace MUST cleanly 404 (isolation)
+      const realMiss = await app.inject({
+        method: 'GET',
+        url: `/api/v1/work-items/${encodeURIComponent(demoItemId)}`,
+      });
+      assert.equal(realMiss.statusCode, 404);
+
       const demoDraft = await app.inject({
         method: 'PUT',
         url: `/api/v1/demo/work-items/${encodeURIComponent(demoItemId)}/draft`,

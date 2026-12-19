@@ -754,7 +754,10 @@ function renderPersonDetail(data) {
 }
 
 // ── Screen 3: Evidence & Drafts View ──────────────────────────────────────────
+let evidenceRequestSeq = 0;
+
 async function openWorkItemEvidence(workItemId, returnTo = 'brief', { pushHistory = true } = {}) {
+  const reqSeq = ++evidenceRequestSeq;
   state.evidenceReturnTo = returnTo;
   state.evidence.workItemId = workItemId;
   state.evidence.item = null;
@@ -771,12 +774,62 @@ async function openWorkItemEvidence(workItemId, returnTo = 'brief', { pushHistor
 
   try {
     const res = await apiFetch(`/api/v1/work-items/${encodeURIComponent(workItemId)}`);
+    if (reqSeq !== evidenceRequestSeq || state.activeScreen !== 'evidence') return;
     state.evidence.item = res.item;
     updateNavigationChrome();
     renderEvidenceView();
   } catch (err) {
-    if (err.status === 401) return;
+    if (err.status === 401 || reqSeq !== evidenceRequestSeq || state.activeScreen !== 'evidence') return;
     clearNode($('trace-conclusion'));
+    clearNode($('trace-sources-body'));
+    if (err.status === 404) {
+      // Remove stale ?workItem=... from URL so refreshing won't get stuck on a dead link
+      state.evidence.workItemId = null;
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('workItem');
+      window.history.replaceState({}, '', cleanUrl);
+
+      const actions = [
+        el('button', {
+          type: 'button',
+          class: 'btn-primary btn-sm',
+          text: '返回我的简报',
+          onClick: () => {
+            switchScreen('brief', { pushHistory: false });
+            updateBrowserUrl(true);
+            void loadBrief();
+          },
+        }),
+      ];
+      if (!state.sampleData && state.demoPreviewAvailable) {
+        actions.push(
+          el('button', {
+            type: 'button',
+            class: 'btn-secondary btn-sm',
+            text: '查看样例模式',
+            onClick: () => {
+              void switchWorkspaceMode('demo');
+            },
+          }),
+        );
+      }
+      $('trace-conclusion').appendChild(
+        el(
+          'div',
+          { class: 'empty-state', role: 'status' },
+          el('h3', { text: '未找到该事项' }),
+          el('p', {
+            class: 'gov-meta',
+            text: state.sampleData
+              ? '这条链接对应的样例事项已过期（服务重启后会重新生成样例 ID），请返回简报列表重新点开。'
+              : '该事项在当前真实工作区中不存在，可能是先前样例会话遗留的链接，或已被清理。',
+          }),
+          el('div', { class: 'decision-bar' }, ...actions),
+        ),
+      );
+      showToast('未找到该事项，已清除失效链接参数');
+      return;
+    }
     $('trace-conclusion').appendChild(
       el('div', { class: 'inline-alert inline-alert-error', text: `加载判断依据失败: ${err.message}` }),
     );
@@ -1064,7 +1117,7 @@ async function refreshGovernanceData({ full = true } = {}) {
   }
 }
 
-function openGovernancePage(tab = 'connections', triggerEl = null, { pushHistory = true } = {}) {
+function openGovernancePage(tab = 'connections', triggerEl = null, { pushHistory = true, skipRefresh = false } = {}) {
   if (state.activeScreen === 'brief' || state.activeScreen === 'relationships') {
     state.governance.returnTo = state.activeScreen;
   }
@@ -1072,7 +1125,7 @@ function openGovernancePage(tab = 'connections', triggerEl = null, { pushHistory
   state.governance.triggerEl = triggerEl || document.activeElement;
   switchScreen('governance', { pushHistory });
   renderGovernanceBody();
-  if (!state.governance.loaded || tab === 'notifications' || tab === 'connections' || tab === 'identity') {
+  if (!skipRefresh && (!state.governance.loaded || tab === 'notifications' || tab === 'connections' || tab === 'identity')) {
     void refreshGovernanceData({ full: true });
   }
   requestAnimationFrame(() => {
@@ -1617,7 +1670,7 @@ async function loadAuthenticatedWorkspace(initialBriefData = null) {
     } else if (viewParam === 'relationships') {
       switchScreen('relationships', { pushHistory: false });
     } else if (viewParam === 'sources') {
-      openGovernancePage('connections', null, { pushHistory: false });
+      openGovernancePage('connections', null, { pushHistory: false, skipRefresh: true });
     } else {
       switchScreen('brief', { pushHistory: false });
     }
