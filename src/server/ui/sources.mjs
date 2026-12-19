@@ -415,12 +415,9 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
     },
   });
 
-  return el('section', { class: 'sync-schedule-card', 'aria-label': '自动获取频率设置' },
-    el('div', { class: 'sync-schedule-head' },
-      el('div', {},
-        el('h3', { text: '自动定时获取' }),
-        el('p', { text: '后台 Worker 会自动读取此处频率，修改后无需重启服务；也可以为单个来源单独设置频率或暂停。' }),
-      ),
+  return el('div', { class: 'sources-hero-schedule', 'aria-label': '自动获取频率设置' },
+    el('div', { class: 'sources-schedule-meta' },
+      el('strong', { text: '自动定时获取' }),
       el('span', {
         class: `status-badge ${isEnabled ? 'tone-green' : 'tone-neutral'}`,
         id: 'global-sync-status-badge',

@@ -58,74 +58,99 @@
         <b>BriefDesk</b>
       </a>
 
-      <button type="button" class="workspace-mode-pill" id="workspace-mode-pill" title="当前运行模式">
-        <span class="mode-dot" aria-hidden="true"></span>
-        <span id="workspace-mode-label">真实工作区</span>
-      </button>
+      <nav class="desk-nav-groups" aria-label="工作台视图">
+        <div class="nav-group" role="group" aria-labelledby="nav-group-daily">
+          <span class="nav-group-label" id="nav-group-daily">日常工作</span>
+          <div class="desk-nav-list">
+            <button type="button" class="desk-nav icon-label active" id="nav-brief" data-nav="brief" aria-current="page" title="我的简报">
+              <svg aria-hidden="true"><use href="#i-brief-assistant"/></svg>
+              <span class="nav-full">我的简报</span>
+              <span class="nav-short" aria-hidden="true">简报</span>
+              <b id="nav-brief-count">0</b>
+            </button>
+            <button type="button" class="desk-nav icon-label" id="nav-relationships" data-nav="relationships" title="客户跟进">
+              <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
+              <span class="nav-full">客户跟进</span>
+              <span class="nav-short" aria-hidden="true">跟进</span>
+              <b id="nav-people-count">0</b>
+            </button>
+          </div>
+        </div>
 
-      <nav class="desk-nav-list" aria-label="工作台视图">
-        <button type="button" class="desk-nav icon-label active" id="nav-brief" data-nav="brief" aria-current="page" title="我的简报">
-          <svg aria-hidden="true"><use href="#i-brief-assistant"/></svg>
-          <span class="nav-full">我的简报</span>
-          <span class="nav-short" aria-hidden="true">简报</span>
-          <b id="nav-brief-count">0</b>
-        </button>
-        <button type="button" class="desk-nav icon-label" id="nav-relationships" data-nav="relationships" title="客户跟进">
-          <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
-          <span class="nav-full">客户跟进</span>
-          <span class="nav-short" aria-hidden="true">跟进</span>
-          <b id="nav-people-count">0</b>
-        </button>
-        <button type="button" class="desk-nav icon-label" id="nav-sources" data-nav="sources" title="来源与同步（飞书 / 企微 / 邮箱）">
-          <svg aria-hidden="true"><use href="#i-refresh"/></svg>
-          <span class="nav-full">来源与同步</span>
-          <span class="nav-short" aria-hidden="true">来源</span>
-          <b id="nav-sources-count">0</b>
-        </button>
+        <div class="nav-group" role="group" aria-labelledby="nav-group-data">
+          <span class="nav-group-label" id="nav-group-data">数据与配置</span>
+          <div class="desk-nav-list">
+            <button type="button" class="desk-nav icon-label" id="nav-sources" data-nav="sources" title="来源与同步（邮箱 / 飞书 / 企微）">
+              <svg aria-hidden="true"><use href="#i-refresh"/></svg>
+              <span class="nav-full">来源与同步</span>
+              <span class="nav-short" aria-hidden="true">来源</span>
+              <b id="nav-sources-count">0</b>
+            </button>
+            <button type="button" class="desk-nav icon-label" id="nav-identity" data-nav="identity" title="跨渠道身份确认">
+              <svg aria-hidden="true"><use href="#i-people"/></svg>
+              <span class="nav-full">身份确认</span>
+              <span class="nav-short" aria-hidden="true">身份</span>
+              <b class="nav-alert-badge" id="nav-identity-count" hidden>0</b>
+            </button>
+            <button type="button" class="desk-nav icon-label" id="nav-notifications" data-nav="notifications" title="简报与提醒记录">
+              <svg aria-hidden="true"><use href="#i-bell"/></svg>
+              <span class="nav-full">简报与提醒</span>
+              <span class="nav-short" aria-hidden="true">提醒</span>
+            </button>
+          </div>
+        </div>
       </nav>
 
       <div class="sidebar-spacer"></div>
 
-      <button type="button" class="account-settings" id="account-trigger" aria-label="工作区设置" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel">
-        <svg class="account-trigger-icon" aria-hidden="true"><use href="#i-sliders"/></svg>
-        <span class="account-label">设置</span>
-        <b class="account-alert-count" id="account-alert-count" hidden>0</b>
-      </button>
+      <div class="sidebar-footer">
+        <button type="button" class="workspace-mode-pill" id="workspace-mode-pill" title="点击切换真实工作区与样例模式">
+          <span class="mode-dot" aria-hidden="true"></span>
+          <span class="workspace-mode-text" id="workspace-mode-label">真实工作区</span>
+          <span class="workspace-mode-hint" id="workspace-mode-hint">样例</span>
+        </button>
+
+        <button type="button" class="account-settings" id="account-trigger" aria-label="系统设置" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel">
+          <svg class="account-trigger-icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+          <span class="account-label">系统设置</span>
+          <b class="account-alert-count" id="account-alert-count" hidden>0</b>
+        </button>
+      </div>
     </aside>
 
     <div class="account-settings-panel" id="account-menu-panel" role="dialog" aria-labelledby="account-menu-title" hidden>
       <div class="settings-title">
-        <h2 id="account-menu-title">工作区设置</h2>
-        <span class="settings-session" id="menu-auth-state">待配对</span>
-        <button type="button" class="icon-btn" id="account-menu-close" aria-label="关闭设置">
+        <h2 id="account-menu-title">系统设置</h2>
+        <span class="settings-session" id="menu-auth-state">本地模式</span>
+        <button type="button" class="icon-btn" id="account-menu-close" aria-label="关闭系统设置">
           <svg aria-hidden="true"><use href="#i-close"/></svg>
         </button>
       </div>
-      <div class="settings-links">
-        <button type="button" data-governance-tab="connections">
-          <svg aria-hidden="true"><use href="#i-refresh"/></svg>
-          <span>来源与同步</span>
-          <b class="settings-link-count" id="menu-connections-badge" hidden>0</b>
-        </button>
-        <button type="button" data-governance-tab="identity">
-          <svg aria-hidden="true"><use href="#i-people"/></svg>
-          <span>身份确认</span>
-          <b class="settings-link-count" id="menu-identity-badge" hidden>0</b>
-        </button>
-        <button type="button" data-governance-tab="notifications">
-          <svg aria-hidden="true"><use href="#i-bell"/></svg>
-          <span>简报与提醒</span>
-        </button>
+
+      <div class="settings-group" id="settings-group-mode">
+        <span class="settings-group-label">工作区模式</span>
+        <div class="settings-links">
+          <button type="button" id="menu-mode-switch" class="settings-item-rich">
+            <svg aria-hidden="true"><use href="#i-spark"/></svg>
+            <span class="settings-item-copy">
+              <strong id="menu-mode-switch-label">预览样例数据</strong>
+              <small id="menu-mode-switch-desc">独立内存沙箱，不影响本地真实数据</small>
+            </span>
+          </button>
+        </div>
       </div>
-      <div class="settings-links settings-device">
-        <button type="button" id="menu-mode-switch">
-          <svg aria-hidden="true"><use href="#i-spark"/></svg>
-          <span id="menu-mode-switch-label">预览样例数据</span>
-        </button>
-        <button type="button" id="menu-auth-action">
-          <svg aria-hidden="true"><use href="#i-shield"/></svg>
-          <span>设备与配对</span>
-        </button>
+
+      <div class="settings-group settings-device">
+        <span class="settings-group-label">安全与实例</span>
+        <div class="settings-links">
+          <button type="button" id="menu-auth-action" class="settings-item-rich">
+            <svg aria-hidden="true"><use href="#i-shield"/></svg>
+            <span class="settings-item-copy">
+              <strong>设备与配对</strong>
+              <small id="menu-auth-desc">管理实例鉴权与当前设备会话</small>
+            </span>
+          </button>
+        </div>
       </div>
     </div>
 
