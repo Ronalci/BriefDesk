@@ -45,12 +45,14 @@ import {
   TOKEN_STORAGE_KEY,
   WORK_ITEM_STATUS,
   resetTransientState,
+  resolveApiPath,
   setBoundedMapEntry,
   state,
 } from './state.mjs';
 
 // ── API Client & Auth State ───────────────────────────────────────────────────
 async function apiFetch(path, options = {}) {
+  const resolvedPath = resolveApiPath(path);
   const headers = new Headers(options.headers || {});
   if (state.token) {
     headers.set('Authorization', `Bearer ${state.token}`);
@@ -59,7 +61,7 @@ async function apiFetch(path, options = {}) {
     headers.set('Content-Type', 'application/json; charset=utf-8');
   }
 
-  const response = await fetch(path, {
+  const response = await fetch(resolvedPath, {
     ...options,
     headers,
   });
@@ -118,12 +120,55 @@ function showAuthGate(errorText = '') {
   }
 }
 
+function updateModeChrome() {
+  const isDemo = Boolean(state.sampleData);
+  const pill = $('workspace-mode-pill');
+  const pillLabel = $('workspace-mode-label');
+  if (pill && pillLabel) {
+    pill.classList.toggle('is-demo', isDemo);
+    pillLabel.textContent = isDemo ? '样例模式 · 虚构数据' : '真实工作区';
+    pill.title = isDemo
+      ? (state.demoPreviewAvailable ? '当前为虚构样例预览，点击返回您的真实工作区' : '当前为独立样例演示模式（退出后数据不保存）')
+      : (state.demoPreviewAvailable ? '当前为本地持久化真实工作区，点击可预览样例数据' : '当前为本地持久化真实工作区');
+  }
+
+  const menuSwitch = $('menu-mode-switch');
+  const menuSwitchLabel = $('menu-mode-switch-label');
+  if (menuSwitch && menuSwitchLabel) {
+    if (isDemo) {
+      menuSwitchLabel.textContent = state.demoPreviewAvailable ? '返回真实工作区' : '如何启动真实工作区';
+      menuSwitch.hidden = false;
+    } else {
+      menuSwitchLabel.textContent = '预览样例数据';
+      menuSwitch.hidden = !state.demoPreviewAvailable;
+    }
+  }
+
+  const sampleOpt = $('sample-mode-option');
+  if (sampleOpt) {
+    sampleOpt.hidden = isDemo || !state.demoPreviewAvailable;
+  }
+
+  const sampleBannerLink = $('sample-workspace-link');
+  const sampleCopy = $('sample-mode-copy');
+  if (sampleBannerLink) {
+    sampleBannerLink.textContent = state.demoPreviewAvailable ? '返回真实工作区' : '如何启动真实工作区';
+  }
+  if (sampleCopy) {
+    sampleCopy.textContent = state.demoPreviewAvailable
+      ? '当前展示虚构演示数据，不会影响您的真实工作区；随时可一键返回。'
+      : '当前为独立样例进程（虚构数据，停止即清理）；点开一条事项可体验原文溯源与草稿。';
+  }
+
+  $('menu-auth-state').textContent = isDemo
+    ? '样例'
+    : state.requireAuth ? '已配对' : '本地模式';
+}
+
 function hideAuthGate() {
   $('auth-gate').hidden = true;
   $('auth-error-msg').hidden = true;
-  $('menu-auth-state').textContent = state.sampleData
-    ? '样例'
-    : state.requireAuth ? '已配对' : '本地模式';
+  updateModeChrome();
 }
 
 function setSessionToken(token, deviceName = 'BriefDesk Web Console') {
@@ -147,29 +192,30 @@ function updateNavigationChrome() {
 
   const navBrief = $('nav-brief');
   const navRel = $('nav-relationships');
+  const navSources = $('nav-sources');
   const mobBrief = $('mobile-nav-brief');
   const mobRel = $('mobile-nav-relationships');
+  const mobSources = $('mobile-nav-sources');
 
+  const isSourcesActive = screen === 'governance';
   navBrief.classList.toggle('active', highlightTarget === 'brief');
   navRel.classList.toggle('active', highlightTarget === 'relationships');
+  navSources?.classList.toggle('active', isSourcesActive);
   mobBrief.classList.toggle('active', highlightTarget === 'brief');
   mobRel.classList.toggle('active', highlightTarget === 'relationships');
+  mobSources?.classList.toggle('active', isSourcesActive);
 
-  if (highlightTarget === 'brief') {
-    navBrief.setAttribute('aria-current', 'page');
-    mobBrief.setAttribute('aria-current', 'page');
-    navRel.removeAttribute('aria-current');
-    mobRel.removeAttribute('aria-current');
-  } else if (highlightTarget === 'relationships') {
-    navRel.setAttribute('aria-current', 'page');
-    mobRel.setAttribute('aria-current', 'page');
-    navBrief.removeAttribute('aria-current');
-    mobBrief.removeAttribute('aria-current');
-  } else {
-    navBrief.removeAttribute('aria-current');
-    navRel.removeAttribute('aria-current');
-    mobBrief.removeAttribute('aria-current');
-    mobRel.removeAttribute('aria-current');
+  for (const [node, active] of [
+    [navBrief, highlightTarget === 'brief'],
+    [mobBrief, highlightTarget === 'brief'],
+    [navRel, highlightTarget === 'relationships'],
+    [mobRel, highlightTarget === 'relationships'],
+    [navSources, isSourcesActive],
+    [mobSources, isSourcesActive],
+  ]) {
+    if (!node) continue;
+    if (active) node.setAttribute('aria-current', 'page');
+    else node.removeAttribute('aria-current');
   }
 
   $('screen-brief').hidden = screen !== 'brief';
@@ -265,6 +311,8 @@ function updateSyncDisplay() {
   $('menu-identity-badge').hidden = sugCount === 0;
 
   $('gov-tab-conn-count').textContent = String(conns.length);
+  const navSourcesCount = $('nav-sources-count');
+  if (navSourcesCount) navSourcesCount.textContent = String(conns.length);
   $('gov-tab-id-count').textContent = String(sugCount);
   $('gov-tab-notif-count').textContent = String((state.governance.notifications || []).length);
 }
@@ -272,6 +320,11 @@ function updateSyncDisplay() {
 function updateBrowserUrl(replace = false) {
   const url = new URL(window.location.href);
   url.searchParams.delete('person');
+  if (state.demoOverlayActive) {
+    url.searchParams.set('mode', 'demo');
+  } else {
+    url.searchParams.delete('mode');
+  }
   if (state.activeScreen === 'evidence' && state.evidence.workItemId) {
     url.searchParams.set('workItem', state.evidence.workItemId);
     url.searchParams.delete('view');
@@ -1571,24 +1624,86 @@ async function loadAuthenticatedWorkspace(initialBriefData = null) {
   }
 }
 
+async function switchWorkspaceMode(targetMode, { pushHistory = true } = {}) {
+  const wantDemo = targetMode === 'demo';
+  if (!state.demoPreviewAvailable) {
+    if (!wantDemo) {
+      showToast('当前为独立样例进程。请在终端停止后运行 npm start（及 npm run start:worker）启动持久化真实工作区。', { duration: 5500 });
+    }
+    return;
+  }
+  if (Boolean(state.demoOverlayActive) === wantDemo) return;
+
+  if (!$('mail-connection-form-panel').hidden) setMailForm(false);
+  state.demoOverlayActive = wantDemo;
+  state.sampleData = wantDemo;
+  state.workspaceMode = wantDemo ? 'demo' : 'workspace';
+  state.brief.q = '';
+  state.brief.status = 'pending';
+  state.brief.scrollTop = 0;
+  if ($('brief-search-input')) $('brief-search-input').value = '';
+  if ($('brief-search-clear')) $('brief-search-clear').hidden = true;
+  resetTransientState();
+  updateModeChrome();
+
+  try {
+    const activeHealth = await apiFetch('/api/v1/health');
+    state.connectionCount = Number(activeHealth?.counts?.connections || 0);
+    state.governance.pendingSuggestionCount = Number(activeHealth?.counts?.identitySuggestions || 0);
+    if (Number.isFinite(Number(activeHealth?.counts?.people))) {
+      $('nav-people-count').textContent = String(activeHealth.counts.people);
+    }
+    if ($('nav-sources-count')) {
+      $('nav-sources-count').textContent = String(state.connectionCount);
+    }
+  } catch {
+    // ignore transient health count fetch error
+  }
+
+  switchScreen('brief', { pushHistory: false });
+  if (pushHistory) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('workItem');
+    url.searchParams.delete('person');
+    url.searchParams.delete('view');
+    if (wantDemo) url.searchParams.set('mode', 'demo');
+    else url.searchParams.delete('mode');
+    window.history.pushState({}, '', url);
+  }
+  await loadAuthenticatedWorkspace();
+  showToast(wantDemo ? '已切换到样例模式（虚构数据，不影响您的真实工作区）' : '已返回您的真实工作区');
+}
+
 async function initApp() {
   const params = new URLSearchParams(window.location.search);
   const deepWorkItem = params.get('workItem');
   if (deepWorkItem) state.pendingDeepWorkItemId = deepWorkItem;
+  const requestedDemoMode = params.get('mode') === 'demo';
 
   $('menu-auth-action').title = state.deviceName;
 
   try {
     const health = await fetch('/api/v1/health').then((r) => r.json());
     state.requireAuth = Boolean(health?.requireAuth);
-    state.workspaceMode = health?.workspaceMode === 'demo' ? 'demo' : 'workspace';
-    state.sampleData = Boolean(health?.sampleData);
+    state.demoPreviewAvailable = Boolean(health?.demoPreviewAvailable);
+    if (requestedDemoMode && state.demoPreviewAvailable) {
+      state.demoOverlayActive = true;
+      state.workspaceMode = 'demo';
+      state.sampleData = true;
+    } else {
+      state.demoOverlayActive = false;
+      state.workspaceMode = health?.workspaceMode === 'demo' ? 'demo' : 'workspace';
+      state.sampleData = Boolean(health?.sampleData);
+    }
     state.connectionCount = Number(health?.counts?.connections || 0);
     state.governance.pendingSuggestionCount = Number(health?.counts?.identitySuggestions || 0);
     if (Number.isFinite(Number(health?.counts?.people))) {
       $('nav-people-count').textContent = String(health.counts.people);
     }
-    $('sample-mode-option').hidden = state.sampleData;
+    if ($('nav-sources-count')) {
+      $('nav-sources-count').textContent = String(state.connectionCount);
+    }
+    updateModeChrome();
   } catch {
     state.requireAuth = false;
   }
@@ -1596,6 +1711,22 @@ async function initApp() {
   if (state.requireAuth && !state.token) {
     showAuthGate();
     return;
+  }
+
+  if (state.demoOverlayActive) {
+    try {
+      const demoHealth = await apiFetch('/api/v1/health');
+      state.connectionCount = Number(demoHealth?.counts?.connections || 0);
+      state.governance.pendingSuggestionCount = Number(demoHealth?.counts?.identitySuggestions || 0);
+      if (Number.isFinite(Number(demoHealth?.counts?.people))) {
+        $('nav-people-count').textContent = String(demoHealth.counts.people);
+      }
+      if ($('nav-sources-count')) {
+        $('nav-sources-count').textContent = String(state.connectionCount);
+      }
+    } catch {
+      // fallback to standard load
+    }
   }
 
   try {
@@ -1617,10 +1748,25 @@ function bindEvents() {
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.nav;
+      if (target === 'sources') {
+        openGovernancePage('connections', btn);
+        return;
+      }
       switchScreen(target);
       if (target === 'brief') loadBrief();
       if (target === 'relationships') loadPeople();
     });
+  });
+
+  // Workspace <-> Sample Mode seamless switching
+  $('workspace-mode-pill')?.addEventListener('click', () => {
+    void switchWorkspaceMode(state.sampleData ? 'workspace' : 'demo');
+  });
+  $('sample-mode-option')?.addEventListener('click', () => {
+    void switchWorkspaceMode('demo');
+  });
+  $('sample-workspace-link')?.addEventListener('click', () => {
+    void switchWorkspaceMode('workspace');
   });
 
   $('brand-home-link').addEventListener('click', (e) => {
@@ -1749,6 +1895,10 @@ function bindEvents() {
       closeAccountMenu();
       openGovernancePage(btn.dataset.governanceTab, accountMenuTrigger);
     });
+  });
+  $('menu-mode-switch')?.addEventListener('click', () => {
+    closeAccountMenu();
+    void switchWorkspaceMode(state.sampleData ? 'workspace' : 'demo');
   });
   $('menu-auth-action').addEventListener('click', () => {
     closeAccountMenu();
@@ -1946,6 +2096,11 @@ function bindEvents() {
   // Browser back/forward navigation
   window.addEventListener('popstate', () => {
     const params = new URLSearchParams(window.location.search);
+    const wantDemo = params.get('mode') === 'demo' && state.demoPreviewAvailable;
+    if (Boolean(state.demoOverlayActive) !== wantDemo) {
+      void switchWorkspaceMode(wantDemo ? 'demo' : 'workspace', { pushHistory: false });
+      return;
+    }
     const workItem = params.get('workItem');
     const view = params.get('view');
     if (workItem) {

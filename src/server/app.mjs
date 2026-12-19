@@ -10,6 +10,7 @@ import { createMonitoringStore } from '../monitoring/store.mjs';
 import { createFeishuNotifier } from '../notify/feishu-notifier.mjs';
 import { generateReplyDraft } from '../pipeline/draft.mjs';
 import { extractBearerToken, registerAuthGuard } from './auth.mjs';
+import { registerDemoSandbox } from './demo-sandbox.mjs';
 import { registerRateLimiter } from './rate-limit.mjs';
 import { registerConnectionRoutes } from './routes/connections.mjs';
 import { registerIdentityRoutes } from './routes/identity.mjs';
@@ -41,6 +42,7 @@ export function buildApp({
   monitoringNow = Date.now,
   serveUi = true,
   workspaceMode = 'workspace',
+  enableDemoPreview = true,
   rateLimit = {},
 } = {}) {
   if (!externalStore && !vaultDir) throw new Error('vaultDir is required');
@@ -165,6 +167,7 @@ export function buildApp({
       requireAuth: Boolean(requireAuth),
       workspaceMode: workspaceMode === 'demo' ? 'demo' : 'workspace',
       sampleData: workspaceMode === 'demo',
+      demoPreviewAvailable: workspaceMode !== 'demo' && enableDemoPreview !== false,
       model: { provider: provider.name, model: provider.model },
       modelPreflight: store.getLatestModelPreflight(),
       ...stats,
@@ -452,6 +455,11 @@ export function buildApp({
     requireAuth,
     resolvedNotifier,
   });
+
+  // ── Isolated In-Memory Demo Sandbox (for 1-click Sample Preview) ──────────
+  if (workspaceMode !== 'demo' && enableDemoPreview !== false) {
+    registerDemoSandbox(app, { buildApp });
+  }
 
   // ── Web Client Three-Screen Console (Zero External Build Dependencies) ────
   if (serveUi) {

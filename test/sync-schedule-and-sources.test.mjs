@@ -314,3 +314,66 @@ test('POST /api/v1/source-connections registers Feishu & WeCom with encrypted se
     }
   });
 });
+
+test('Embedded /api/v1/demo/* sandbox provides 1-click sample preview with 100% DB isolation and respects requireAuth', async () => {
+  await withTempDir(async (dir) => {
+    const app = buildApp({
+      dbPath: join(dir, 'real.sqlite'),
+      vaultDir: join(dir, 'vault'),
+      keyFilePath: join(dir, 'master.key'),
+      requireAuth: false,
+      serveUi: true,
+    });
+    try {
+      // Real workspace starts completely empty and advertises demoPreviewAvailable
+      const realHealth = await app.inject({ method: 'GET', url: '/api/v1/health' });
+      assert.equal(realHealth.statusCode, 200);
+      assert.equal(realHealth.json().workspaceMode, 'workspace');
+      assert.equal(realHealth.json().sampleData, false);
+      assert.equal(realHealth.json().demoPreviewAvailable, true);
+      assert.equal(realHealth.json().counts.connections, 0);
+
+      // Lazily query demo sandbox brief & connections
+      const demoBrief = await app.inject({ method: 'GET', url: '/api/v1/demo/brief?status=pending' });
+      assert.equal(demoBrief.statusCode, 200);
+      assert.ok(demoBrief.json().items.length >= 4);
+
+      const demoConns = await app.inject({ method: 'GET', url: '/api/v1/demo/connections' });
+      assert.equal(demoConns.statusCode, 200);
+      assert.equal(demoConns.json().connections.length, 6);
+
+      // Mutating a draft inside demo sandbox MUST NOT touch real workspace DB
+      const demoItemId = demoBrief.json().items[0].id;
+      const demoDraft = await app.inject({
+        method: 'PUT',
+        url: `/api/v1/demo/work-items/${encodeURIComponent(demoItemId)}/draft`,
+        payload: { content: 'Demo-only draft content' },
+      });
+      assert.equal(demoDraft.statusCode, 200);
+
+      // Real workspace remains 100% untouched (0 connections, 0 workItems, 0 drafts)
+      const afterHealth = await app.inject({ method: 'GET', url: '/api/v1/health' });
+      assert.equal(afterHealth.json().counts.connections, 0);
+      assert.equal(afterHealth.json().counts.workItems, 0);
+      assert.equal(afterHealth.json().counts.drafts, 0);
+    } finally {
+      await app.close();
+    }
+
+    // Under requireAuth: true, /api/v1/demo/* is also protected by auth guard
+    const authApp = buildApp({
+      dbPath: join(dir, 'auth.sqlite'),
+      vaultDir: join(dir, 'vault-auth'),
+      keyFilePath: join(dir, 'master-auth.key'),
+      requireAuth: true,
+      adminKey: 'admin-demo-auth-test',
+      serveUi: false,
+    });
+    try {
+      const blocked = await authApp.inject({ method: 'GET', url: '/api/v1/demo/brief' });
+      assert.equal(blocked.statusCode, 401);
+    } finally {
+      await authApp.close();
+    }
+  });
+});

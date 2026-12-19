@@ -46,10 +46,10 @@ This repository contains the core services and Web console. The website, other c
 
 | Command | Purpose | Data and processes |
 | --- | --- | --- |
-| `npm run demo:web` | Explore the interface and interactions | Seeds fictional cases and uses an offline mock model. Starts a separate demo API + Web server on `127.0.0.1` without sign-in. Uses a temporary data directory by default and removes it when stopped with `Ctrl+C`. |
-| `npm start` | Run your own workspace | Alias for `npm run start:api`. Starts only the API + Web server and never seeds the demo cases. Persists data in `./data` and loads `.env` from the checkout root. An empty workspace opens an **Add your first mailbox** guide. Run `npm run start:worker` separately for live sync, judgment jobs and scheduled briefs. |
+| `npm start` | Run your own workspace (recommended) | Alias for `npm run start:api`. Persists your real data in `./data` and loads `.env` from the checkout root. An empty workspace opens a clean **Connect your sources** guide (Email / Feishu / WeCom) and includes a **1-click Sample Mode preview** (`/?mode=demo`) powered by an isolated in-memory sandbox that never writes to your SQLite database. Run `npm run start:worker` separately for live sync, judgment jobs and scheduled briefs. |
+| `npm run demo:web` | Standalone interactive demo | Boots directly into Sample Mode with 4 fictional cases and an offline mock model on `127.0.0.1` without sign-in. Uses a temporary data directory by default and cleans it up on `Ctrl+C`. |
 
-Both commands use port **3456** by default, so run them separately. Set a different `BRIEFDESK_PORT` for one service if you want both previews at once. Workspace configuration and model credentials are not used to initialize demo cases.
+Both commands use port **3456** by default. Inside your real workspace (`npm start`), you can switch between **Real workspace** and **Sample mode** anytime from the top-left badge, onboarding card, or Settings menu without starting a second server.
 
 ## Try the Web demo in 60 seconds
 

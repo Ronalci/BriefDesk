@@ -58,6 +58,11 @@
         <b>BriefDesk</b>
       </a>
 
+      <button type="button" class="workspace-mode-pill" id="workspace-mode-pill" title="当前运行模式">
+        <span class="mode-dot" aria-hidden="true"></span>
+        <span id="workspace-mode-label">真实工作区</span>
+      </button>
+
       <nav class="desk-nav-list" aria-label="工作台视图">
         <button type="button" class="desk-nav icon-label active" id="nav-brief" data-nav="brief" aria-current="page" title="我的简报">
           <svg aria-hidden="true"><use href="#i-brief-assistant"/></svg>
@@ -70,6 +75,12 @@
           <span class="nav-full">客户跟进</span>
           <span class="nav-short" aria-hidden="true">跟进</span>
           <b id="nav-people-count">0</b>
+        </button>
+        <button type="button" class="desk-nav icon-label" id="nav-sources" data-nav="sources" title="来源与同步（飞书 / 企微 / 邮箱）">
+          <svg aria-hidden="true"><use href="#i-refresh"/></svg>
+          <span class="nav-full">来源与同步</span>
+          <span class="nav-short" aria-hidden="true">来源</span>
+          <b id="nav-sources-count">0</b>
         </button>
       </nav>
 
@@ -107,6 +118,10 @@
         </button>
       </div>
       <div class="settings-links settings-device">
+        <button type="button" id="menu-mode-switch">
+          <svg aria-hidden="true"><use href="#i-spark"/></svg>
+          <span id="menu-mode-switch-label">预览样例数据</span>
+        </button>
         <button type="button" id="menu-auth-action">
           <svg aria-hidden="true"><use href="#i-shield"/></svg>
           <span>设备与配对</span>
@@ -190,16 +205,16 @@
         <section class="screen-panel" id="screen-brief" aria-labelledby="topbar-title">
           <section class="workspace-onboarding" id="workspace-onboarding" aria-labelledby="workspace-onboarding-title" hidden>
             <h2 id="workspace-onboarding-title">先连接你的信息来源</h2>
-            <p>同步后的邮件和群聊会整理成每日简报。</p>
+            <p>当前为你的真实工作区（数据加密保存在本地）。接入邮箱、飞书或企业微信后，BriefDesk 会自动生成可溯源的每日简报。</p>
             <div class="onboarding-actions">
               <button type="button" class="btn-primary" id="onboarding-connect-btn">添加第一个邮箱</button>
               <button type="button" class="btn-secondary" id="onboarding-connect-im-btn">连接飞书 / 企微</button>
-              <a class="btn-ghost" id="sample-mode-option" href="http://127.0.0.1:3457/" target="_blank" rel="noopener noreferrer" hidden>查看样例</a>
+              <button type="button" class="btn-ghost" id="sample-mode-option" hidden>查看样例</button>
             </div>
           </section>
           <section class="sample-mode-banner" id="sample-mode-banner" aria-label="样例模式" hidden>
-            <p><strong>样例模式</strong> 点开一条事项，查看建议和原文依据。</p>
-            <a class="sample-workspace-link" id="sample-workspace-link" href="http://127.0.0.1:3456/">进入工作区</a>
+            <p><strong>样例模式</strong> <span id="sample-mode-copy">当前展示虚构演示数据，不会影响您的真实工作区；点开一条事项可体验原文溯源与草稿。</span></p>
+            <button type="button" class="sample-workspace-link" id="sample-workspace-link">返回真实工作区</button>
           </section>
           <button type="button" class="brief-run-link" id="brief-run-link" hidden>
             <span class="brief-run-main">
@@ -487,6 +502,10 @@
     <button type="button" class="mobile-nav-btn" id="mobile-nav-relationships" data-nav="relationships">
       <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
       <span>客户跟进</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" id="mobile-nav-sources" data-nav="sources">
+      <svg aria-hidden="true"><use href="#i-refresh"/></svg>
+      <span>来源</span>
     </button>
   </nav>
 

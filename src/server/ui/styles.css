@@ -5303,3 +5303,70 @@ button:disabled {
     max-width: 100%;
   }
 }
+
+/* ── Workspace / Sample Mode Pill & Seamless Switch ─────────────────────── */
+.workspace-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, #FFFFFF);
+  color: var(--ink-soft, #3E3D39);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.workspace-mode-pill:hover {
+  border-color: var(--line-strong, #D9D5CD);
+  background: var(--canvas, #FAF9F7);
+}
+
+.workspace-mode-pill .mode-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--green, #36705A);
+}
+
+.workspace-mode-pill.is-demo {
+  border-color: rgba(214, 83, 50, 0.35);
+  background: var(--vermilion-soft, #FFF0E9);
+  color: var(--vermilion-deep, #B84024);
+}
+
+.workspace-mode-pill.is-demo .mode-dot {
+  background: var(--vermilion, #D65332);
+}
+
+.sample-workspace-link {
+  border: 1px solid rgba(214, 83, 50, 0.35);
+  border-radius: 6px;
+  padding: 5px 11px;
+  background: var(--surface, #FFFFFF);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.sample-workspace-link:hover {
+  background: var(--vermilion-soft, #FFF0E9);
+}
+
+@media (max-width: 899px) {
+  .workspace-mode-pill {
+    justify-content: center;
+    padding: 6px;
+  }
+
+  .workspace-mode-pill span:not(.mode-dot) {
+    display: none;
+  }
+}

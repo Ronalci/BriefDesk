@@ -73,6 +73,8 @@ export const state = {
   requireAuth: false,
   workspaceMode: 'workspace',
   sampleData: false,
+  demoPreviewAvailable: false,
+  demoOverlayActive: false,
   connectionCount: 0,
   token: localStorage.getItem(TOKEN_STORAGE_KEY) || '',
   deviceName: localStorage.getItem(DEVICE_STORAGE_KEY) || '私有实例',
@@ -151,10 +153,26 @@ export function setBoundedMapEntry(map, key, value, maxEntries = 64) {
   }
 }
 
+export function resolveApiPath(path) {
+  const raw = String(path || '');
+  if (state.demoOverlayActive && raw.startsWith('/api/v1/') && !raw.startsWith('/api/v1/demo/')) {
+    return `/api/v1/demo/${raw.slice('/api/v1/'.length)}`;
+  }
+  return raw;
+}
+
 export function resetTransientState() {
   state.relationships.loaded = false;
+  state.relationships.people = [];
+  state.relationships.selectedPersonId = null;
+  state.relationships.recordPersonId = null;
   state.relationships.selectedDetail = null;
   state.governance.loaded = false;
+  state.governance.connections = [];
+  state.governance.suggestions = [];
+  state.governance.notifications = [];
+  state.governance.briefRuns = [];
+  state.evidence.workItemId = null;
   state.evidence.item = null;
   state.evidence.decisionNotes.clear();
   state.evidence.draftDirtyByItem.clear();

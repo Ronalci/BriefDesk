@@ -1032,14 +1032,26 @@ export async function seedDemoWorkspace(store, { now = new Date() } = {}) {
   }, { nowMs: seedTimeMs });
 
   // Seed a digest timeline using the real scheduler and a local mock delivery.
+  // When demo:web starts on a weekend, evaluate the workday-only daily brief rule
+  // against the most recent Friday 10:30 Shanghai so the demo digest run is always populated.
+  const shanghaiWeekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai',
+    weekday: 'short',
+  }).format(seedTimeMs);
+  const briefRunSeedTimeMs =
+    shanghaiWeekday === 'Sat'
+      ? seedTimeMs - 24 * 60 * 60 * 1000
+      : shanghaiWeekday === 'Sun'
+        ? seedTimeMs - 2 * 24 * 60 * 60 * 1000
+        : seedTimeMs;
   const notifier = createFeishuNotifier({
     store,
     approvedOpenIds: [notificationRule.recipientOpenId],
-    now: () => seedTimeMs,
+    now: () => briefRunSeedTimeMs,
     sendFeishuMessage: async () => ({ message_id: 'demo_brief_message' }),
   });
   await runNotificationSchedule({
-    store, notifier, nowMs: seedTimeMs, ruleIds: [notificationRule.id],
+    store, notifier, nowMs: briefRunSeedTimeMs, ruleIds: [notificationRule.id],
   });
 
   // Exercise the calendar projection with an offline Graph calendarView response.
