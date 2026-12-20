@@ -27,8 +27,11 @@ import {
   saveModelSettings as saveModelSettingsInDb,
 } from '../model-settings.mjs';
 import {
+  clearWorkerHeartbeat as clearWorkerHeartbeatInDb,
   getSyncSettings as getSyncSettingsFromDb,
+  getWorkerStatus as getWorkerStatusFromDb,
   normalizeSyncIntervalMs,
+  recordWorkerHeartbeat as recordWorkerHeartbeatInDb,
   saveSyncSettings as saveSyncSettingsInDb,
 } from '../sync-settings.mjs';
 import { nowIso, safeParseJson } from './shared.mjs';
@@ -733,6 +736,18 @@ export function createConnectionsModule({
     return saveSyncSettingsInDb(db, opts);
   }
 
+  function recordWorkerHeartbeat(opts = {}) {
+    return recordWorkerHeartbeatInDb(db, opts);
+  }
+
+  function clearWorkerHeartbeat(opts = {}) {
+    return clearWorkerHeartbeatInDb(db, opts);
+  }
+
+  function getWorkerStatus(opts = {}) {
+    return getWorkerStatusFromDb(db, opts);
+  }
+
   function updateConnectionSchedule({ connectionId, syncIntervalMs, status, nowMs = Date.now() } = {}) {
     const connId = String(connectionId || '').trim();
     if (!connId) throw new Error('connection_id_required');
@@ -801,6 +816,9 @@ export function createConnectionsModule({
     updateConnectionStatus,
     getSyncSettings,
     saveSyncSettings,
+    recordWorkerHeartbeat,
+    clearWorkerHeartbeat,
+    getWorkerStatus,
     getModelSettings,
     saveModelSettings,
     resolveConfiguredProviders,

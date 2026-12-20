@@ -144,6 +144,7 @@ function showAuthGate(errorText = '') {
   } else {
     errEl.hidden = true;
   }
+  renderWorkspaceStatusBanners();
 }
 
 function updateModeChrome() {
@@ -208,6 +209,114 @@ function hideAuthGate() {
   $('auth-gate').hidden = true;
   $('auth-error-msg').hidden = true;
   updateModeChrome();
+  renderWorkspaceStatusBanners();
+}
+
+function applyHealthRuntimeState(health) {
+  if (!health || typeof health !== 'object') return;
+  if (health.worker && typeof health.worker.running === 'boolean') {
+    state.workerRunning = health.worker.running;
+  }
+  if (health.model && typeof health.model === 'object') {
+    state.modelProvider = String(health.model.provider || 'mock');
+    state.modelIsMock =
+      typeof health.model.isMock === 'boolean'
+        ? health.model.isMock
+        : state.modelProvider === 'mock';
+  }
+  renderWorkspaceStatusBanners();
+}
+
+async function refreshHealthRuntimeState({ showFeedback = false } = {}) {
+  try {
+    const health = await fetch('/api/v1/health').then((r) => r.json());
+    applyHealthRuntimeState(health);
+    if (showFeedback) {
+      showToast(state.workerRunning ? '后台同步进程运行正常' : '暂未检测到后台同步进程，请在终端运行 npm run start:worker 或 npm run start:all', {
+        error: !state.workerRunning,
+      });
+    }
+  } catch {
+    if (showFeedback) showToast('检查后台状态失败，请稍后重试', { error: true });
+  }
+}
+
+function renderWorkspaceStatusBanners() {
+  const host = $('workspace-status-banners');
+  if (!host) return;
+  clearNode(host);
+  const authVisible = !$('auth-gate')?.hidden;
+  if (state.sampleData || authVisible) {
+    host.hidden = true;
+    return;
+  }
+
+  const showWorkerBanner =
+    !state.workerRunning &&
+    (state.connectionCount > 0 || (state.activeScreen === 'governance' && state.governance.tab === 'connections'));
+  const showMockBanner =
+    state.modelIsMock &&
+    !state.dismissedModelNotice &&
+    !(state.activeScreen === 'governance' && state.governance.tab === 'model');
+
+  if (!showWorkerBanner && !showMockBanner) {
+    host.hidden = true;
+    return;
+  }
+
+  if (showWorkerBanner) {
+    host.appendChild(
+      el('div', { class: 'status-banner tone-warn', role: 'status', id: 'worker-offline-banner' },
+        el('div', { class: 'status-banner-copy' },
+          el('strong', { text: '后台同步进程未运行：' }),
+          '定时获取与 AI 简报分析暂不会自动执行。请另开终端运行 ',
+          el('code', { text: 'npm run start:worker' }),
+          '，或改用 ',
+          el('code', { text: 'npm run start:all' }),
+          ' 一键启动。',
+        ),
+        el('div', { class: 'status-banner-actions' },
+          el('button', {
+            type: 'button',
+            class: 'btn-secondary btn-sm',
+            text: '重新检查',
+            onClick: () => void refreshHealthRuntimeState({ showFeedback: true }),
+          }),
+        ),
+      ),
+    );
+  }
+
+  if (showMockBanner) {
+    host.appendChild(
+      el('div', { class: 'status-banner tone-info', role: 'status', id: 'mock-model-banner' },
+        el('div', { class: 'status-banner-copy' },
+          el('strong', { text: '当前为离线模拟模型：' }),
+          '尚未配置真实 AI 模型（不会消耗 Token，也不会做真实语义分析）。建议先填入 DeepSeek / OpenAI / 本机 Ollama。',
+        ),
+        el('div', { class: 'status-banner-actions' },
+          el('button', {
+            type: 'button',
+            class: 'btn-primary btn-sm',
+            id: 'banner-config-model-btn',
+            text: '去配置 AI 模型',
+            onClick: () => openGovernancePage('model'),
+          }),
+          el('button', {
+            type: 'button',
+            class: 'btn-ghost btn-sm',
+            text: '暂不提醒',
+            onClick: () => {
+              state.dismissedModelNotice = true;
+              renderWorkspaceStatusBanners();
+            },
+          }),
+        ),
+      ),
+    );
+  }
+
+  host.hidden = false;
 }
 
 function setSessionToken(token, deviceName = 'BriefDesk Web Console') {
@@ -1255,6 +1364,7 @@ async function refreshGovernanceData({ full = true } = {}) {
     updateSyncDisplay();
     if (state.activeScreen === 'brief') renderBrief();
     if (state.activeScreen === 'governance') renderGovernanceBody();
+    renderWorkspaceStatusBanners();
   } catch (err) {
     if (err.status === 401) return;
   }
@@ -1264,6 +1374,11 @@ async function refreshModelSettings() {
   try {
     const res = await apiFetch('/api/v1/model/settings');
     state.governance.modelData = res;
+    if (res?.primary?.provider) {
+      state.modelProvider = String(res.primary.provider);
+      state.modelIsMock = state.modelProvider === 'mock';
+      renderWorkspaceStatusBanners();
+    }
     if (state.activeScreen === 'governance' && state.governance.tab === 'model') {
       renderGovernanceBody();
     }
@@ -1931,6 +2046,7 @@ function switchScreen(screen, { pushHistory = true } = {}) {
   }
   state.activeScreen = screen;
   updateNavigationChrome();
+  renderWorkspaceStatusBanners();
   if (pushHistory) updateBrowserUrl(false);
 }
 
@@ -2015,6 +2131,7 @@ async function switchWorkspaceMode(targetMode, { pushHistory = true } = {}) {
     if ($('nav-sources-count')) {
       $('nav-sources-count').textContent = String(state.connectionCount);
     }
+    if (!wantDemo) applyHealthRuntimeState(activeHealth);
   } catch {
     // ignore transient health count fetch error
   }
@@ -2063,6 +2180,7 @@ async function initApp() {
       $('nav-sources-count').textContent = String(state.connectionCount);
     }
     updateModeChrome();
+    applyHealthRuntimeState(health);
   } catch {
     state.requireAuth = false;
   }
@@ -2309,6 +2427,7 @@ function bindEvents() {
       updateNavigationChrome();
       updateBrowserUrl(false);
       renderGovernanceBody();
+      renderWorkspaceStatusBanners();
       if (state.governance.tab === 'model') void refreshModelSettings();
       else if (state.governance.tab === 'mcp') void refreshMcpSetup();
       else if (state.governance.tab === 'audit') void refreshAuditEvents();

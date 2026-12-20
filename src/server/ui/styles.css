@@ -747,6 +747,56 @@ button:disabled {
   justify-content: flex-end;
 }
 
+.workspace-status-banners {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.status-banner.tone-warn {
+  background: var(--gold-soft, #fdf6e9);
+  border-color: #e5d2b0;
+  color: var(--gold-text, #7a4f11);
+}
+
+.status-banner.tone-info {
+  background: #f4f7fb;
+  border-color: #d6e2f0;
+  color: #274463;
+}
+
+.status-banner-copy {
+  flex: 1 1 280px;
+}
+
+.status-banner-copy code {
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.status-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .auth-deeplink-hint {
   padding: 8px 10px;
   border: 1px solid #DFD2BD;

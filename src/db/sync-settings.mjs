@@ -14,6 +14,8 @@ export const SYNC_INTERVAL_PRESETS = [
 ];
 
 const SYNC_POLICY_KEY = 'sync_policy';
+const WORKER_HEARTBEAT_KEY = 'worker_heartbeat';
+const DEFAULT_WORKER_STALE_MS = 45_000;
 const ensuredDbs = new WeakSet();
 
 export function ensureAppSettingsTable(db) {
@@ -173,5 +175,93 @@ export function resolveConnectionSyncSchedule(conn, globalSettings, nowMs = Date
     autoSyncActive,
     due,
     nextSyncDueAt,
+  };
+}
+
+export function recordWorkerHeartbeat(
+  db,
+  { workerId = 'worker', pollIntervalMs = 2_000, nowMs = Date.now() } = {},
+) {
+  ensureAppSettingsTable(db);
+  const nowIso = new Date(nowMs).toISOString();
+  const payload = JSON.stringify({
+    workerId: String(workerId || 'worker'),
+    pollIntervalMs: Number.isFinite(Number(pollIntervalMs)) ? Math.max(250, Math.round(Number(pollIntervalMs))) : 2_000,
+    lastBeatAt: nowIso,
+    stopped: false,
+  });
+  withImmediateTransaction(db, () => {
+    prepareCached(
+      db,
+      `INSERT INTO app_settings (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value_json = excluded.value_json,
+         updated_at = excluded.updated_at`,
+    ).run(WORKER_HEARTBEAT_KEY, payload, nowIso);
+  });
+  return { running: true, lastHeartbeatAt: nowIso };
+}
+
+export function clearWorkerHeartbeat(db, { nowMs = Date.now() } = {}) {
+  ensureAppSettingsTable(db);
+  const nowIso = new Date(nowMs).toISOString();
+  const payload = JSON.stringify({
+    lastBeatAt: nowIso,
+    stopped: true,
+  });
+  withImmediateTransaction(db, () => {
+    prepareCached(
+      db,
+      `INSERT INTO app_settings (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value_json = excluded.value_json,
+         updated_at = excluded.updated_at`,
+    ).run(WORKER_HEARTBEAT_KEY, payload, nowIso);
+  });
+  return { running: false, lastHeartbeatAt: nowIso };
+}
+
+export function getWorkerStatus(
+  db,
+  { nowMs = Date.now(), staleThresholdMs = DEFAULT_WORKER_STALE_MS } = {},
+) {
+  let row = null;
+  try {
+    ensureAppSettingsTable(db);
+    row = prepareCached(
+      db,
+      `SELECT value_json, updated_at FROM app_settings WHERE key = ?`,
+    ).get(WORKER_HEARTBEAT_KEY);
+  } catch {
+    return { running: false, lastHeartbeatAt: null };
+  }
+  if (!row?.value_json) {
+    return { running: false, lastHeartbeatAt: null };
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(row.value_json);
+  } catch {
+    return { running: false, lastHeartbeatAt: null };
+  }
+  const lastBeatAt = typeof parsed?.lastBeatAt === 'string' ? parsed.lastBeatAt : row.updated_at || null;
+  if (parsed?.stopped === true || !lastBeatAt) {
+    return { running: false, lastHeartbeatAt: lastBeatAt };
+  }
+  const beatMs = Date.parse(lastBeatAt);
+  if (!Number.isFinite(beatMs)) {
+    return { running: false, lastHeartbeatAt: null };
+  }
+  const pollMs = Number(parsed?.pollIntervalMs || 2_000);
+  const threshold = Math.max(
+    Number.isFinite(staleThresholdMs) ? staleThresholdMs : DEFAULT_WORKER_STALE_MS,
+    Number.isFinite(pollMs) ? pollMs * 6 : DEFAULT_WORKER_STALE_MS,
+  );
+  const ageMs = Math.max(0, nowMs - beatMs);
+  return {
+    running: ageMs <= threshold,
+    lastHeartbeatAt: lastBeatAt,
   };
 }

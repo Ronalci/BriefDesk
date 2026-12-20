@@ -104,9 +104,22 @@ export function startWorkerDaemon() {
   let activeTickPromise = null;
   let schedulerTimer = null;
   let activeSchedulerPromise = null;
+  let lastHeartbeatWriteMs = 0;
+
+  function maybeRecordHeartbeat(force = false) {
+    const nowMs = Date.now();
+    if (!force && nowMs - lastHeartbeatWriteMs < 10_000) return;
+    lastHeartbeatWriteMs = nowMs;
+    try {
+      store.recordWorkerHeartbeat?.({ workerId, pollIntervalMs, nowMs });
+    } catch {
+      // ignore transient heartbeat write errors
+    }
+  }
 
   async function tickWorker() {
     if (stopping) return;
+    maybeRecordHeartbeat(false);
     try {
       const activeProviders = store.resolveConfiguredProviders({
         fallbackProvider: provider,
@@ -188,6 +201,11 @@ export function startWorkerDaemon() {
       Promise.allSettled([activeTickPromise, activeSchedulerPromise, runner.whenIdle?.()]),
       graceTimer,
     ]);
+    try {
+      store.clearWorkerHeartbeat?.();
+    } catch {
+      // ignore shutdown cleanup errors
+    }
     store.close();
     process.exit(0);
   }
@@ -199,6 +217,7 @@ export function startWorkerDaemon() {
     void shutdown('SIGTERM');
   });
 
+  maybeRecordHeartbeat(true);
   runner.start({
     intervalMs: syncIntervalMs,
     fallbackIntervalMs: syncIntervalMs,

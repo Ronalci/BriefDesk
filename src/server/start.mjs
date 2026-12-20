@@ -86,6 +86,11 @@ app.listen({ host, port }).then(() => {
   console.log(
     `BriefDesk API 已启动: http://${host}:${port}/api/v1/health (provider=${provider.name}, requireAuth=${requireAuth})`,
   );
+  if (process.env.BRIEFDESK_MANAGED_BY_START_ALL !== '1') {
+    console.log(
+      '提示：如需自动定时同步与后台生成简报，请另开终端运行 npm run start:worker，或改用 npm run start:all 一键同时启动。',
+    );
+  }
 }).catch(async (error) => {
   console.error('BriefDesk API 启动失败:', error);
   await app.close().catch(() => {});

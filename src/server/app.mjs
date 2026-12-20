@@ -168,6 +168,14 @@ export function buildApp({
   // ── Health & Diagnostics ──────────────────────────────────────────────────
   app.get('/api/v1/health', async () => {
     const stats = store.getStats();
+    const active = getActiveProviders();
+    const activeProvider = active?.provider || provider;
+    const workerStatus =
+      workspaceMode === 'demo'
+        ? { running: true, lastHeartbeatAt: null }
+        : typeof store.getWorkerStatus === 'function'
+          ? store.getWorkerStatus()
+          : { running: false, lastHeartbeatAt: null };
     return {
       ok: true,
       service: 'briefdesk-api',
@@ -175,7 +183,13 @@ export function buildApp({
       workspaceMode: workspaceMode === 'demo' ? 'demo' : 'workspace',
       sampleData: workspaceMode === 'demo',
       demoPreviewAvailable: workspaceMode !== 'demo' && enableDemoPreview !== false,
-      model: { provider: provider.name, model: provider.model },
+      model: {
+        provider: activeProvider.name,
+        model: activeProvider.model,
+        source: active?.source || 'env',
+        isMock: activeProvider.name === 'mock',
+      },
+      worker: workerStatus,
       modelPreflight: store.getLatestModelPreflight(),
       ...stats,
     };

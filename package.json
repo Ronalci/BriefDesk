@@ -31,6 +31,7 @@
     "eval:mock": "node eval/run.mjs --provider mock",
     "eval:report": "node eval/run.mjs --provider mock --out eval/results/mock.json --md-out eval/results/mock-report.md",
     "start": "npm run start:api",
+    "start:all": "node --env-file-if-exists=.env src/server/start-all.mjs",
     "start:api": "node --env-file-if-exists=.env src/server/start.mjs",
     "start:worker": "node --env-file-if-exists=.env src/server/worker-start.mjs",
     "mcp": "node --env-file-if-exists=.env src/mcp/stdio.mjs",
