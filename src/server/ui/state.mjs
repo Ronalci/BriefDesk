@@ -137,6 +137,8 @@ export const state = {
     briefRunsUnavailable: false,
     modelData: null,
     mcpData: null,
+    auditData: null,
+    auditCategory: 'all',
     triggerEl: null,
   },
 
@@ -176,6 +178,8 @@ export function resetTransientState() {
   state.governance.briefRuns = [];
   state.governance.modelData = null;
   state.governance.mcpData = null;
+  state.governance.auditData = null;
+  state.governance.auditCategory = 'all';
   state.evidence.workItemId = null;
   state.evidence.item = null;
   state.evidence.decisionNotes.clear();

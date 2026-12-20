@@ -281,3 +281,135 @@ test('GET /api/v1/mcp/setup returns OS read-only MCP config JSON, 4 tools, and g
     }
   });
 });
+
+test('P1 Governance Audit Trail & Scoped MCP Gateway: records revocations, retractions, scoped MCP configs and MCP JSONL access without leaking secrets', async () => {
+  await withTempDir(async (dir) => {
+    const { appendMcpAuditJsonl } = await import('../src/db/audit.mjs');
+    const { createMcpServer } = await import('../src/mcp/server.mjs');
+
+    const dbPath = join(dir, 'audit.sqlite');
+    const vaultDir = join(dir, 'vault');
+    const keyFilePath = join(dir, 'master.key');
+    const auditLogPath = join(dir, 'mcp-audit.jsonl');
+
+    const app = buildApp({
+      dbPath,
+      vaultDir,
+      keyFilePath,
+      mcpAuditLogPath: auditLogPath,
+      requireAuth: false,
+      serveUi: true,
+    });
+
+    try {
+      // 1. Ingest two connections: Feishu (allowed for MCP) and Executive Mail (excluded & later revoked)
+      await app.store.ingestSources({
+        connection: { id: 'conn_feishu_proj', channel: 'feishu', displayName: '飞书项目群' },
+        sources: [
+          {
+            id: 'sv_feishu_1',
+            nativeId: 'om_f1',
+            version: 1,
+            channel: 'feishu',
+            occurredAt: '2026-12-20T09:00:00Z',
+            sender: { channel: 'feishu', nativeId: 'u1', displayName: '林经理' },
+            text: 'Project Cobalt 本周三同步进度。',
+          },
+        ],
+      });
+      await app.store.ingestSources({
+        connection: { id: 'conn_exec_mail', channel: 'email', displayName: '高管邮箱' },
+        sources: [
+          {
+            id: 'sv_mail_secret',
+            nativeId: 'm_secret_1',
+            version: 1,
+            channel: 'email',
+            occurredAt: '2026-12-20T09:05:00Z',
+            sender: { channel: 'email', nativeId: 'cfo@corp.test', displayName: 'CFO' },
+            text: '机密收购底价，不可对外同步。',
+          },
+        ],
+      });
+
+      // 2. Generate scoped MCP config restricting external Agent to Feishu ONLY
+      const scopedRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/mcp/scoped-config',
+        payload: { connectionIds: ['conn_feishu_proj'], includeAuditLog: true },
+      });
+      assert.equal(scopedRes.statusCode, 200);
+      const scopedBody = scopedRes.json();
+      assert.equal(scopedBody.ok, true);
+      assert.equal(scopedBody.scopedConnectionCount, 1);
+      assert.equal(scopedBody.scopedSourceCount, 1);
+      const parsedMcp = JSON.parse(scopedBody.configJson);
+      const env = parsedMcp.mcpServers.briefdesk.env;
+      assert.deepEqual(JSON.parse(env.BRIEFDESK_MCP_ALLOWED_SOURCE_IDS), ['sv_feishu_1']);
+      assert.equal(env.BRIEFDESK_MCP_AUDIT_LOG, auditLogPath);
+
+      // 3. Exercise MCP server with JSONL audit sink (both authorized call and denied call)
+      const pair = app.store.createPairingCode({ deviceName: 'Claude Desktop' });
+      const sess = app.store.exchangePairingCode({ code: pair.code, deviceName: 'Claude Desktop', platform: 'macos' });
+      const mcp = createMcpServer({
+        store: app.store,
+        sessionToken: sess.token,
+        allowedSourceIds: ['sv_feishu_1'],
+        onAuditEvent: (ev) => appendMcpAuditJsonl(auditLogPath, ev),
+      });
+      const initOk = await mcp.handleRequest({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25' },
+      });
+      assert.ok(initOk.result?.serverInfo?.name === 'briefdesk');
+      const callOk = await mcp.handleRequest({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'briefdesk_get_sync_status', arguments: {} },
+      });
+      assert.ok(callOk.result?.structuredContent);
+
+      // Revoke session and verify MCP immediately denies & logs mcp_access_denied
+      app.store.revokeDeviceSession({ sessionId: sess.session.id });
+      const callDenied = await mcp.handleRequest({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'briefdesk_get_sync_status', arguments: {} },
+      });
+      assert.equal(callDenied.error?.code, -32001);
+
+      // 4. Trigger connection revocation and source retraction audit events
+      app.store.updateConnectionStatus({ connectionId: 'conn_exec_mail', status: 'revoked' });
+      app.store.retractSource({ connectionId: 'conn_feishu_proj', nativeId: 'om_f1' });
+
+      // 5. Query unified GET /api/v1/audit/events
+      const auditRes = await app.inject({ method: 'GET', url: '/api/v1/audit/events?category=all&limit=50' });
+      assert.equal(auditRes.statusCode, 200);
+      const audit = auditRes.json();
+      assert.equal(audit.ok, true);
+      assert.equal(audit.summary.revokedConnections, 1);
+      assert.equal(audit.summary.retractedSources, 1);
+      assert.ok(audit.summary.mcpCallsTotal >= 3, `Expected >=3 MCP audit records, got ${audit.summary.mcpCallsTotal}`);
+      assert.ok(audit.summary.mcpCallsDenied >= 1, `Expected >=1 denied MCP record, got ${audit.summary.mcpCallsDenied}`);
+      const actions = new Set(audit.events.map((e) => e.action));
+      assert.ok(actions.has('connection_revoked'));
+      assert.ok(actions.has('source_retracted'));
+      assert.ok(actions.has('mcp_scoped_config_generated'));
+      assert.ok(actions.has('mcp_tool_call'));
+      assert.ok(actions.has('mcp_access_denied'));
+      assert.equal(auditRes.body.includes(sess.token), false, 'Session token must never leak into audit logs');
+
+      // Category filter works cleanly
+      const mcpOnly = await app.inject({ method: 'GET', url: '/api/v1/audit/events?category=mcp' });
+      assert.equal(mcpOnly.statusCode, 200);
+      assert.ok(mcpOnly.json().events.length >= 3);
+      assert.ok(mcpOnly.json().events.every((e) => e.category === 'mcp'));
+    } finally {
+      await app.close();
+    }
+  });
+});

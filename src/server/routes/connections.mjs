@@ -144,6 +144,20 @@ export function registerConnectionRoutes(app, {
       const primary = body.primary && typeof body.primary === 'object' ? body.primary : body;
       const review = body.review !== undefined ? body.review : null;
       const settings = store.saveModelSettings({ primary, review });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'model_settings_updated',
+        severity: 'info',
+        actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+        targetType: 'model',
+        targetId: settings.primary?.model || settings.primary?.provider || 'model',
+        summary: `模型配置已更新：主模型 ${settings.primary?.provider}/${settings.primary?.model}${settings.review?.enabled ? `，独立复核 ${settings.review?.provider}/${settings.review?.model}` : ''}`,
+        details: {
+          primaryProvider: settings.primary?.provider,
+          primaryModel: settings.primary?.model,
+          reviewEnabled: Boolean(settings.review?.enabled),
+        },
+      });
       return reply.code(200).send({
         ok: true,
         settings,

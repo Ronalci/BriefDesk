@@ -23,6 +23,7 @@ import {
   renderPersonDetail as renderPersonDetailModule,
 } from './relationships.mjs';
 import {
+  renderAuditTrailView,
   renderMcpSetupView,
   renderModelSettingsView,
 } from './model-mcp.mjs';
@@ -286,7 +287,9 @@ function updateNavigationChrome() {
           ? 'i-spark'
           : govTab === 'mcp'
             ? 'i-sliders'
-            : 'i-refresh';
+            : govTab === 'audit'
+              ? 'i-shield'
+              : 'i-refresh';
     topbarIcon.appendChild(svgIcon(govIcon, 18, 18));
     topbarTitle.textContent = govTab === 'identity'
       ? '身份确认'
@@ -296,7 +299,9 @@ function updateNavigationChrome() {
           ? '模型与推理'
           : govTab === 'mcp'
             ? 'MCP 外部接入'
-            : '来源与同步';
+            : govTab === 'audit'
+              ? '安全与审计'
+              : '来源与同步';
   } else {
     backBtn.hidden = false;
     const returnLabel = state.evidenceReturnTo === 'relationships' ? '客户跟进' : '我的简报';
@@ -382,7 +387,9 @@ function updateBrowserUrl(replace = false) {
             ? 'model'
             : state.governance.tab === 'mcp'
               ? 'mcp'
-              : 'sources';
+              : state.governance.tab === 'audit'
+                ? 'audit'
+                : 'sources';
       url.searchParams.set('view', govView);
     } else {
       url.searchParams.delete('view');
@@ -1256,6 +1263,20 @@ async function refreshMcpSetup() {
   }
 }
 
+async function refreshAuditEvents(category = state.governance.auditCategory || 'all') {
+  try {
+    const res = await apiFetch(`/api/v1/audit/events?category=${encodeURIComponent(category)}&limit=60`);
+    state.governance.auditData = res;
+    if (state.activeScreen === 'governance' && state.governance.tab === 'audit') {
+      renderGovernanceBody();
+    }
+  } catch (err) {
+    if (err.status !== 401) {
+      showToast(`加载审计记录失败: ${err.message}`, { error: true });
+    }
+  }
+}
+
 function openGovernancePage(tab = 'connections', triggerEl = null, { pushHistory = true, skipRefresh = false } = {}) {
   if (state.activeScreen === 'brief' || state.activeScreen === 'relationships') {
     state.governance.returnTo = state.activeScreen;
@@ -1271,6 +1292,8 @@ function openGovernancePage(tab = 'connections', triggerEl = null, { pushHistory
     void refreshModelSettings();
   } else if (tab === 'mcp') {
     void refreshMcpSetup();
+  } else if (tab === 'audit') {
+    void refreshAuditEvents();
   } else if (!skipRefresh && (!state.governance.loaded || tab === 'notifications' || tab === 'connections' || tab === 'identity')) {
     void refreshGovernanceData({ full: true });
   }
@@ -1448,7 +1471,12 @@ function renderGovernanceBody() {
   }
 
   if (state.governance.tab === 'mcp') {
-    renderMcpSetupView(body, { state });
+    renderMcpSetupView(body, { state, apiFetch });
+    return;
+  }
+
+  if (state.governance.tab === 'audit') {
+    renderAuditTrailView(body, { state, refreshAuditEvents });
     return;
   }
 
@@ -1911,6 +1939,8 @@ async function loadAuthenticatedWorkspace(initialBriefData = null) {
       openGovernancePage('model', null, { pushHistory: false, skipRefresh: true });
     } else if (viewParam === 'mcp') {
       openGovernancePage('mcp', null, { pushHistory: false, skipRefresh: true });
+    } else if (viewParam === 'audit') {
+      openGovernancePage('audit', null, { pushHistory: false, skipRefresh: true });
     } else {
       switchScreen('brief', { pushHistory: false });
     }
@@ -2242,6 +2272,7 @@ function bindEvents() {
       renderGovernanceBody();
       if (state.governance.tab === 'model') void refreshModelSettings();
       else if (state.governance.tab === 'mcp') void refreshMcpSetup();
+      else if (state.governance.tab === 'audit') void refreshAuditEvents();
       else if (state.governance.tab === 'notifications') void refreshGovernanceData();
     });
   });
@@ -2432,6 +2463,8 @@ function bindEvents() {
       openGovernancePage('model', null, { pushHistory: false });
     } else if (view === 'mcp') {
       openGovernancePage('mcp', null, { pushHistory: false });
+    } else if (view === 'audit') {
+      openGovernancePage('audit', null, { pushHistory: false });
     } else {
       switchScreen('brief', { pushHistory: false });
       loadBrief();

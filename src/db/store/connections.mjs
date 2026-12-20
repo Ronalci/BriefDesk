@@ -19,6 +19,7 @@ import {
   organizationNameFromScope,
 } from '../../connection-display.mjs';
 import { withImmediateTransaction } from '../schema.mjs';
+import { recordAuditEvent } from '../audit.mjs';
 import {
   buildTestProvider as buildTestProviderFromDb,
   getModelSettings as getModelSettingsFromDb,
@@ -131,7 +132,7 @@ export function createConnectionsModule({
 
   function updateConnectionStatus({ connectionId, status, touchLastSyncedAt = true, nowMs = Date.now() }) {
     const timestamp = nowIso(nowMs);
-    return withImmediateTransaction(db, () => {
+    const result = withImmediateTransaction(db, () => {
       const res = db.prepare(
         `UPDATE connection
          SET status = ?,
@@ -140,6 +141,19 @@ export function createConnectionsModule({
       ).run(status, status, touchLastSyncedAt ? 1 : 0, timestamp, connectionId);
       return { ok: res.changes === 1, connectionId, status };
     });
+    if (result.ok && status === 'revoked') {
+      recordAuditEvent(db, {
+        category: 'access',
+        action: 'connection_revoked',
+        severity: 'block',
+        actor: 'system',
+        targetType: 'connection',
+        targetId: connectionId,
+        summary: `来源连接已撤权（${connectionId}），关联原文、引文与草稿已自动屏蔽`,
+        nowMs,
+      });
+    }
+    return result;
   }
 
   function extractCredentialSecretPayload(credentialInput) {
@@ -530,7 +544,7 @@ export function createConnectionsModule({
 
   function retractSource({ connectionId, nativeId, nowMs = Date.now() }) {
     const timestamp = nowIso(nowMs);
-    return withImmediateTransaction(db, () => {
+    const result = withImmediateTransaction(db, () => {
       const rows = db.prepare(
         `SELECT id, retracted FROM source_version WHERE connection_id = ? AND native_id = ?`,
       ).all(connectionId, nativeId);
@@ -558,6 +572,24 @@ export function createConnectionsModule({
         sourceVersionIds: ids,
       };
     });
+    if (result.retractedCount > 0) {
+      recordAuditEvent(db, {
+        category: 'guardrail',
+        action: 'source_retracted',
+        severity: 'warn',
+        actor: 'system',
+        targetType: 'source',
+        targetId: `${connectionId}:${nativeId}`,
+        summary: `来源消息已撤回（${result.retractedCount} 个版本），${result.invalidatedWorkItems} 条关联简报已标记需重算`,
+        details: {
+          connectionId,
+          retractedCount: result.retractedCount,
+          invalidatedWorkItems: result.invalidatedWorkItems,
+        },
+        nowMs,
+      });
+    }
+    return result;
   }
 
   function findEmailCluesByMessageId(connectionId, messageId) {

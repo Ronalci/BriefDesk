@@ -6144,3 +6144,146 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ── Security Guardrails & Audit Trail View ─────────────────────────────── */
+.mcp-scope-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.audit-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.audit-kpi-card {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.audit-kpi-label {
+  color: var(--muted-strong);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.audit-kpi-value {
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-kpi-card small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.audit-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.audit-filter-pills {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.audit-pill {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--muted-strong);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.audit-pill:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.audit-pill.active {
+  border-color: var(--orange);
+  background: var(--orange-soft);
+  color: var(--orange-dark);
+  font-weight: 600;
+}
+
+.audit-event-list {
+  display: grid;
+  gap: 10px;
+}
+
+.audit-event-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.audit-event-row.severity-block {
+  border-left: 3px solid var(--error);
+}
+
+.audit-event-row.severity-warn {
+  border-left: 3px solid var(--gold);
+}
+
+.audit-event-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.audit-event-cat,
+.audit-event-actor {
+  color: var(--muted-strong);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.audit-event-time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.audit-event-summary {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (max-width: 899px) {
+  .audit-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 679px) {
+  .audit-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}

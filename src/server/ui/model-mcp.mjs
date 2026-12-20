@@ -299,14 +299,16 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
   body.appendChild(form);
 }
 
-export function renderMcpSetupView(body, { state }) {
+export function renderMcpSetupView(body, { state, apiFetch }) {
   const data = state.governance.mcpData;
   if (!data) {
     body.appendChild(el('p', { class: 'gov-meta', text: '正在加载 MCP 安全接入配置…' }));
     return;
   }
 
-  const configText = data.configs?.claudeDesktop || '';
+  let currentConfigText = data.configs?.claudeDesktop || '';
+  const codeBlock = el('pre', { class: 'mcp-code-block', id: 'mcp-config-json', text: currentConfigText });
+  const scopeStatus = el('span', { class: 'gov-meta', id: 'mcp-scope-status', text: '当前为默认全量授权范围（已撤权来源自动屏蔽）' });
 
   body.appendChild(
     el('section', { class: 'mcp-setup-card' },
@@ -323,6 +325,78 @@ export function renderMcpSetupView(body, { state }) {
     ),
   );
 
+  // Scoped MCP Config Generator
+  const availableConns = Array.isArray(data.availableConnections) ? data.availableConnections : [];
+  if (availableConns.length > 0 && typeof apiFetch === 'function') {
+    const connChecks = new Map();
+    const auditCheckbox = el('input', { type: 'checkbox', id: 'mcp-audit-log-toggle', checked: true });
+    const genBtn = el('button', {
+      type: 'button',
+      class: 'btn-secondary btn-sm',
+      id: 'mcp-generate-scoped-btn',
+      text: '按勾选来源生成受限配置',
+      onClick: async () => {
+        const selected = [...connChecks.entries()].filter(([, box]) => box.checked).map(([id]) => id);
+        const allSelected = selected.length === availableConns.length;
+        genBtn.disabled = true;
+        try {
+          const res = await apiFetch('/api/v1/mcp/scoped-config', {
+            method: 'POST',
+            body: JSON.stringify({
+              connectionIds: allSelected ? null : selected,
+              includeAuditLog: Boolean(auditCheckbox.checked),
+            }),
+          });
+          currentConfigText = res.configJson || currentConfigText;
+          codeBlock.textContent = currentConfigText;
+          scopeStatus.textContent = allSelected
+            ? '已更新为全量授权范围配置'
+            : `已收敛为 ${res.scopedConnectionCount} 个来源（${res.scopedSourceCount} 条可见原文）`;
+          showToast(allSelected ? '已生成全量授权只读 MCP 配置' : `已生成受限 MCP 配置（限定 ${res.scopedConnectionCount} 个来源）`);
+        } catch (err) {
+          if (err.status !== 401) showToast(`生成受限配置失败: ${err.message}`, { error: true });
+        } finally {
+          genBtn.disabled = false;
+        }
+      },
+    });
+
+    const scopeGrid = el('div', { class: 'feishu-chat-picker-list' });
+    for (const conn of availableConns) {
+      const box = el('input', { type: 'checkbox', value: conn.id, checked: conn.status !== 'revoked' });
+      connChecks.set(conn.id, box);
+      scopeGrid.appendChild(
+        el('label', { class: 'feishu-chat-option' },
+          box,
+          el('span', { class: 'feishu-chat-option-copy' },
+            el('strong', { text: conn.label }),
+            el('small', { text: `${conn.channel} · ${conn.sourceCount || 0} 条${conn.status === 'revoked' ? ' · 已撤权' : ''}` }),
+          ),
+        ),
+      );
+    }
+
+    body.appendChild(
+      el('section', { class: 'mcp-setup-card' },
+        el('div', { class: 'source-section-head' },
+          el('div', {},
+            el('h3', { text: '按来源收敛外部 Agent 权限' }),
+            el('p', { text: '只勾选允许外部 Agent 读取的渠道（例如仅开放项目群，不开放高管邮箱），一键生成受限配置。' }),
+          ),
+          genBtn,
+        ),
+        scopeGrid,
+        el('div', { class: 'mcp-scope-footer' },
+          el('label', { class: 'sync-toggle-label' },
+            auditCheckbox,
+            el('span', { text: '启用只读访问审计日志（写入本地 mcp-audit.jsonl，可在「安全与审计」查看）' }),
+          ),
+          scopeStatus,
+        ),
+      ),
+    );
+  }
+
   body.appendChild(
     el('section', { class: 'mcp-setup-card' },
       el('div', { class: 'source-section-head' },
@@ -334,10 +408,10 @@ export function renderMcpSetupView(body, { state }) {
           type: 'button',
           class: 'btn-primary btn-sm icon-label',
           id: 'mcp-copy-config-btn',
-          onClick: () => copyText(configText, '已复制 MCP 配置 JSON'),
+          onClick: () => copyText(currentConfigText, '已复制 MCP 配置 JSON'),
         }, svgIcon('i-copy', 14, 14), el('span', { text: '复制配置' })),
       ),
-      el('pre', { class: 'mcp-code-block', id: 'mcp-config-json', text: configText }),
+      codeBlock,
     ),
   );
 
@@ -359,4 +433,113 @@ export function renderMcpSetupView(body, { state }) {
       ),
     ),
   );
+}
+
+const AUDIT_CATEGORY_LABELS = {
+  all: '全部',
+  guardrail: '判断护栏',
+  access: '权限与会话',
+  mcp: 'MCP 访问',
+  config: '系统变更',
+};
+
+const AUDIT_SEVERITY_META = {
+  block: { label: '已拦截', tone: 'tone-error' },
+  warn: { label: '需核实', tone: 'tone-gold' },
+  info: { label: '记录', tone: 'tone-neutral' },
+};
+
+const AUDIT_ACTOR_LABELS = {
+  pipeline: '判断流水线',
+  mcp: '外部 MCP Agent',
+  user: '当前用户',
+  admin: '管理员',
+  system: '系统护栏',
+};
+
+export function renderAuditTrailView(body, { state, refreshAuditEvents }) {
+  const data = state.governance.auditData;
+  const activeCat = state.governance.auditCategory || 'all';
+  if (!data) {
+    body.appendChild(el('p', { class: 'gov-meta', text: '正在加载安全护栏与审计记录…' }));
+    return;
+  }
+
+  const s = data.summary || {};
+  body.appendChild(
+    el('section', { class: 'audit-kpi-grid', 'aria-label': '安全护栏指标' },
+      el('article', { class: 'audit-kpi-card' },
+        el('span', { class: 'audit-kpi-label', text: '程序校验拦截' }),
+        el('strong', { class: 'audit-kpi-value', text: String(s.guardrailBlocks ?? 0) }),
+        el('small', { text: `累计 ${s.judgmentRuns ?? 0} 次判断运行` }),
+      ),
+      el('article', { class: 'audit-kpi-card' },
+        el('span', { class: 'audit-kpi-label', text: '复核修正 / 待核实' }),
+        el('strong', { class: 'audit-kpi-value', text: `${s.reviewerRevisions ?? 0} / ${s.pendingVerifications ?? 0}` }),
+        el('small', { text: '高风险隔离复核自动降级' }),
+      ),
+      el('article', { class: 'audit-kpi-card' },
+        el('span', { class: 'audit-kpi-label', text: '撤权与撤回隔离' }),
+        el('strong', { class: 'audit-kpi-value', text: `${s.revokedConnections ?? 0} / ${s.retractedSources ?? 0}` }),
+        el('small', { text: '连接撤权 / 消息撤回条数' }),
+      ),
+      el('article', { class: 'audit-kpi-card' },
+        el('span', { class: 'audit-kpi-label', text: 'MCP 只读访问' }),
+        el('strong', { class: 'audit-kpi-value', text: String(s.mcpCallsTotal ?? 0) }),
+        el('small', { text: s.mcpCallsDenied ? `已拦截 ${s.mcpCallsDenied} 次越权` : `活跃设备会话 ${s.activeSessions ?? 0}` }),
+      ),
+    ),
+  );
+
+  const filterBar = el('div', { class: 'audit-filter-bar' },
+    el('div', { class: 'audit-filter-pills', role: 'group', 'aria-label': '审计分类筛选' },
+      ...Object.entries(AUDIT_CATEGORY_LABELS).map(([catKey, label]) =>
+        el('button', {
+          type: 'button',
+          class: `audit-pill${activeCat === catKey ? ' active' : ''}`,
+          'aria-pressed': String(activeCat === catKey),
+          text: label,
+          onClick: () => {
+            state.governance.auditCategory = catKey;
+            void refreshAuditEvents(catKey);
+          },
+        }),
+      ),
+    ),
+    el('button', {
+      type: 'button',
+      class: 'btn-ghost btn-sm icon-label',
+      onClick: () => void refreshAuditEvents(activeCat),
+    }, svgIcon('i-refresh', 14, 14), el('span', { text: '刷新记录' })),
+  );
+  body.appendChild(filterBar);
+
+  const events = Array.isArray(data.events) ? data.events : [];
+  if (events.length === 0) {
+    body.appendChild(
+      el('div', { class: 'source-empty-inline' },
+        el('span', { text: '当前分类下暂无安全或审计记录。当发生判断护栏拦截、来源撤权、模型变更或外部 MCP 访问时会自动记录在此。' }),
+      ),
+    );
+    return;
+  }
+
+  const list = el('div', { class: 'audit-event-list', id: 'audit-event-list' });
+  for (const ev of events) {
+    const sev = AUDIT_SEVERITY_META[ev.severity] || AUDIT_SEVERITY_META.info;
+    const catLabel = AUDIT_CATEGORY_LABELS[ev.category] || ev.category;
+    const actorLabel = AUDIT_ACTOR_LABELS[ev.actor] || ev.actor;
+    list.appendChild(
+      el('article', { class: `audit-event-row severity-${ev.severity || 'info'}` },
+        el('div', { class: 'audit-event-head' },
+          el('span', { class: `status-badge ${sev.tone}`, text: sev.label }),
+          el('span', { class: 'audit-event-cat', text: catLabel }),
+          el('span', { class: 'audit-event-actor', text: actorLabel }),
+          el('span', { class: 'audit-event-time tabular-nums', text: formatLocalTime(ev.createdAt) }),
+        ),
+        el('p', { class: 'audit-event-summary', text: ev.summary }),
+      ),
+    );
+  }
+  body.appendChild(list);
 }

@@ -43,6 +43,7 @@ export function buildApp({
   feishuDocumentClientFactory = null,
   feishuDiscoveryFetch = fetch,
   modelFetch = fetch,
+  mcpAuditLogPath = null,
   monitoringNow = Date.now,
   serveUi = true,
   workspaceMode = 'workspace',
@@ -220,6 +221,16 @@ export function buildApp({
         error: result.error,
       });
     }
+    store.recordAuditEvent?.({
+      category: 'access',
+      action: 'session_paired',
+      severity: 'info',
+      actor: result.session?.deviceName || 'device',
+      targetType: 'session',
+      targetId: result.session?.id || null,
+      summary: `新设备会话配对成功（${result.session?.deviceName || '未知设备'}）`,
+      details: { platform: result.session?.platform || 'unknown' },
+    });
     return reply.code(200).send({
       ok: true,
       session: result.session,
@@ -246,6 +257,15 @@ export function buildApp({
     if (!result.found) {
       return reply.code(404).send({ ok: false, error: 'session_not_found' });
     }
+    store.recordAuditEvent?.({
+      category: 'access',
+      action: 'session_revoked',
+      severity: 'warn',
+      actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'admin',
+      targetType: 'session',
+      targetId: request.params.id,
+      summary: `设备会话已吊销（${result.session?.deviceName || request.params.id}）`,
+    });
     return reply.code(200).send({
       ok: true,
       revoked: true,
@@ -461,32 +481,57 @@ export function buildApp({
     }
   });
 
-  // ── Read-only MCP Setup Helper (AI Taste / Agent-Ready Context Gateway) ──
+  // ── Read-only MCP Setup Helper & Governance Audit Trail ───────────────────
   const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-  app.get('/api/v1/mcp/setup', async () => {
+  const resolvedDbPathForMcp = dbPath && dbPath !== ':memory:' ? resolve(dbPath) : resolve(projectRoot, 'data/briefdesk.sqlite');
+  const resolvedVaultPathForMcp = vaultDir ? resolve(vaultDir) : resolve(projectRoot, 'data/vault');
+  const resolvedMcpAuditPath = mcpAuditLogPath
+    ? resolve(mcpAuditLogPath)
+    : process.env.BRIEFDESK_MCP_AUDIT_LOG
+      ? resolve(process.env.BRIEFDESK_MCP_AUDIT_LOG)
+      : dbPath && dbPath !== ':memory:'
+        ? resolve(dirname(resolvedDbPathForMcp), 'mcp-audit.jsonl')
+        : null;
+
+  function buildMcpConfigJson({ allowedSourceIds = null, includeAuditLog = true } = {}) {
     const mcpEntry = resolve(projectRoot, 'src/mcp/stdio.mjs');
-    const resolvedDb = dbPath && dbPath !== ':memory:' ? resolve(dbPath) : resolve(projectRoot, 'data/briefdesk.sqlite');
-    const resolvedVault = vaultDir ? resolve(vaultDir) : resolve(projectRoot, 'data/vault');
     const envBlock = {
-      BRIEFDESK_DB_PATH: resolvedDb,
-      BRIEFDESK_VAULT_DIR: resolvedVault,
+      BRIEFDESK_DB_PATH: resolvedDbPathForMcp,
+      BRIEFDESK_VAULT_DIR: resolvedVaultPathForMcp,
+      ...(includeAuditLog && resolvedMcpAuditPath ? { BRIEFDESK_MCP_AUDIT_LOG: resolvedMcpAuditPath } : {}),
+      ...(Array.isArray(allowedSourceIds) ? { BRIEFDESK_MCP_ALLOWED_SOURCE_IDS: JSON.stringify(allowedSourceIds) } : {}),
       ...(requireAuth ? { BRIEFDESK_SESSION_TOKEN: '<YOUR_DEVICE_SESSION_TOKEN>' } : {}),
     };
-    const serverConfig = {
-      command: 'node',
-      args: [mcpEntry],
-      env: envBlock,
+    return {
+      mcpEntry,
+      configJson: JSON.stringify(
+        { mcpServers: { briefdesk: { command: 'node', args: [mcpEntry], env: envBlock } } },
+        null,
+        2,
+      ),
     };
-    const mcpServersJson = JSON.stringify({ mcpServers: { briefdesk: serverConfig } }, null, 2);
+  }
+
+  app.get('/api/v1/mcp/setup', async () => {
+    const { mcpEntry, configJson } = buildMcpConfigJson({ includeAuditLog: true });
+    const availableConnections = store.listConnections().map((c) => ({
+      id: c.id,
+      label: c.sourceLabel || c.displayName || c.id,
+      channel: c.channel,
+      status: c.status,
+      sourceCount: c.sourceCount || 0,
+    }));
     return {
       ok: true,
       mode: 'stdio_read_only',
       requireAuth,
+      auditLogPath: resolvedMcpAuditPath,
+      availableConnections,
       guardrails: [
         'SQLite 以操作系统级只读模式（readOnly + PRAGMA query_only = ON）挂载，外部 Agent 无法写入或篡改任何记录',
         '已撤权或失效来源的正文、引文与草稿在 MCP 返回前自动屏蔽，绝不透出原文',
         '每条结论附带逐字原文引文与覆盖缺口，外部 Agent 无法绕过权限直接访问你的邮箱/飞书凭证',
-        '支持通过 BRIEFDESK_MCP_ALLOWED_SOURCE_IDS 进一步收敛单个外部 Agent 可见范围',
+        '支持按渠道收敛可见范围（BRIEFDESK_MCP_ALLOWED_SOURCE_IDS），并自动记录只读访问审计日志（mcp-audit.jsonl）',
       ],
       tools: [
         { name: 'briefdesk_list_brief', summary: '列出当前会话可见的待办简报事项（支持按联系人/项目/公司分组与关键词检索）' },
@@ -495,11 +540,76 @@ export function buildApp({
         { name: 'briefdesk_get_sync_status', summary: '获取各渠道来源连接状态、同步时间与覆盖缺口' },
       ],
       configs: {
-        claudeDesktop: mcpServersJson,
-        cursor: mcpServersJson,
-        genericStdio: mcpServersJson,
+        claudeDesktop: configJson,
+        cursor: configJson,
+        genericStdio: configJson,
       },
       entryPoint: mcpEntry,
+    };
+  });
+
+  app.post('/api/v1/mcp/scoped-config', async (request, reply) => {
+    const body = request.body || {};
+    const includeAuditLog = body.includeAuditLog !== false;
+    const rawConnIds = Array.isArray(body.connectionIds)
+      ? [...new Set(body.connectionIds.map((id) => String(id || '').trim()).filter(Boolean))]
+      : null;
+
+    let allowedSourceIds = null;
+    if (rawConnIds !== null) {
+      if (rawConnIds.length === 0) {
+        allowedSourceIds = [];
+      } else {
+        const placeholders = rawConnIds.map(() => '?').join(',');
+        const rows = store.db
+          .prepare(
+            `SELECT id FROM source_version
+             WHERE connection_id IN (${placeholders}) AND retracted = 0
+             ORDER BY created_at DESC
+             LIMIT 2000`,
+          )
+          .all(...rawConnIds);
+        allowedSourceIds = rows.map((r) => r.id);
+      }
+    }
+
+    const { configJson } = buildMcpConfigJson({ allowedSourceIds, includeAuditLog });
+    store.recordAuditEvent?.({
+      category: 'mcp',
+      action: 'mcp_scoped_config_generated',
+      severity: 'info',
+      actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+      targetType: 'mcp',
+      summary: rawConnIds === null
+        ? '已生成全量授权范围的只读 MCP 配置'
+        : `已生成受限范围的只读 MCP 配置（限定 ${rawConnIds.length} 个来源，${allowedSourceIds.length} 条记录）`,
+      details: {
+        scopedConnectionCount: rawConnIds === null ? null : rawConnIds.length,
+        scopedSourceCount: allowedSourceIds === null ? null : allowedSourceIds.length,
+        includeAuditLog,
+      },
+    });
+
+    return reply.code(200).send({
+      ok: true,
+      scopedConnectionCount: rawConnIds === null ? null : rawConnIds.length,
+      scopedSourceCount: allowedSourceIds === null ? null : allowedSourceIds.length,
+      auditLogPath: includeAuditLog ? resolvedMcpAuditPath : null,
+      configJson,
+    });
+  });
+
+  app.get('/api/v1/audit/events', async (request) => {
+    const query = request.query || {};
+    const data = store.queryAuditTrail({
+      category: query.category || 'all',
+      limit: query.limit ? Number(query.limit) : 60,
+      mcpAuditLogPath: resolvedMcpAuditPath,
+    });
+    return {
+      ok: true,
+      ...data,
+      mcpAuditLogPath: resolvedMcpAuditPath,
     };
   });
 

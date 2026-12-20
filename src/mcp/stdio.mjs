@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
+import { appendMcpAuditJsonl } from '../db/audit.mjs';
 import { createMcpServer, createReadOnlyStore } from './server.mjs';
 
 async function* responses(lines, server) {
@@ -33,9 +34,15 @@ async function run() {
   // PRAGMA journal_mode = WAL, CREATE TABLE, or schema_meta writes.
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const store = createReadOnlyStore({ db, vaultDir });
+  const auditLogPath = env.BRIEFDESK_MCP_AUDIT_LOG ? resolve(env.BRIEFDESK_MCP_AUDIT_LOG) : null;
   try {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;');
-    const server = createMcpServer({ store, sessionToken: env.BRIEFDESK_SESSION_TOKEN || undefined, allowedSourceIds });
+    const server = createMcpServer({
+      store,
+      sessionToken: env.BRIEFDESK_SESSION_TOKEN || undefined,
+      allowedSourceIds,
+      onAuditEvent: auditLogPath ? (event) => appendMcpAuditJsonl(auditLogPath, event) : null,
+    });
     const lines = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
     try {
       await pipeline(responses(lines, server), process.stdout);

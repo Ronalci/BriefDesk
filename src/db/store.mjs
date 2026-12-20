@@ -1,4 +1,5 @@
 import { DEFAULT_KEY_VERSION } from './credentials.mjs';
+import { queryAuditTrail, recordAuditEvent } from './audit.mjs';
 import { openDatabase } from './schema.mjs';
 import { createBriefsModule } from './store/briefs.mjs';
 import { createConnectionsModule } from './store/connections.mjs';
@@ -142,6 +143,8 @@ export function createStore({
     prepareNotificationDelivery: notifications.prepareNotificationDelivery,
     beginNotificationAttempt: notifications.beginNotificationAttempt,
     finalizeNotificationDelivery: notifications.finalizeNotificationDelivery,
+    recordAuditEvent: (opts) => recordAuditEvent(db, opts),
+    queryAuditTrail: (opts) => queryAuditTrail(db, opts),
     getStats,
     close,
   };

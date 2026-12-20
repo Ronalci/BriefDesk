@@ -232,6 +232,41 @@ export async function processNextJob({
       };
     }
 
+    if (typeof store.recordAuditEvent === 'function') {
+      const failedChecks = Array.isArray(judged.programChecks?.failures)
+        ? judged.programChecks.failures.map((f) => f.code).filter(Boolean)
+        : [];
+      const failedProgram = judged.programChecks?.passed === false || failedChecks.length > 0;
+      if (failedProgram || judged.revised || judged.finalStatus === 'pending_verification') {
+        const action = failedProgram
+          ? 'guardrail_block'
+          : judged.revised
+            ? 'guardrail_revise'
+            : 'guardrail_downgrade';
+        const severity = failedProgram ? 'block' : 'warn';
+        const parts = [];
+        if (failedChecks.length) parts.push(`程序校验拦截：${failedChecks.join(', ')}`);
+        if (judged.revised) parts.push('独立复核触发定向修正');
+        if (judged.finalStatus === 'pending_verification') parts.push('证据不足降级为待核实');
+        store.recordAuditEvent({
+          category: 'guardrail',
+          action,
+          severity,
+          actor: 'pipeline',
+          targetType: 'work_item',
+          targetId: atomicResult.workItem.id,
+          summary: `${atomicResult.workItem.title || atomicResult.workItem.id} — ${parts.join(' · ')}`,
+          details: {
+            judgmentRunId: atomicResult.judgmentRun.id,
+            finalStatus: judged.finalStatus,
+            revised: Boolean(judged.revised),
+            failedCheckCodes: failedChecks,
+          },
+          nowMs: persistMs,
+        });
+      }
+    }
+
     return {
       processed: true,
       jobId: job.id,

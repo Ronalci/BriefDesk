@@ -763,11 +763,20 @@ function toolResult(data, errorMessage) {
 }
 
 /** Create one MCP session. Use a separate server for each transport connection. */
-export function createMcpServer({ store, sessionToken, allowedSourceIds } = {}) {
+export function createMcpServer({ store, sessionToken, allowedSourceIds, onAuditEvent = null } = {}) {
   if (!validSourceIds(allowedSourceIds)) throw new TypeError('allowedSourceIds must be an array of source version IDs');
   const instanceScope = narrowSources(null, allowedSourceIds);
   const readTool = createReadTools(store);
   let session = null;
+
+  function emitAudit(event) {
+    if (typeof onAuditEvent !== 'function') return;
+    try {
+      onAuditEvent(event);
+    } catch {
+      // Audit logging must never disrupt MCP responses
+    }
+  }
 
   function authorized(token, suppliedToken) {
     if (suppliedToken !== undefined && !constantTimeEqual(token, suppliedToken)) return false;
@@ -798,13 +807,30 @@ export function createMcpServer({ store, sessionToken, allowedSourceIds } = {}) 
       }
       if (method === 'initialize') {
         const token = sessionToken ?? suppliedToken;
-        if (!authorized(token, suppliedToken)) return unauthorized();
+        if (!authorized(token, suppliedToken)) {
+          emitAudit({
+            action: 'mcp_init_denied',
+            severity: 'block',
+            targetType: 'mcp_session',
+            summary: '外部 MCP 客户端握手被拒绝（会话无效或已吊销）',
+          });
+          return unauthorized();
+        }
         if (session) return rpcError(id, -32002, 'MCP session already initialized');
         const requestedIds = params._meta?.[SCOPE_KEY];
         if (typeof params.protocolVersion !== 'string' || !validSourceIds(requestedIds)) {
           return rpcError(id, -32602, 'Invalid initialization params');
         }
         session = { token, allowedIds: narrowSources(instanceScope, requestedIds) };
+        emitAudit({
+          action: 'mcp_session_initialized',
+          severity: 'info',
+          targetType: 'mcp_session',
+          summary: session.allowedIds
+            ? `外部 MCP 只读会话已建立（收敛范围：${session.allowedIds.size} 条来源）`
+            : '外部 MCP 只读会话已建立（默认授权范围）',
+          details: { scopedSourceCount: session.allowedIds ? session.allowedIds.size : null },
+        });
         return reply({
           protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
@@ -813,7 +839,16 @@ export function createMcpServer({ store, sessionToken, allowedSourceIds } = {}) 
       }
 
       if (method !== 'tools/list' && method !== 'tools/call') return rpcError(id, -32601, 'Method not found');
-      if (!session || !authorized(session.token, suppliedToken)) return unauthorized();
+      if (!session || !authorized(session.token, suppliedToken)) {
+        emitAudit({
+          action: 'mcp_access_denied',
+          severity: 'block',
+          targetType: 'mcp_tool',
+          targetId: params?.name || method,
+          summary: `外部 MCP 调用 ${params?.name || method} 被拦截（会话无效或已吊销）`,
+        });
+        return unauthorized();
+      }
       if (method === 'tools/list') return reply({ tools: TOOLS });
 
       const { name, arguments: args = {} } = params;
@@ -823,9 +858,31 @@ export function createMcpServer({ store, sessionToken, allowedSourceIds } = {}) 
         return rpcError(id, -32602, 'Invalid tool arguments');
       }
 
-      const data = await readTool(name, args, narrowSources(session.allowedIds, args.allowedSourceIds));
+      const effectiveScope = narrowSources(session.allowedIds, args.allowedSourceIds);
+      const data = await readTool(name, args, effectiveScope);
       // Vault reads can yield while another process revokes the session.
-      if (!authorized(session.token, suppliedToken)) return unauthorized();
+      if (!authorized(session.token, suppliedToken)) {
+        emitAudit({
+          action: 'mcp_access_denied',
+          severity: 'block',
+          targetType: 'mcp_tool',
+          targetId: name,
+          summary: `外部 MCP 调用 ${name} 在返回前被即时撤权拦截`,
+        });
+        return unauthorized();
+      }
+      emitAudit({
+        action: 'mcp_tool_call',
+        severity: data === null ? 'warn' : 'info',
+        targetType: 'mcp_tool',
+        targetId: name,
+        summary: `外部 MCP 只读调用 ${name}${data === null ? '（未找到或无权限）' : '（已放行）'}`,
+        details: {
+          tool: name,
+          found: data !== null,
+          scopedSourceCount: effectiveScope ? effectiveScope.size : null,
+        },
+      });
       const errorMessage = name === 'briefdesk_get_work_item_evidence' ? 'work_item_not_found' : 'person_not_found';
       return reply(toolResult(data, errorMessage));
     } catch {
