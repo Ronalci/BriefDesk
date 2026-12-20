@@ -209,6 +209,9 @@
             </form>
 
             <p class="auth-error-msg" id="auth-error-msg" role="alert" hidden></p>
+            <div class="auth-gate-footer" id="auth-gate-back-wrap" hidden>
+              <button type="button" class="btn-ghost" id="auth-gate-back-btn">返回工作台</button>
+            </div>
           </div>
         </section>
 
@@ -339,22 +342,22 @@
               <div class="mail-form-grid">
                 <label>邮箱服务
                   <select name="driver" id="mail-driver">
-                    <option value="msgraph">Microsoft 365 / Outlook</option>
-                    <option value="gmail">Gmail / Google Workspace</option>
-                    <option value="exmail">腾讯企业邮箱（IMAP 快捷预设）</option>
-                    <option value="qqmail">QQ 邮箱（IMAP 快捷预设）</option>
-                    <option value="aliyun">阿里企业邮箱（IMAP 快捷预设）</option>
-                    <option value="netease">网易企业邮箱（IMAP 快捷预设）</option>
-                    <option value="imap">通用 IMAP</option>
+                    <option value="exmail">腾讯企业邮箱（推荐 · 仅需授权码）</option>
+                    <option value="qqmail">QQ 邮箱（仅需授权码）</option>
+                    <option value="aliyun">阿里企业邮箱（IMAP）</option>
+                    <option value="netease">网易企业邮箱（IMAP）</option>
+                    <option value="imap">其他邮箱（通用 IMAP）</option>
+                    <option value="msgraph">Microsoft 365 / Outlook（OAuth 令牌）</option>
+                    <option value="gmail">Gmail / Google Workspace（OAuth 令牌）</option>
                   </select>
                 </label>
                 <label>连接名称 <input name="displayName" required maxlength="120" placeholder="例如 腾讯企业工作邮箱"></label>
-                <label class="mail-form-wide"><span id="mail-scope-label">文件夹 ID</span>
+                <label class="mail-form-wide"><span id="mail-scope-label">文件夹路径</span>
                   <input name="scopes" id="mail-scopes" aria-describedby="mail-scope-hint">
                 </label>
                 <p class="gov-meta mail-form-wide" id="mail-scope-hint"></p>
               </div>
-              <fieldset id="mail-oauth-fields">
+              <fieldset id="mail-oauth-fields" hidden disabled>
                 <legend>OAuth 凭证</legend>
                 <p class="gov-meta">填写已授权的访问令牌，或用于续期的刷新令牌与应用凭证。</p>
                 <div class="mail-form-grid">
@@ -365,8 +368,9 @@
                   <label class="mail-form-wide" id="mail-tenant-label">Microsoft 租户 ID（可选） <input name="tenantId"></label>
                 </div>
               </fieldset>
-              <fieldset id="mail-imap-fields" hidden disabled>
-                <legend>IMAP 凭证（只读 EXAMINE，不修改未读状态）</legend>
+              <fieldset id="mail-imap-fields">
+                <legend>邮箱登录凭证（只读同步，不会改变邮件未读状态）</legend>
+                <p class="gov-meta">请使用邮箱设置里生成的「客户端专用密码 / 授权码」，而非网页登录密码。</p>
                 <div class="mail-form-grid">
                   <label>IMAP 服务器 <input name="host" placeholder="imap.exmail.qq.com" required></label>
                   <label>TLS 端口 <input name="port" type="number" value="993" min="1" max="65535" required></label>

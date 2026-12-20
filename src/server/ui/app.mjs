@@ -107,8 +107,27 @@ function showAuthGate(errorText = '') {
   $('screen-governance').hidden = true;
   $('screen-evidence').hidden = true;
   $('evidence-back-btn').hidden = true;
-  $('topbar-title').textContent = '实例鉴权';
-  $('menu-auth-state').textContent = '待配对';
+  const canDismiss = !state.requireAuth || Boolean(state.token);
+  const backWrap = $('auth-gate-back-wrap');
+  if (backWrap) backWrap.hidden = !canDismiss;
+  const titleEl = $('auth-gate-title');
+  const subtitleEl = $('auth-gate-subtitle');
+  if (!state.requireAuth) {
+    $('topbar-title').textContent = '设备与配对';
+    if (titleEl) titleEl.textContent = '当前为本机免登模式';
+    if (subtitleEl) {
+      subtitleEl.textContent =
+        '当前实例运行在本机免登模式，无需配对码即可直接访问。如后续开启公网/局域网鉴权，可在此输入配对码或会话 Token 接入。';
+    }
+  } else {
+    $('topbar-title').textContent = '实例鉴权';
+    if (titleEl) titleEl.textContent = '连接已受鉴权保护的私有实例';
+    if (subtitleEl) {
+      subtitleEl.textContent =
+        '当前实例启用了设备会话鉴权。请输入一次性配对码换取设备会话，或填入已有设备会话 Token。';
+    }
+    $('menu-auth-state').textContent = '待配对';
+  }
 
   const hint = $('auth-deeplink-hint');
   if (state.pendingDeepWorkItemId) {
@@ -616,6 +635,11 @@ function renderTodayMeetings(calendar) {
     ));
   }
   content.appendChild(frag);
+}
+
+function openFirstConnection(tab = 'mail') {
+  openGovernancePage('connections', $('onboarding-connect-btn'));
+  setMailForm(true, tab);
 }
 
 function renderBrief({ restoreFocusId = null } = {}) {
@@ -1623,7 +1647,6 @@ function renderGovernanceBody() {
         el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'webhook-add-btn', text: '创建 Webhook', onClick: () => setMailForm(true, 'webhook') }),
       ),
     ));
-    body.appendChild(renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }));
 
     if (mailConnections.length > 0) {
       const mailGrid = el('div', { class: 'source-cards-grid' });
@@ -2186,12 +2209,12 @@ function bindEvents() {
   });
   $('brief-retry-btn').addEventListener('click', () => loadBrief());
   $('brief-run-link').addEventListener('click', (event) => openGovernancePage('notifications', event.currentTarget));
-  const openFirstConnection = (tab = 'mail') => {
-    openGovernancePage('connections', $('onboarding-connect-btn'));
-    setMailForm(true, tab);
-  };
   $('onboarding-connect-btn')?.addEventListener('click', () => openFirstConnection('mail'));
   $('onboarding-connect-im-btn')?.addEventListener('click', () => openFirstConnection('feishu'));
+  $('auth-gate-back-btn')?.addEventListener('click', () => {
+    hideAuthGate();
+    switchScreen(state.activeScreen || 'brief', { pushHistory: false });
+  });
 
   // Mobile contact step back
   $('contact-mobile-back').addEventListener('click', () => {

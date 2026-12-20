@@ -739,6 +739,14 @@ button:disabled {
   color: var(--muted-strong);
 }
 
+.auth-gate-footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+}
+
 .auth-deeplink-hint {
   padding: 8px 10px;
   border: 1px solid #DFD2BD;

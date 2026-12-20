@@ -194,7 +194,7 @@ export function setSourceFormTab(tab = 'mail') {
 export function updateMailFormFields() {
   const driverSelect = $('mail-driver');
   if (!driverSelect) return;
-  const presetKey = driverSelect.value || 'msgraph';
+  const presetKey = driverSelect.value || 'exmail';
   const preset = MAIL_PRESETS[presetKey] || MAIL_PRESETS.imap;
   const isImap = preset.driver === 'imap';
 
