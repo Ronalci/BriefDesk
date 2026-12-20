@@ -138,6 +138,7 @@ export const state = {
     connections: [],
     suggestions: [],
     notifications: [],
+    notificationRules: [],
     briefRuns: [],
     briefRunsUnavailable: false,
     modelData: null,

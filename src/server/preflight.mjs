@@ -315,7 +315,7 @@ async function defaultChannelProbe({ connection, credential, request = null }) {
       requestTimeoutMs: 5_000,
       maxRetries: 0,
     });
-    const token = await client.getTenantAccessToken({ forceRefresh: true });
+    const token = await client.authorize(true);
     return {
       ok: Boolean(token),
       details: {
@@ -544,4 +544,213 @@ export async function runConnectionProbe({
       connection: store.listConnectionMetadata({ connectionId, nowMs })[0],
     };
   }
+}
+
+export function translateConnectionError(error) {
+  const code = String(error?.code || '').trim();
+  const raw = String(error?.message || error || '').trim();
+  const lower = `${code} ${raw}`.toLowerCase();
+
+  if (
+    error instanceof AuthenticationFailure ||
+    lower.includes('authenticationfailed') ||
+    lower.includes('auth failed') ||
+    lower.includes('login failed') ||
+    lower.includes('invalid credentials') ||
+    lower.includes('command failed') && lower.includes('login')
+  ) {
+    return '账号或授权码验证失败：请确认已在邮箱网页端开启 IMAP，并填入「客户端专用密码 / 授权码」（不是网页登录密码）。';
+  }
+  if (lower.includes('enotfound') || lower.includes('eai_again')) {
+    return '找不到服务器地址：请检查服务器域名拼写是否正确，以及当前网络是否正常。';
+  }
+  if (lower.includes('econnrefused')) {
+    return '无法连接到目标端口：请确认服务已启动且端口号正确（邮箱 IMAP TLS 通常为 993）。';
+  }
+  if (lower.includes('etimedout') || lower.includes('timeout') || lower.includes('aborterror')) {
+    return '连接超时：请检查网络、代理或防火墙设置后重试。';
+  }
+  if (code === '99991663' || code === '99991664' || lower.includes('token invalid') || lower.includes('invalid app')) {
+    return '飞书 App ID 或 App Secret 无效：请在飞书开放平台重新核对应用凭证。';
+  }
+  if (code === '99991672' || lower.includes('no permission') || lower.includes('permission')) {
+    return '飞书应用缺少只读权限：请在飞书开放平台开通 im:chat:readonly 与 im:message.group_msg 并发布应用版本。';
+  }
+  if (lower.includes('certificate') || lower.includes('self signed') || lower.includes('tls')) {
+    return 'TLS 证书校验失败：请检查服务器域名与 TLS 端口（通常为 993）是否匹配。';
+  }
+  return raw || '连接测试失败，请核对填写的配置与网络环境。';
+}
+
+export async function testDraftConnection({
+  kind,
+  body = {},
+  fetchImpl = fetch,
+  imapClientFactory = null,
+} = {}) {
+  const normalizedKind = String(kind || body.kind || '').trim().toLowerCase();
+
+  if (normalizedKind === 'mail' || normalizedKind === 'email') {
+    const driver = String(body.driver || '').trim().toLowerCase();
+    const isImap = ['imap', 'exmail', 'qqmail', 'aliyun', 'netease'].includes(driver);
+    if (isImap) {
+      const host = String(body.host || '').trim();
+      const port = Number(body.port || 993);
+      const user = String(body.user || '').trim();
+      const pass = String(body.pass || body.password || '').trim();
+      if (!host || !Number.isFinite(port) || port < 1 || port > 65535 || !user || !pass) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'invalid_imap_credentials',
+          message: '请先完整填写 IMAP 服务器、端口、邮箱账号和客户端授权码。',
+        };
+      }
+      const createClient =
+        imapClientFactory ||
+        ((cfg) => new ImapFlow({
+          host: cfg.host,
+          port: cfg.port,
+          secure: cfg.port === 993,
+          logger: false,
+          connectionTimeout: 8_000,
+          greetingTimeout: 6_000,
+          socketTimeout: 8_000,
+          auth: { user: cfg.user, pass: cfg.pass },
+        }));
+      const client = createClient({ host, port, user, pass });
+      try {
+        await client.connect();
+        const mailbox = await client.mailboxOpen('INBOX', { readOnly: true });
+        return {
+          ok: true,
+          statusCode: 200,
+          message: `邮箱连接成功（只读模式已验证，收件箱共 ${mailbox?.exists ?? 0} 封邮件，不会改动未读状态）`,
+          details: { mode: 'imap_examine', folder: 'INBOX', exists: mailbox?.exists ?? 0 },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'imap_connection_failed',
+          message: translateConnectionError(err),
+        };
+      } finally {
+        await client.logout?.().catch(() => {});
+      }
+    }
+
+    const shape = validateCredentialShape(driver === 'gmail' ? 'gmail' : 'msgraph', body);
+    if (!shape.ok) {
+      return { ok: false, statusCode: 400, error: shape.error, message: shape.message };
+    }
+    return {
+      ok: true,
+      statusCode: 200,
+      message: 'OAuth 凭证格式校验通过，保存后首次同步将验证租户权限。',
+      details: shape.details,
+    };
+  }
+
+  if (normalizedKind === 'feishu') {
+    const appId = String(body.appId || '').trim();
+    const appSecret = String(body.appSecret || '').trim();
+    const baseUrl = String(body.baseUrl || '').trim();
+    if (!appId || !appSecret) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'invalid_feishu_credentials',
+        message: '请先填写飞书 App ID 和 App Secret。',
+      };
+    }
+    if (baseUrl) {
+      try {
+        const parsed = new URL(baseUrl);
+        if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('invalid_url');
+      } catch {
+        return { ok: false, statusCode: 400, error: 'invalid_feishu_base_url', message: '飞书 API 地址格式无效。' };
+      }
+    }
+    try {
+      const client = feishuClient({
+        appId,
+        appSecret,
+        ...(baseUrl ? { baseUrl } : {}),
+        fetchRequest: fetchImpl,
+        requestTimeoutMs: 6_000,
+        maxRetries: 0,
+      });
+      const token = await client.authorize(true);
+      if (!token) {
+        return { ok: false, statusCode: 400, error: 'feishu_auth_failed', message: '未能换取飞书访问令牌，请核对 App ID 与 App Secret。' };
+      }
+      return {
+        ok: true,
+        statusCode: 200,
+        message: '飞书应用凭证校验通过，可以正常拉取群列表与消息。',
+        details: { mode: 'feishu_token_probe', tokenObtained: true },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'feishu_test_failed',
+        message: translateConnectionError(err),
+      };
+    }
+  }
+
+  if (normalizedKind === 'wecom') {
+    const sidecarUrl = String(body.sidecarUrl || '').trim();
+    const sidecarToken = String(body.sidecarToken || '').trim();
+    if (!sidecarUrl || !sidecarToken) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'invalid_wecom_credentials',
+        message: '请先填写企业微信存档服务地址与访问令牌。',
+      };
+    }
+    let endpoint;
+    try {
+      const parsed = new URL(sidecarUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('invalid_url');
+      endpoint = `${sidecarUrl.replace(/\/+$/, '')}/health`;
+    } catch {
+      return { ok: false, statusCode: 400, error: 'invalid_wecom_sidecar_url', message: '存档服务地址必须是合法的 http(s) 地址。' };
+    }
+    try {
+      const res = await fetchImpl(endpoint, {
+        headers: { Authorization: `Bearer ${sidecarToken}` },
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, statusCode: 400, error: 'sidecar_unauthorized', message: '存档服务令牌验证失败，请核对访问令牌。' };
+      }
+      if (!res.ok) {
+        return { ok: false, statusCode: 400, error: 'sidecar_unhealthy', message: `存档服务返回异常状态（HTTP ${res.status}），请检查服务运行状态。` };
+      }
+      return {
+        ok: true,
+        statusCode: 200,
+        message: '企业微信会话存档服务连接正常。',
+        details: { mode: 'wecom_sidecar_health', status: res.status },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'wecom_test_failed',
+        message: translateConnectionError(err),
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    statusCode: 400,
+    error: 'unsupported_connection_kind',
+    message: '暂不支持该来源类型的连通性测试。',
+  };
 }

@@ -11,7 +11,7 @@ import { normalizeSyncIntervalMs, resolveConnectionSyncSchedule } from '../../db
 import { feishuClient } from '../../feishu.mjs';
 import { getLocalTimeParts } from '../../notify/scheduler.mjs';
 import { constantTimeEqual, extractBearerToken } from '../auth.mjs';
-import { runConnectionProbe, runModelPreflight } from '../preflight.mjs';
+import { runConnectionProbe, runModelPreflight, testDraftConnection } from '../preflight.mjs';
 
 const INLINE_CREDENTIAL_FIELDS = [
   'appId',
@@ -225,6 +225,18 @@ export function registerConnectionRoutes(app, {
       error: result.error,
       recent: store.listModelPreflights({ limit }),
     };
+  });
+
+  // ── Pre-Save Connection Connectivity Test ─────────────────────────────────
+  app.post('/api/v1/connections/test', async (request, reply) => {
+    const body = request.body || {};
+    const result = await testDraftConnection({
+      kind: body.kind,
+      body,
+      fetchImpl: feishuDiscoveryFetch,
+    });
+    const { statusCode, ...payload } = result;
+    return reply.code(statusCode || (result.ok ? 200 : 400)).send(redactSecrets(payload));
   });
 
   // ── Feishu Group Chat Discovery (Zero-Friction Chat Picker) ───────────────

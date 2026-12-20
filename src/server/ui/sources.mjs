@@ -66,7 +66,7 @@ export const MAIL_PRESETS = {
     defaultScopes: 'INBOX, Sent',
     host: '',
     port: '993',
-    hint: '填写要只读同步（EXAMINE）的 IMAP 文件夹路径，多个用逗号分隔（例如 INBOX, Sent）。',
+    hint: '填写要只读同步的邮箱文件夹路径，多个用逗号分隔（例如 INBOX, Sent），不会改变邮件未读状态。',
   },
 };
 
@@ -91,8 +91,8 @@ const SOURCE_FORM_ERRORS = {
   invalid_feishu_base_url: '请填写合法的 http(s) 飞书 API 地址。',
   invalid_lookback_days: '首次回溯天数需在 1 到 90 天之间。',
   invalid_wecom_name: '请填写企业微信连接名称。',
-  invalid_wecom_credentials: '请填写有效的企业 Corp ID 和 Sidecar 访问令牌。',
-  invalid_wecom_sidecar_url: '请填写合法的 http(s) 会话存档 Sidecar 地址（例如 http://wecom-sidecar:3460）。',
+  invalid_wecom_credentials: '请填写有效的企业 Corp ID 和存档服务访问令牌。',
+  invalid_wecom_sidecar_url: '请填写合法的 http(s) 会话存档服务地址（例如 http://wecom-sidecar:3460）。',
   invalid_wecom_rooms: '群 Room ID 格式无效或超出数量上限（最多 100 个）。',
   invalid_webhook_name: '请填写 Webhook 连接名称。',
   invalid_webhook_secret: '自定义 Webhook 密钥至少需要 12 个字符且不能包含控制字符。',
@@ -120,11 +120,20 @@ export function setSourceFormOpen(open, tab = null) {
     for (const formId of ['mail-connection-form', 'feishu-connection-form', 'wecom-connection-form', 'webhook-connection-form']) {
       $(formId)?.reset();
     }
-    for (const errId of ['mail-form-error', 'feishu-form-error', 'wecom-form-error', 'webhook-form-error']) {
+    for (const errId of [
+      'mail-form-error',
+      'feishu-form-error',
+      'wecom-form-error',
+      'webhook-form-error',
+      'mail-test-status',
+      'feishu-test-status',
+      'wecom-test-status',
+    ]) {
       const node = $(errId);
       if (node) {
         node.hidden = true;
         node.textContent = '';
+        node.classList.remove('is-ok', 'is-error');
       }
     }
     const whCreated = $('webhook-created-box');
@@ -844,7 +853,7 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
         : isFeishu
           ? '更新 App Secret（可选）'
           : isWecom
-            ? '更新 Sidecar 访问令牌（可选）'
+            ? '更新存档服务访问令牌（可选）'
             : '更新访问令牌（可选）';
 
     const feishuPickerBox = el('div', { class: 'feishu-chat-picker', hidden: true });
@@ -1029,6 +1038,47 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
     buttons: [editBtn, revokeBtn, deleteBtn].filter(Boolean),
     editPanel,
   };
+}
+
+export async function testDraftSourceConnection(kind, { apiFetch }) {
+  const formId =
+    kind === 'feishu'
+      ? 'feishu-connection-form'
+      : kind === 'wecom'
+        ? 'wecom-connection-form'
+        : 'mail-connection-form';
+  const statusId = `${kind}-test-status`;
+  const btnId = `${kind}-test-btn`;
+  const form = $(formId);
+  const statusEl = $(statusId);
+  const btn = $(btnId);
+  if (!form || !statusEl) return;
+
+  const data = new FormData(form);
+  const payload = { kind };
+  for (const [k, v] of data.entries()) {
+    if (typeof v === 'string' && v.trim()) payload[k] = v.trim();
+  }
+
+  statusEl.hidden = false;
+  statusEl.classList.remove('is-ok', 'is-error');
+  statusEl.textContent = '正在测试连通性，请稍候…';
+  if (btn) btn.disabled = true;
+
+  try {
+    const res = await apiFetch('/api/v1/connections/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    statusEl.classList.add('is-ok');
+    statusEl.textContent = res.message || '连接测试通过，可以保存。';
+  } catch (err) {
+    if (err.status === 401) return;
+    statusEl.classList.add('is-error');
+    statusEl.textContent = err?.payload?.message || err.message || '连接测试失败，请核对填写的配置。';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 export function renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceData, formatLocalTime }) {

@@ -79,7 +79,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     autocomplete: 'new-password',
     placeholder: primary.hasApiKey
       ? `已加密保存（${primary.apiKeyHint || '••••'}），留空保持不变`
-      : '填入 API Key（AES-256-GCM 加密保存在本地）',
+      : '填入 API Key（仅加密保存在本机）',
   });
   const presetHint = el('p', { class: 'gov-meta mail-form-wide', id: 'model-preset-hint', text: '' });
 
@@ -268,7 +268,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
         el('p', {
           text: isDemo
             ? '当前处于样例模式，仅在内存沙箱演示；切回真实工作区后配置会加密持久化。'
-            : '支持云端模型或本机 Ollama，API Key 使用 AES-256-GCM 加密保存在本地，保存后无需重启。',
+            : '支持云端模型或本机 Ollama，API Key 仅加密保存在本机，保存后无需重启。',
         }),
       ),
       el('span', {

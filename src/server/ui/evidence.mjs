@@ -309,7 +309,7 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
     type: 'button',
     class: 'btn-ghost btn-sm',
     id: 'export-eval-case-btn',
-    text: '导出脱敏 Eval 回归用例',
+    text: '导出脱敏评测样本',
     onClick: async () => {
       exportEvalBtn.disabled = true;
       try {

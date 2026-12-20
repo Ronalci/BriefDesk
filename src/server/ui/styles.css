@@ -879,6 +879,68 @@ button:disabled {
   background: rgba(180, 35, 24, 0.08);
 }
 
+.test-conn-status {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+
+.test-conn-status.is-ok {
+  background: #eff8f1;
+  border-color: #b7dfc1;
+  color: #1f5c2e;
+}
+
+.test-conn-status.is-error {
+  background: #fdf2f1;
+  border-color: #f0c2be;
+  color: var(--error, #b42318);
+}
+
+.brief-rule-card {
+  margin-bottom: 16px;
+}
+
+.brief-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 14px;
+  margin-top: 12px;
+}
+
+.brief-rule-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted-strong);
+}
+
+.brief-rule-grid label.sync-toggle-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.brief-rule-grid input[type="time"],
+.brief-rule-grid input[type="text"] {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--strong-line);
+  background: var(--paper);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.brief-rule-wide {
+  grid-column: 1 / -1;
+}
+
 .auth-deeplink-hint {
   padding: 8px 10px;
   border: 1px solid #DFD2BD;

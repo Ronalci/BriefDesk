@@ -42,6 +42,7 @@ import {
   submitMailConnection,
   submitWebhookConnection,
   submitWecomConnection,
+  testDraftSourceConnection,
   updateMailFormFields,
 } from './sources.mjs';
 import {
@@ -798,7 +799,7 @@ function renderBrief({ restoreFocusId = null } = {}) {
               el('span', { class: 'source-catalog-sub', text: '腾讯企业邮 · M365 · Gmail · IMAP' }),
             ),
           ),
-          el('p', { text: '支持腾讯企业邮一键预设与只读 EXAMINE 同步，不改变邮件未读状态。' }),
+          el('p', { text: '支持腾讯企业邮一键预设与只读同步，不会改变邮件未读状态。' }),
           el('div', { class: 'source-catalog-foot' },
             el('span', { class: 'btn-primary btn-sm', text: '添加邮箱' }),
           ),
@@ -831,10 +832,10 @@ function renderBrief({ restoreFocusId = null } = {}) {
             el('span', { class: 'source-catalog-badge tone-gold', 'aria-hidden': 'true', text: '企微' }),
             el('div', {},
               el('h4', { text: '企业微信' }),
-              el('span', { class: 'source-catalog-sub', text: '会话存档 Sidecar' }),
+              el('span', { class: 'source-catalog-sub', text: '会话内容存档' }),
             ),
           ),
-          el('p', { text: '通过本地会话存档 Sidecar 同步企微外部客户群消息与联系人备注。' }),
+          el('p', { text: '通过本地会话存档服务同步企微外部客户群消息与联系人备注。' }),
           el('div', { class: 'source-catalog-foot' },
             el('span', { class: 'btn-secondary btn-sm', text: '连接企业微信' }),
           ),
@@ -1342,9 +1343,10 @@ async function refreshGovernanceData({ full = true } = {}) {
       requests.push(
         apiFetch('/api/v1/identity-suggestions'),
         apiFetch('/api/v1/notifications?limit=30'),
+        apiFetch('/api/v1/notification-rules').catch(() => ({ rules: [] })),
       );
     }
-    const [connRes, , sugRes, notifRes] = await Promise.all(requests);
+    const [connRes, , sugRes, notifRes, rulesRes] = await Promise.all(requests);
     state.governance.connections = connRes.connections || [];
     if (connRes.syncSettings) {
       state.governance.syncSettings = connRes.syncSettings;
@@ -1354,6 +1356,7 @@ async function refreshGovernanceData({ full = true } = {}) {
       state.governance.suggestions = sugRes?.suggestions || [];
       state.governance.pendingSuggestionCount = state.governance.suggestions.length;
       state.governance.notifications = notifRes?.notifications || [];
+      state.governance.notificationRules = rulesRes?.rules || [];
       state.governance.loaded = true;
     }
 
@@ -1655,7 +1658,7 @@ function renderGovernanceBody() {
               }),
               el('p', {
                 text: conns.length === 0
-                  ? '所有凭证均以 AES-256-GCM 加密保存在当前机器本地，随时可暂停或撤权。'
+                  ? '所有凭证均仅加密保存在本机，随时可编辑、暂停或撤权。'
                   : [
                       `${healthyCount}/${conns.length} 正常`,
                       state.lastSyncAt ? `最近同步 ${formatLocalTime(state.lastSyncAt)}` : '待首次同步',
@@ -1734,7 +1737,7 @@ function renderGovernanceBody() {
             el('span', { class: 'source-catalog-badge tone-gold', 'aria-hidden': 'true', text: '企微' }),
             el('span', { class: 'gateway-copy' },
               el('strong', { text: '企业微信' }),
-              el('small', { text: '会话内容存档 Sidecar，同步外部客户群与备注' }),
+              el('small', { text: '会话内容存档服务，同步外部客户群与备注' }),
             ),
             el('span', { class: 'gateway-action' }, el('span', { text: '连接企业微信' }), svgIcon('i-chevron', 14, 14)),
             ),
@@ -1953,7 +1956,118 @@ function renderGovernanceBody() {
     return;
   }
 
-  // Daily briefs and individual reminders
+  // Daily briefs settings + history + individual reminders
+  const rules = state.governance.notificationRules || [];
+  const existingRule = rules[0] || null;
+  const enabledInput = el('input', {
+    type: 'checkbox',
+    id: 'brief-rule-enabled',
+    checked: existingRule ? Boolean(existingRule.enabled) : true,
+    disabled: state.sampleData,
+  });
+  const timeInput = el('input', {
+    type: 'time',
+    id: 'brief-rule-time',
+    value: existingRule?.dailyBriefTime || '09:00',
+    disabled: state.sampleData,
+  });
+  const workdaysInput = el('input', {
+    type: 'checkbox',
+    id: 'brief-rule-workdays',
+    checked: existingRule ? Boolean(existingRule.workdaysOnly) : true,
+    disabled: state.sampleData,
+  });
+  const quietStartInput = el('input', {
+    type: 'time',
+    id: 'brief-rule-quiet-start',
+    value: existingRule?.quietHoursStart || '22:00',
+    disabled: state.sampleData,
+  });
+  const quietEndInput = el('input', {
+    type: 'time',
+    id: 'brief-rule-quiet-end',
+    value: existingRule?.quietHoursEnd || '08:00',
+    disabled: state.sampleData,
+  });
+  const recipientInput = el('input', {
+    type: 'text',
+    id: 'brief-rule-recipient',
+    value: existingRule?.recipientOpenId && existingRule.recipientOpenId !== 'local-web-desk'
+      ? existingRule.recipientOpenId
+      : '',
+    placeholder: '可选：填写飞书接收人 Open ID（ou_...），留空仅在工作台生成',
+    disabled: state.sampleData,
+  });
+  const saveRuleBtn = el('button', {
+    type: 'submit',
+    class: 'btn-primary btn-sm',
+    id: 'brief-rule-save-btn',
+    text: '保存简报时间设置',
+    disabled: state.sampleData,
+  });
+  body.appendChild(
+    el('form', {
+      class: 'gov-card brief-rule-card',
+      onSubmit: async (event) => {
+        event.preventDefault();
+        if (state.sampleData) return;
+        saveRuleBtn.disabled = true;
+        try {
+          const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+          const recipientOpenId = recipientInput.value.trim() || 'local-web-desk';
+          const payload = {
+            id: existingRule?.id || 'daily_morning_brief',
+            enabled: Boolean(enabledInput.checked),
+            recipientOpenId,
+            timezone: existingRule?.timezone || tz,
+            dailyBriefTime: timeInput.value || '09:00',
+            workdaysOnly: Boolean(workdaysInput.checked),
+            quietHoursStart: quietStartInput.value || null,
+            quietHoursEnd: quietEndInput.value || null,
+          };
+          const res = await apiFetch('/api/v1/notification-rules', {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+          if (Array.isArray(res.rules)) state.governance.notificationRules = res.rules;
+          showToast(
+            payload.enabled
+              ? `已保存每日简报设置（${payload.dailyBriefTime}${payload.workdaysOnly ? ' · 仅工作日' : ' · 每天'}）`
+              : '已暂停定时简报生成',
+          );
+          await refreshGovernanceData();
+        } catch (err) {
+          if (err.status !== 401) showToast(`保存定时简报失败：${err.message}`, { error: true });
+        } finally {
+          saveRuleBtn.disabled = false;
+        }
+      },
+    },
+    el('div', { class: 'gov-card-head' },
+      el('h3', { text: '每日定时简报设置' }),
+      el('span', {
+        class: `status-badge ${existingRule ? (existingRule.enabled ? 'tone-green' : 'tone-neutral') : 'tone-neutral'}`,
+        text: existingRule ? (existingRule.enabled ? `已开启 · ${existingRule.dailyBriefTime || '09:00'}` : '已关闭') : '尚未配置',
+      }),
+    ),
+    el('p', {
+      class: 'gov-meta',
+      text: state.sampleData
+        ? '当前为样例模式，切回真实工作区后可自定义每日定时简报时间与免打扰时段。'
+        : '后台同步进程（npm run start:all 或 start:worker）会按此处时间自动汇总每日简报；如需同步发到飞书私信，可填入飞书 Open ID。',
+    }),
+    el('div', { class: 'brief-rule-grid' },
+      el('label', { class: 'sync-toggle-label' }, enabledInput, el('span', { text: '开启每日定时简报' })),
+      el('label', { class: 'sync-toggle-label' }, workdaysInput, el('span', { text: '仅工作日（周一至周五）' })),
+      el('label', {}, el('span', { text: '每日生成时间' }), timeInput),
+      el('label', {}, el('span', { text: '免打扰开始' }), quietStartInput),
+      el('label', {}, el('span', { text: '免打扰结束' }), quietEndInput),
+      el('label', { class: 'brief-rule-wide' }, el('span', { text: '飞书私信接收人 Open ID（可选）' }), recipientInput),
+    ),
+    el('div', { class: 'gov-actions' }, saveRuleBtn),
+    ),
+  );
+
   renderDailyBriefRuns(body);
   body.appendChild(el('h3', { class: 'gov-section-title', text: '个人提醒' }));
   const displayedRuns = new Set(state.governance.briefRuns.map((run) => run.id));
@@ -2000,7 +2114,7 @@ function renderGovernanceBody() {
               el('button', {
                 type: 'button',
                 class: 'btn-secondary btn-sm',
-                text: '去重窗内重试',
+                text: '重新发送',
                 onClick: async () => {
                   try {
                     const res = await apiFetch('/api/v1/notifications/send', {
@@ -2432,6 +2546,15 @@ function bindEvents() {
   $('webhook-connection-form')?.addEventListener('submit', (event) =>
     submitWebhookConnection(event, { apiFetch, refreshGovernanceData }),
   );
+  $('mail-test-btn')?.addEventListener('click', () => {
+    void testDraftSourceConnection('mail', { apiFetch });
+  });
+  $('feishu-test-btn')?.addEventListener('click', () => {
+    void testDraftSourceConnection('feishu', { apiFetch });
+  });
+  $('wecom-test-btn')?.addEventListener('click', () => {
+    void testDraftSourceConnection('wecom', { apiFetch });
+  });
   $('mail-form-cancel').addEventListener('click', () => {
     setMailForm(false);
     $('mail-add-btn')?.focus();

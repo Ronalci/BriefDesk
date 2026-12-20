@@ -46,10 +46,11 @@ This repository contains the core services and Web console. The website, other c
 
 | Command | Purpose | Data and processes |
 | --- | --- | --- |
-| `npm start` | Run your own workspace (recommended) | Alias for `npm run start:api`. Persists your real data in `./data` and loads `.env` from the checkout root. An empty workspace opens a clean **Connect your sources** guide (Email / Feishu / WeCom) and includes a **1-click Sample Mode preview** (`/?mode=demo`) powered by an isolated in-memory sandbox that never writes to your SQLite database. Run `npm run start:worker` separately for live sync, judgment jobs and scheduled briefs. |
+| `npm run start:all` | Run your own workspace (recommended) | Launches both the API/Web console and background Worker/Collector together. Persists your real data in `./data`, supports configuring AI models (DeepSeek / OpenAI / Anthropic / local Ollama), connecting Email / Feishu / WeCom / Webhooks with pre-save connectivity tests, and scheduling daily briefs directly in the Web UI, plus a **1-click Sample Mode preview** (`/?mode=demo`). |
+| `npm start` | API + Web console only | Alias for `npm run start:api` for split-process deployments. Run `npm run start:worker` separately for live sync, judgment jobs and scheduled briefs. |
 | `npm run demo:web` | Standalone interactive demo | Boots directly into Sample Mode with 4 fictional cases and an offline mock model on `127.0.0.1` without sign-in. Uses a temporary data directory by default and cleans it up on `Ctrl+C`. |
 
-Both commands use port **3456** by default. Inside your real workspace (`npm start`), you can switch between **Real workspace** and **Sample mode** anytime from the top-left badge, onboarding card, or Settings menu without starting a second server.
+All commands use port **3456** by default. Inside your real workspace, you can switch between **Real workspace** and **Sample mode** anytime from the top-left badge, onboarding card, or Settings menu without starting a second server.
 
 ## Try the Web demo in 60 seconds
 

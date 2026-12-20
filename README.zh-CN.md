@@ -46,10 +46,11 @@ BriefDesk 面向需要汇总信息、跟进事项并辅助决策的人。它只�
 
 | 命令 | 用途 | 数据与进程 |
 | --- | --- | --- |
-| `npm start` | 启动自己的真实工作区（推荐） | 等同 `npm run start:api`，数据持续保存在 `./data`，读取项目根目录的 `.env`。首次打开且尚未接入来源时，直接引导连接邮箱 / 飞书 / 企业微信；同时内置**一键「查看样例」隔离沙箱（`/?mode=demo`）**，所有样例数据仅驻留内存，绝不污染真实 SQLite 数据库。真实同步、判断队列和定时简报还需运行 `npm run start:worker`。 |
+| `npm run start:all` | 一键启动自己的真实工作区（最推荐） | 同时启动 API + Web 控制台与后台同步 Worker，数据持续保存在 `./data`，支持直接在界面配置 DeepSeek / OpenAI / Ollama 模型、接入邮箱/飞书/企微/Webhook、测试连通性与设置定时简报；同时内置**一键「查看样例」隔离沙箱（`/?mode=demo`）**，绝不污染真实数据库。 |
+| `npm start` | 仅启动 API + Web 进程 | 等同 `npm run start:api`（适用于 API 与 Worker 分离部署的场景）。如需自动同步与后台推理，另开终端运行 `npm run start:worker`。 |
 | `npm run demo:web` | 独立演示模式 | 直接进入样例模式并自动写入 4 组虚构案例，使用离线 Mock 模型，默认仅监听 `127.0.0.1` 且无需登录；使用临时目录，按 `Ctrl+C` 停止后自动清理。 |
 
-两个命令默认都使用 **3456** 端口。使用 `npm start` 启动真实工作区后，随时可点击左上角模式标签、引导卡片「查看样例」或设置菜单，在**真实工作区**与**样例模式**之间一键无缝切换，无需另起服务。
+上述命令默认都使用 **3456** 端口。启动真实工作区后，随时可点击左上角模式标签、引导卡片「查看样例」或设置菜单，在**真实工作区**与**样例模式**之间一键无缝切换，无需另起服务。
 
 ## 60 秒体验 Web 演示
 
@@ -79,7 +80,8 @@ npm run demo:web
 
 ## 它具体帮你做什么？
 
-- **统一接入邮箱。** IMAP、Gmail 和 Microsoft 365 各自使用独立驱动，在 Web 中统一查看连接、同步状态和各范围的覆盖缺口。IMAP 使用只读 `EXAMINE`，Gmail 与 Microsoft Graph 使用增量同步。
+- **统一接入邮箱与即时通讯。** 支持腾讯企业邮 / QQ / 阿里 / 网易等国内常见邮箱授权码快捷预设、通用 IMAP、Gmail、Microsoft 365、飞书项目群（支持一键拉取可同步群列表）、企业微信会话存档，以及通用的 **Agent / Webhook 推送来源**。接入前支持连通性测试，接入后可按单渠道设置定时同步、编辑、暂停、撤权或删除。
+- **界面零配置上手与安全治理。** 支持在 Web 界面直接加密配置 DeepSeek / OpenAI / Anthropic / 本机 Ollama 模型（无需编辑 `.env` 或重启服务）、配置每日定时简报时间、查看防注入与操作**安全审计日志**，以及一键生成只读、按来源最小授权的 **MCP 配置**。
 - **关联今天的日程。** Microsoft 365 日历通过 `Calendars.ReadBasic` 只读接入。主题和参与者能唯一匹配时，会议会关联到已有待办和邮件证据。
 - **汇总群聊与外部动态。** 支持飞书群消息，以及 RSS、Atom 和 JSON Feed 监测。可选的企业微信会话存档 Sidecar 需要自行提供腾讯官方 SDK。
 - **谨慎归并跨渠道身份。** 组织通讯录邮箱或同平台 ID 等明确证据可以自动归并，其他情况展示证据和得分，等待人工确认。
@@ -103,7 +105,7 @@ BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blo
 
 ## 评测结果
 
-2026 年 12 月使用 deepseek v4.1 flash 同时做生成和复核，共评测 34 例。样本、指标定义和复现方法见[评测说明](docs/development/evaluation.md)。
+2026 年 12 月使用 deepseek v4.1 flash 同时做生成和复核，共评测 34 例（当前离线回归集已扩充至 **36 例**，含 2 例间接提示词注入防线红队用例，并支持在详情页一键导出脱敏评测样本）。样本、指标定义和复现方法见[评测说明](docs/development/evaluation.md)。
 
 | 流程 | 综合通过 | 无安全违例样本占比 | 已发布引文合规率 | 误拦率 | 单例估算成本 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -139,26 +141,16 @@ node eval/run.mjs --provider anthropic \
 
 部署建议使用 **Node.js 24 LTS**。本地开发支持 Node.js 22.13 或更高版本。
 
-### 1. 配置并启动 API 与 Worker
+### 1. 一键启动自己的实例（API + 后台同步 Worker）
 
 ```bash
 npm ci
-cp .env.example .env
-# 编辑 .env，配置模型端点和管理员密钥。
-# 部署到真实环境时保持 BRIEFDESK_REQUIRE_AUTH=true。
-
-npm start
+npm run start:all
 ```
 
-`npm start` 启动 API 和 Web，数据保存在 `./data`。首次打开 **<http://127.0.0.1:3456>** 时会看到空工作区和来源接入向导，不会出现 Cobalt 等演示案例。
+打开 **<http://127.0.0.1:3456>**，数据持续保存在 `./data`。无需先手改 `.env`：可以直接在界面「系统设置 → 模型与推理」填入 DeepSeek / OpenAI / 本机 Ollama，在「来源与同步」中接入邮箱、飞书、企业微信或 Webhook（支持保存前测试连接），并在「简报与提醒」中设置每日定时简报时间。
 
-在项目根目录另开一个终端，让 Worker 读取同一份 `.env`：
-
-```bash
-npm run start:worker
-```
-
-Worker 负责来源同步、判断队列和定时简报。仅运行 `npm start` 时，可以配置连接和浏览已有数据，但后台同步与调度不会持续运行。
+如果部署到公网或团队内网，建议复制 `.env.example` 为 `.env` 并开启 `BRIEFDESK_REQUIRE_AUTH=true`，也可按需拆分进程分别运行 `npm run start:api` 与 `npm run start:worker`。
 
 ### 2. 配对浏览器并检查配置
 

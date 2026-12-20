@@ -214,3 +214,114 @@ test('Stage 3: connection edit, revoke, hard/soft delete & webhook test push wor
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Stage 4: pre-save connectivity test translates errors cleanly & daily brief rule persists via UI API', async () => {
+  const dir = makeTmpDir('briefdesk-stage4-');
+  const dbPath = join(dir, 'briefdesk.sqlite');
+  const vaultDir = join(dir, 'vault');
+  const keyFilePath = join(dir, 'master.key');
+  const fakeFetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('tenant_access_token')) {
+      const parsed = JSON.parse(init?.body || '{}');
+      if (parsed.app_secret === 'good-secret') {
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: 't-ok', expire: 7200 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 99991663, msg: 'app secret invalid' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (u.endsWith('/health')) {
+      if (init?.headers?.Authorization === 'Bearer good-token') {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: false }), { status: 401 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const app = buildApp({
+    dbPath,
+    vaultDir,
+    keyFilePath,
+    requireAuth: false,
+    serveUi: false,
+    logger: false,
+    feishuDiscoveryFetch: fakeFetch,
+  });
+
+  try {
+    // 1. Pre-save Feishu test: happy path & translated Chinese auth error
+    const feishuOk = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections/test',
+      payload: { kind: 'feishu', appId: 'cli_ok', appSecret: 'good-secret' },
+    });
+    assert.equal(feishuOk.statusCode, 200);
+    assert.equal(feishuOk.json().ok, true);
+
+    const feishuBad = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections/test',
+      payload: { kind: 'feishu', appId: 'cli_bad', appSecret: 'wrong-secret' },
+    });
+    assert.equal(feishuBad.statusCode, 400);
+    assert.equal(feishuBad.json().ok, false);
+    assert.match(feishuBad.json().message, /飞书|凭证|令牌/);
+
+    // 2. Pre-save WeCom test: happy path & unauthorized Chinese hint
+    const wecomOk = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections/test',
+      payload: { kind: 'wecom', sidecarUrl: 'http://127.0.0.1:3460', sidecarToken: 'good-token' },
+    });
+    assert.equal(wecomOk.statusCode, 200);
+    assert.equal(wecomOk.json().ok, true);
+
+    const wecomBad = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections/test',
+      payload: { kind: 'wecom', sidecarUrl: 'http://127.0.0.1:3460', sidecarToken: 'bad-token' },
+    });
+    assert.equal(wecomBad.statusCode, 400);
+    assert.match(wecomBad.json().message, /令牌/);
+
+    // 3. Pre-save Mail IMAP missing fields returns Chinese guidance
+    const mailMissing = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections/test',
+      payload: { kind: 'mail', driver: 'exmail', host: 'imap.exmail.qq.com', port: '993', user: 'a@b.com' },
+    });
+    assert.equal(mailMissing.statusCode, 400);
+    assert.match(mailMissing.json().message, /授权码/);
+
+    // 4. Daily brief schedule UI payload saves & reads back cleanly via /api/v1/notification-rules
+    const putRule = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/notification-rules',
+      payload: {
+        id: 'daily_morning_brief',
+        enabled: true,
+        recipientOpenId: 'local-web-desk',
+        timezone: 'Asia/Shanghai',
+        dailyBriefTime: '08:30',
+        workdaysOnly: true,
+        quietHoursStart: '22:00',
+        quietHoursEnd: '08:00',
+      },
+    });
+    assert.equal(putRule.statusCode, 200);
+    const getRules = await app.inject({ method: 'GET', url: '/api/v1/notification-rules' });
+    assert.equal(getRules.statusCode, 200);
+    assert.equal(getRules.json().rules.length, 1);
+    assert.equal(getRules.json().rules[0].dailyBriefTime, '08:30');
+    assert.equal(getRules.json().rules[0].workdaysOnly, true);
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
