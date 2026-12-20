@@ -204,9 +204,9 @@
         <section class="screen-panel" id="screen-brief" aria-labelledby="topbar-title">
           <section class="workspace-onboarding" id="workspace-onboarding" aria-labelledby="workspace-onboarding-title" hidden>
             <h2 id="workspace-onboarding-title">先连接你的信息来源</h2>
-            <p>当前为你的真实工作区（数据加密保存在本地）。接入邮箱、飞书或企业微信后，BriefDesk 会自动生成可溯源的每日简报。</p>
+            <p>当前为你的真实工作区（数据加密保存在本地）。接入邮箱、飞书或企业微信后，BriefDesk 会自动生成可溯源的每日简报。可先接入来源，再按单个渠道设置自动获取时间。</p>
             <div class="onboarding-actions">
-              <button type="button" class="btn-primary" id="onboarding-connect-btn">添加第一个邮箱</button>
+              <button type="button" class="btn-primary" id="onboarding-connect-btn">添加邮箱</button>
               <button type="button" class="btn-secondary" id="onboarding-connect-im-btn">连接飞书 / 企微</button>
               <button type="button" class="btn-ghost" id="sample-mode-option" hidden>查看样例</button>
             </div>
@@ -327,17 +327,6 @@
                   </select>
                 </label>
                 <label>连接名称 <input name="displayName" required maxlength="120" placeholder="例如 腾讯企业工作邮箱"></label>
-                <label>自动同步频率
-                  <select name="syncIntervalMs" id="mail-sync-interval">
-                    <option value="inherit">跟随全局默认</option>
-                    <option value="60000">每 1 分钟</option>
-                    <option value="300000">每 5 分钟</option>
-                    <option value="900000">每 15 分钟</option>
-                    <option value="1800000">每 30 分钟</option>
-                    <option value="3600000">每 1 小时</option>
-                    <option value="0">仅手动同步</option>
-                  </select>
-                </label>
                 <label class="mail-form-wide"><span id="mail-scope-label">文件夹 ID</span>
                   <input name="scopes" id="mail-scopes" aria-describedby="mail-scope-hint">
                 </label>
@@ -377,17 +366,6 @@
                 <label>飞书 App ID <input name="appId" required maxlength="128" placeholder="cli_xxxxxxxxxxxxxxxx"></label>
                 <label>飞书 App Secret <input name="appSecret" type="password" required maxlength="256" autocomplete="new-password"></label>
                 <label>首次回溯天数 <input name="lookbackDays" type="number" value="7" min="1" max="90"></label>
-                <label>自动同步频率
-                  <select name="syncIntervalMs">
-                    <option value="inherit">跟随全局默认</option>
-                    <option value="60000">每 1 分钟</option>
-                    <option value="300000">每 5 分钟</option>
-                    <option value="900000">每 15 分钟</option>
-                    <option value="1800000">每 30 分钟</option>
-                    <option value="3600000">每 1 小时</option>
-                    <option value="0">仅手动同步</option>
-                  </select>
-                </label>
                 <label class="mail-form-wide">要同步的群 Chat ID（多个用逗号或换行分隔，可选）
                   <input name="chatIds" placeholder="oc_xxxxxxxxxxxxxxxx, oc_yyyyyyyyyyyyyyyy">
                 </label>
@@ -407,17 +385,6 @@
                 <label>Sidecar 服务地址 <input name="sidecarUrl" required maxlength="512" placeholder="http://wecom-sidecar:3460"></label>
                 <label>Sidecar 访问令牌 <input name="sidecarToken" type="password" required maxlength="512" autocomplete="new-password"></label>
                 <label>外部联系人 Secret（可选） <input name="corpSecret" type="password" maxlength="256" autocomplete="new-password" placeholder="用于读取客户备注名与公司"></label>
-                <label>自动同步频率
-                  <select name="syncIntervalMs">
-                    <option value="inherit">跟随全局默认</option>
-                    <option value="60000">每 1 分钟</option>
-                    <option value="300000">每 5 分钟</option>
-                    <option value="900000">每 15 分钟</option>
-                    <option value="1800000">每 30 分钟</option>
-                    <option value="3600000">每 1 小时</option>
-                    <option value="0">仅手动同步</option>
-                  </select>
-                </label>
                 <label class="mail-form-wide">允许同步的群 Room ID（多个用逗号分隔，留空表示同步全部已存档范围）
                   <input name="approvedRooms" placeholder="wr_xxxxxxxxxxxxxxxx">
                 </label>

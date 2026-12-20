@@ -610,6 +610,70 @@ function renderBrief({ restoreFocusId = null } = {}) {
 
   if (items.length === 0 && isFirstRun) {
     $('brief-calendar').hidden = true;
+    list.appendChild(
+      el('section', { class: 'home-channel-catalog', 'aria-label': '接入信息来源' },
+        el('div', { class: 'home-channel-head' },
+          el('h3', { text: '选择要接入的来源' }),
+          el('p', { text: '接入后可展开菜单查看状态、同步与自动获取频率，凭证仅保存在本机。' }),
+        ),
+        el('div', { class: 'source-catalog-grid' },
+          el('button', {
+            type: 'button',
+            class: 'source-catalog-card is-action',
+            id: 'home-connect-mail-btn',
+            onClick: () => openFirstConnection('mail'),
+          },
+          el('div', { class: 'source-catalog-head' },
+            el('span', { class: 'source-catalog-badge tone-blue', 'aria-hidden': 'true', text: 'MAIL' }),
+            el('div', {},
+              el('h4', { text: '工作邮箱' }),
+              el('span', { class: 'source-catalog-sub', text: '腾讯企业邮 · M365 · Gmail · IMAP' }),
+            ),
+          ),
+          el('p', { text: '支持腾讯企业邮一键预设与只读 EXAMINE 同步，不改变邮件未读状态。' }),
+          el('div', { class: 'source-catalog-foot' },
+            el('span', { class: 'btn-primary btn-sm', text: '添加邮箱' }),
+          ),
+          ),
+          el('button', {
+            type: 'button',
+            class: 'source-catalog-card is-action',
+            id: 'home-connect-feishu-btn',
+            onClick: () => openFirstConnection('feishu'),
+          },
+          el('div', { class: 'source-catalog-head' },
+            el('span', { class: 'source-catalog-badge tone-green', 'aria-hidden': 'true', text: '飞书' }),
+            el('div', {},
+              el('h4', { text: '飞书项目群' }),
+              el('span', { class: 'source-catalog-sub', text: '企业自建应用 · 只读同步' }),
+            ),
+          ),
+          el('p', { text: '填入飞书 App ID 与 App Secret，自动回溯项目群消息与云文档引用。' }),
+          el('div', { class: 'source-catalog-foot' },
+            el('span', { class: 'btn-secondary btn-sm', text: '连接飞书' }),
+          ),
+          ),
+          el('button', {
+            type: 'button',
+            class: 'source-catalog-card is-action',
+            id: 'home-connect-wecom-btn',
+            onClick: () => openFirstConnection('wecom'),
+          },
+          el('div', { class: 'source-catalog-head' },
+            el('span', { class: 'source-catalog-badge tone-gold', 'aria-hidden': 'true', text: '企微' }),
+            el('div', {},
+              el('h4', { text: '企业微信' }),
+              el('span', { class: 'source-catalog-sub', text: '会话存档 Sidecar' }),
+            ),
+          ),
+          el('p', { text: '通过本地会话存档 Sidecar 同步企微外部客户群消息与联系人备注。' }),
+          el('div', { class: 'source-catalog-foot' },
+            el('span', { class: 'btn-secondary btn-sm', text: '连接企业微信' }),
+          ),
+          ),
+        ),
+      ),
+    );
     return;
   }
 
@@ -1352,7 +1416,6 @@ function renderGovernanceBody() {
                   : [
                       `${healthyCount}/${conns.length} 正常`,
                       state.lastSyncAt ? `最近同步 ${formatLocalTime(state.lastSyncAt)}` : '待首次同步',
-                      '修改同步频率无需重启 Worker',
                     ].join(' · '),
               }),
             ),
@@ -1368,58 +1431,69 @@ function renderGovernanceBody() {
             }, el('span', { text: state.syncStatus === 'syncing' ? '同步中…' : '同步全部' })) : null,
           ),
         ),
-        renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }),
+        conns.length > 0 ? renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }) : null,
       ),
     );
 
     if (conns.length === 0) {
       body.appendChild(
-        el('section', { class: 'source-catalog-section', 'aria-label': '快速接入信息来源' },
-          el('div', { class: 'source-section-head' },
-            el('div', {},
-              el('h3', { text: '选择要接入的渠道' }),
-              el('p', { text: '支持只读同步，不会修改你的邮件未读状态或代发任何消息' }),
+        el('section', { class: 'source-guided-flow', 'aria-label': '接入信息来源' },
+          el('div', { class: 'source-guided-steps' },
+            el('div', { class: 'source-guided-step' },
+              el('span', { class: 'source-guided-num', text: '1' }),
+              el('div', {},
+                el('strong', { text: '选择渠道并完成接入' }),
+                el('p', { text: '先填入链接凭证，凭证只保存在本机。' }),
+              ),
+            ),
+            el('div', { class: 'source-guided-step' },
+              el('span', { class: 'source-guided-num', text: '2' }),
+              el('div', {},
+                el('strong', { text: '首次只读同步并核对内容' }),
+                el('p', { text: '接入后回到此页点「立即同步」，确认邮件与群聊能正常读取。' }),
+              ),
+            ),
+            el('div', { class: 'source-guided-step' },
+              el('span', { class: 'source-guided-num', text: '3' }),
+              el('div', {},
+                el('strong', { text: '按单渠道设置自动获取时间' }),
+                el('p', { text: '接入成功后会展开该渠道的同步频率与暂停控制，按需单独配置。' }),
+              ),
             ),
           ),
-          el('div', { class: 'source-catalog-grid' },
-            el('article', { class: 'source-catalog-card' },
-              el('div', { class: 'source-catalog-head' },
-                el('span', { class: 'source-catalog-badge tone-blue', 'aria-hidden': 'true', text: 'MAIL' }),
-                el('div', {},
-                  el('h4', { text: '工作邮箱' }),
-                  el('span', { class: 'source-catalog-sub', text: '腾讯企业邮 · M365 · Gmail · IMAP' }),
-                ),
-              ),
-              el('p', { text: '内置腾讯企业邮箱、QQ/阿里/网易 IMAP 一键预设，以及 Microsoft 365 与 Gmail 增量同步。' }),
-              el('div', { class: 'source-catalog-foot' },
-                el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true, 'mail') }),
-              ),
+          el('div', { class: 'gateway-list', role: 'group', 'aria-label': '选择接入渠道' },
+            el('button', {
+              type: 'button', class: 'gateway-row', id: 'mail-add-btn',
+              onClick: () => setMailForm(true, 'mail'),
+            },
+            el('span', { class: 'source-catalog-badge tone-blue', 'aria-hidden': 'true', text: 'MAIL' }),
+            el('span', { class: 'gateway-copy' },
+              el('strong', { text: '工作邮箱' }),
+              el('small', { text: '腾讯企业邮 · M365 · Gmail · IMAP，只读同步不改未读状态' }),
             ),
-            el('article', { class: 'source-catalog-card' },
-              el('div', { class: 'source-catalog-head' },
-                el('span', { class: 'source-catalog-badge tone-green', 'aria-hidden': 'true', text: '飞书' }),
-                el('div', {},
-                  el('h4', { text: '飞书项目群' }),
-                  el('span', { class: 'source-catalog-sub', text: '企业自建应用 · 只读权限' }),
-                ),
-              ),
-              el('p', { text: '填入飞书 App ID / App Secret 即可自动回溯项目群消息、引用回复与云文档链接。' }),
-              el('div', { class: 'source-catalog-foot' },
-                el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'feishu-add-btn', text: '连接飞书', onClick: () => setMailForm(true, 'feishu') }),
-              ),
+            el('span', { class: 'gateway-action' }, el('span', { text: '添加邮箱' }), svgIcon('i-chevron', 14, 14)),
             ),
-            el('article', { class: 'source-catalog-card' },
-              el('div', { class: 'source-catalog-head' },
-                el('span', { class: 'source-catalog-badge tone-gold', 'aria-hidden': 'true', text: '企微' }),
-                el('div', {},
-                  el('h4', { text: '企业微信' }),
-                  el('span', { class: 'source-catalog-sub', text: '会话内容存档 Sidecar' }),
-                ),
-              ),
-              el('p', { text: '通过本地会话存档 Sidecar 接入企微外部客户群消息，并自动匹配客户备注与公司。' }),
-              el('div', { class: 'source-catalog-foot' },
-                el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企业微信', onClick: () => setMailForm(true, 'wecom') }),
-              ),
+            el('button', {
+              type: 'button', class: 'gateway-row', id: 'feishu-add-btn',
+              onClick: () => setMailForm(true, 'feishu'),
+            },
+            el('span', { class: 'source-catalog-badge tone-green', 'aria-hidden': 'true', text: '飞书' }),
+            el('span', { class: 'gateway-copy' },
+              el('strong', { text: '飞书项目群' }),
+              el('small', { text: '企业自建应用，自动回溯群消息与云文档引用' }),
+            ),
+            el('span', { class: 'gateway-action' }, el('span', { text: '连接飞书' }), svgIcon('i-chevron', 14, 14)),
+            ),
+            el('button', {
+              type: 'button', class: 'gateway-row', id: 'wecom-add-btn',
+              onClick: () => setMailForm(true, 'wecom'),
+            },
+            el('span', { class: 'source-catalog-badge tone-gold', 'aria-hidden': 'true', text: '企微' }),
+            el('span', { class: 'gateway-copy' },
+              el('strong', { text: '企业微信' }),
+              el('small', { text: '会话内容存档 Sidecar，同步外部客户群与备注' }),
+            ),
+            el('span', { class: 'gateway-action' }, el('span', { text: '连接企业微信' }), svgIcon('i-chevron', 14, 14)),
             ),
           ),
         ),
@@ -1429,35 +1503,24 @@ function renderGovernanceBody() {
 
     body.appendChild(el('div', { class: 'source-section-head' },
       el('div', {},
-        el('h3', { text: `工作邮箱（${mailConnections.length}）` }),
-        el('p', { text: '支持 Microsoft 365、Gmail、腾讯企业邮箱及通用 IMAP' }),
-      ),
-      el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true, 'mail') }),
-    ));
-    if (mailConnections.length > 0) {
-      const mailGrid = el('div', { class: 'source-cards-grid' });
-      for (const conn of mailConnections) mailGrid.appendChild(renderMailConnection(conn));
-      body.appendChild(mailGrid);
-    } else {
-      body.appendChild(el('div', { class: 'source-empty-inline' },
-        el('span', { text: '暂未接入邮箱连接，点击右上角「添加邮箱」即可配置腾讯企业邮、Outlook 或 Gmail。' }),
-      ));
-    }
-
-    body.appendChild(el('div', { class: 'source-section-head' },
-      el('div', {},
-        el('h3', { text: `飞书、企微及其他来源（${otherConnections.length}）` }),
-        el('p', { text: '飞书项目群、企业微信会话存档与公开信源同步状态' }),
+        el('h3', { text: `已接入来源（${conns.length}）` }),
+        el('p', { text: '可对每个来源单独设置自动获取或暂停同步，修改后立即生效' }),
       ),
       el('div', { class: 'source-section-actions' },
+        el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true, 'mail') }),
         el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'feishu-add-btn', text: '连接飞书', onClick: () => setMailForm(true, 'feishu') }),
         el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企业微信', onClick: () => setMailForm(true, 'wecom') }),
       ),
     ));
+    body.appendChild(renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }));
+
+    if (mailConnections.length > 0) {
+      const mailGrid = el('div', { class: 'source-cards-grid' });
+      for (const conn of mailConnections) mailGrid.appendChild(renderMailConnection(conn));
+      body.appendChild(mailGrid);
+    }
+
     if (otherConnections.length === 0) {
-      body.appendChild(el('div', { class: 'source-empty-inline' },
-        el('span', { text: '暂未接入飞书或企业微信，点击右上角即可配置跨渠道群聊同步。' }),
-      ));
       return;
     }
     const otherGrid = el('div', { class: 'source-cards-grid' });
@@ -2010,7 +2073,7 @@ function bindEvents() {
     openGovernancePage('connections', $('onboarding-connect-btn'));
     setMailForm(true, tab);
   };
-  $('onboarding-connect-btn').addEventListener('click', () => openFirstConnection('mail'));
+  $('onboarding-connect-btn')?.addEventListener('click', () => openFirstConnection('mail'));
   $('onboarding-connect-im-btn')?.addEventListener('click', () => openFirstConnection('feishu'));
 
   // Mobile contact step back

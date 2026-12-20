@@ -247,7 +247,7 @@ export async function submitMailConnection(event, { apiFetch, refreshGovernanceD
       }),
     });
     setSourceFormOpen(false);
-    showToast(`已保存「${preset.label}」连接，可在下方立即同步或等待自动获取`);
+    showToast(`已保存「${preset.label}」连接，可在下方立即同步或设置自动获取频率`);
     await refreshGovernanceData({ full: true });
     $('mail-add-btn')?.focus();
   } catch (error) {
@@ -285,7 +285,7 @@ export async function submitFeishuConnection(event, { apiFetch, refreshGovernanc
       }),
     });
     setSourceFormOpen(false);
-    showToast('已保存飞书连接，可点击「检查连接」或「立即同步」验证');
+    showToast('已保存飞书连接，可在下方立即同步或设置自动获取频率');
     await refreshGovernanceData({ full: true });
   } catch (error) {
     if (error.status === 401) return;
@@ -323,7 +323,7 @@ export async function submitWecomConnection(event, { apiFetch, refreshGovernance
       }),
     });
     setSourceFormOpen(false);
-    showToast('已保存企业微信连接，可点击「检查连接」或「立即同步」验证');
+    showToast('已保存企业微信连接，可在下方立即同步或设置自动获取频率');
     await refreshGovernanceData({ full: true });
   } catch (error) {
     if (error.status === 401) return;
@@ -415,19 +415,22 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
     },
   });
 
-  return el('div', { class: 'sources-hero-schedule', 'aria-label': '自动获取频率设置' },
-    el('div', { class: 'sources-schedule-meta' },
-      el('strong', { text: '自动定时获取' }),
-      el('span', {
-        class: `status-badge ${isEnabled ? 'tone-green' : 'tone-neutral'}`,
-        id: 'global-sync-status-badge',
-        text: statusLabel,
-      }),
+  return el('section', { class: 'sync-schedule-card', 'aria-label': '默认定时获取频率设置' },
+    el('div', { class: 'sync-schedule-head' },
+      el('div', { class: 'sources-schedule-meta' },
+        el('h3', { text: '默认自动获取' }),
+        el('span', {
+          class: `status-badge ${isEnabled ? 'tone-green' : 'tone-neutral'}`,
+          id: 'global-sync-status-badge',
+          text: statusLabel,
+        }),
+      ),
+      el('span', { class: 'sync-schedule-note', text: '仅作为新接入或未单独设置的渠道默认值；已接入渠道可在各自卡片内单独调整时间。' }),
     ),
     el('div', { class: 'sync-schedule-controls' },
       el('label', { class: 'sync-toggle-label' },
         toggleInput,
-        el('span', { text: '开启自动同步' }),
+        el('span', { text: '开启默认定时自动获取' }),
       ),
       el('label', { class: 'sync-select-label' },
         el('span', { text: '默认频率' }),
@@ -529,8 +532,10 @@ export function renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceD
       });
 
   return el('div', { class: 'source-schedule-bar' },
-    el('span', { class: 'source-schedule-label', text: '同步频率' }),
-    select,
+    el('div', { class: 'source-schedule-main' },
+      el('span', { class: 'source-schedule-label', text: '定时获取' }),
+      select,
+    ),
     pauseBtn,
   );
 }
