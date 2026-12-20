@@ -42,7 +42,7 @@ export function createStore({
       FROM job_queue
     `).get();
     const counts = {
-      connections: db.prepare('SELECT COUNT(*) AS c FROM connection').get().c,
+      connections: db.prepare("SELECT COUNT(*) AS c FROM connection WHERE status != 'deleted'").get().c,
       credentials: db.prepare('SELECT COUNT(*) AS c FROM credential').get().c,
       sourceVersions: db.prepare('SELECT COUNT(*) AS c FROM source_version').get().c,
       identities: db.prepare('SELECT COUNT(*) AS c FROM identity').get().c,
@@ -122,6 +122,9 @@ export function createStore({
     resolveConfiguredProviders: connections.resolveConfiguredProviders,
     buildTestProvider: connections.buildTestProvider,
     updateConnectionSchedule: connections.updateConnectionSchedule,
+    updateConnectionDetails: connections.updateConnectionDetails,
+    revokeConnection: connections.revokeConnection,
+    deleteConnection: connections.deleteConnection,
     saveConnectionCredential: connections.saveConnectionCredential,
     loadConnectionCredential: connections.loadConnectionCredential,
     getCredentialMetadata: connections.getCredentialMetadata,

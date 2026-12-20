@@ -613,10 +613,14 @@ export function createConnectionsModule({
     }));
   }
 
-  function listConnectionMetadata({ connectionId = null, nowMs = Date.now() } = {}) {
+  function listConnectionMetadata({ connectionId = null, includeDeleted = false, nowMs = Date.now() } = {}) {
     const connections = connectionId
-      ? db.prepare(`SELECT * FROM connection WHERE id = ?`).all(connectionId)
-      : db.prepare(`SELECT * FROM connection ORDER BY created_at ASC, id ASC`).all();
+      ? (includeDeleted
+          ? db.prepare(`SELECT * FROM connection WHERE id = ?`).all(connectionId)
+          : db.prepare(`SELECT * FROM connection WHERE id = ? AND status != 'deleted'`).all(connectionId))
+      : (includeDeleted
+          ? db.prepare(`SELECT * FROM connection ORDER BY created_at ASC, id ASC`).all()
+          : db.prepare(`SELECT * FROM connection WHERE status != 'deleted' ORDER BY created_at ASC, id ASC`).all());
 
     if (connections.length === 0) return [];
 
@@ -784,6 +788,134 @@ export function createConnectionsModule({
     });
   }
 
+  function updateConnectionDetails({
+    connectionId,
+    displayName,
+    scopePatch = null,
+    credential = undefined,
+    reactivate = false,
+    nowMs = Date.now(),
+  } = {}) {
+    const connId = String(connectionId || '').trim();
+    if (!connId) throw new Error('connection_id_required');
+    const row = db
+      .prepare(`SELECT id, channel, display_name, status, scope_json FROM connection WHERE id = ? AND status != 'deleted'`)
+      .get(connId);
+    if (!row) return null;
+
+    const nextName =
+      displayName !== undefined
+        ? String(displayName || '').trim()
+        : row.display_name;
+    if (!nextName || nextName.length > 120) {
+      throw new Error('invalid_display_name');
+    }
+
+    const currentScope = safeParseJson(row.scope_json) || {};
+    const nextScope = { ...currentScope };
+    if (scopePatch && typeof scopePatch === 'object' && !Array.isArray(scopePatch)) {
+      for (const [k, v] of Object.entries(scopePatch)) {
+        if (v === undefined) continue;
+        if (v === null || v === '') {
+          delete nextScope[k];
+        } else {
+          nextScope[k] = v;
+        }
+      }
+    }
+
+    const nextStatus =
+      (credential && typeof credential === 'object') || reactivate
+        ? (row.status === 'revoked' || row.status === 'error' ? 'active' : row.status)
+        : row.status;
+
+    withImmediateTransaction(db, () => {
+      db.prepare(
+        `UPDATE connection SET display_name = ?, scope_json = ?, status = ? WHERE id = ?`,
+      ).run(nextName, JSON.stringify(nextScope), nextStatus, connId);
+    });
+
+    if (credential && typeof credential === 'object') {
+      const existingCred = loadConnectionCredential(connId, { kind: credential.kind || null, allowNonActive: true });
+      const mergedSecret =
+        existingCred?.data && typeof existingCred.data === 'object'
+          ? { ...existingCred.data, ...credential }
+          : { ...credential };
+      const kind = credential.kind || existingCred?.kind || row.channel || 'default';
+      delete mergedSecret.kind;
+      delete mergedSecret.expiresAt;
+      delete mergedSecret.status;
+      saveConnectionCredential({
+        connectionId: connId,
+        kind,
+        secret: mergedSecret,
+        expiresAt: credential.expiresAt ?? existingCred?.expiresAt ?? null,
+        status: 'active',
+        nowMs,
+      });
+    }
+
+    return listConnectionMetadata({ connectionId: connId, nowMs })[0] || null;
+  }
+
+  function revokeConnection({ connectionId, nowMs = Date.now() } = {}) {
+    const connId = String(connectionId || '').trim();
+    if (!connId) throw new Error('connection_id_required');
+    const row = db
+      .prepare(`SELECT id, status, display_name, channel FROM connection WHERE id = ? AND status != 'deleted'`)
+      .get(connId);
+    if (!row) return null;
+    const updatedAt = nowIso(nowMs);
+    withImmediateTransaction(db, () => {
+      db.prepare(`UPDATE connection SET status = 'revoked' WHERE id = ?`).run(connId);
+      db.prepare(`UPDATE credential SET status = 'revoked', updated_at = ? WHERE connection_id = ?`).run(updatedAt, connId);
+    });
+    return {
+      found: true,
+      alreadyRevoked: row.status === 'revoked',
+      connection: listConnectionMetadata({ connectionId: connId, nowMs })[0] || null,
+    };
+  }
+
+  function deleteConnection({ connectionId, nowMs = Date.now() } = {}) {
+    const connId = String(connectionId || '').trim();
+    if (!connId) throw new Error('connection_id_required');
+    const row = db
+      .prepare(`SELECT id, channel, display_name, status FROM connection WHERE id = ? AND status != 'deleted'`)
+      .get(connId);
+    if (!row) return { found: false, deleted: false };
+
+    let mode = 'hard';
+    let retractedSources = 0;
+    withImmediateTransaction(db, () => {
+      db.prepare(`DELETE FROM credential WHERE connection_id = ?`).run(connId);
+      db.prepare(`DELETE FROM sync_cursor WHERE connection_id = ?`).run(connId);
+      db.prepare(`DELETE FROM source_mail_clue WHERE connection_id = ?`).run(connId);
+      const countRow = db.prepare(`SELECT COUNT(*) AS c FROM source_version WHERE connection_id = ?`).get(connId);
+      const sourceCount = Number(countRow?.c || 0);
+      if (sourceCount === 0) {
+        db.prepare(`DELETE FROM connection WHERE id = ?`).run(connId);
+        mode = 'hard';
+      } else {
+        const res = db
+          .prepare(`UPDATE source_version SET retracted = 1 WHERE connection_id = ? AND retracted = 0`)
+          .run(connId);
+        retractedSources = Number(res.changes || 0);
+        db.prepare(`UPDATE connection SET status = 'deleted' WHERE id = ?`).run(connId);
+        mode = 'soft_archived';
+      }
+    });
+
+    return {
+      found: true,
+      deleted: true,
+      mode,
+      retractedSources,
+      connection: { id: row.id, channel: row.channel, displayName: row.display_name },
+      deletedAt: nowIso(nowMs),
+    };
+  }
+
   function getModelSettings(options = {}) {
     return getModelSettingsFromDb(db, options);
   }
@@ -824,6 +956,9 @@ export function createConnectionsModule({
     resolveConfiguredProviders,
     buildTestProvider,
     updateConnectionSchedule,
+    updateConnectionDetails,
+    revokeConnection,
+    deleteConnection,
     saveConnectionCredential,
     loadConnectionCredential,
     getCredentialMetadata,

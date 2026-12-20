@@ -765,3 +765,352 @@ export function renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceD
     pauseBtn,
   );
 }
+
+export function createConnectionManageControls(conn, { apiFetch, refreshGovernanceData }) {
+  const editPanel = el('div', { class: 'connection-edit-panel', hidden: true });
+  const displayName = conn.sourceLabel || conn.displayName || conn.id;
+  const isRevoked = conn.status === 'revoked';
+
+  function buildEditForm() {
+    clearNode(editPanel);
+    const nameInput = el('input', {
+      type: 'text',
+      value: conn.displayName || '',
+      maxlength: '120',
+      required: true,
+    });
+
+    const isMail = conn.channel === 'email' || Boolean(conn.mail);
+    const mailDriver = conn.mail?.driver || conn.scope?.provider || 'imap';
+    const isImap = isMail && mailDriver === 'imap';
+    const isFeishu = conn.channel === 'feishu';
+    const isWecom = conn.channel === 'wecom';
+    const isWebhook = conn.channel === 'webhook';
+
+    let scopeInput = null;
+    let scopeLabelText = '';
+    if (isMail) {
+      const existingScopes =
+        mailDriver === 'gmail'
+          ? (conn.scope?.labelIds || [])
+          : (conn.scope?.folders || conn.mail?.scopes?.map((s) => s.key) || []);
+      scopeLabelText = mailDriver === 'gmail' ? '同步标签（逗号分隔）' : '同步文件夹（逗号分隔）';
+      scopeInput = el('input', {
+        type: 'text',
+        value: Array.isArray(existingScopes) ? existingScopes.join(', ') : '',
+        placeholder: mailDriver === 'gmail' ? 'INBOX, SENT' : 'INBOX, Sent',
+      });
+    } else if (isFeishu) {
+      scopeLabelText = '同步群 Chat ID（逗号或换行分隔，留空同步所有群）';
+      scopeInput = el('textarea', {
+        rows: '2',
+        value: Array.isArray(conn.scope?.chatIds) ? conn.scope.chatIds.join(', ') : '',
+        placeholder: 'oc_xxxxxxxx',
+      });
+    } else if (isWecom) {
+      scopeLabelText = '同步群 Room ID（逗号分隔）';
+      scopeInput = el('input', {
+        type: 'text',
+        value: Array.isArray(conn.scope?.approvedRooms) ? conn.scope.approvedRooms.join(', ') : '',
+        placeholder: 'wr_xxxxxxxx',
+      });
+    } else if (isWebhook) {
+      scopeLabelText = '默认归属项目名称（可选）';
+      scopeInput = el('input', {
+        type: 'text',
+        value: conn.scope?.defaultProjectName || '',
+        maxlength: '120',
+        placeholder: '例如 监控告警 / 外部 Agent 汇报',
+      });
+    }
+
+    const secretInput = el('input', {
+      type: 'password',
+      autocomplete: 'new-password',
+      placeholder: isWebhook
+        ? '留空保持原密钥；填入至少 12 位新密钥可立即轮换'
+        : isImap
+          ? '留空保持原授权码；填入新授权码可更新并重新启用'
+          : isFeishu
+            ? '留空保持原 App Secret；填入新 Secret 可更新并重新启用'
+            : isWecom
+              ? '留空保持原访问令牌'
+              : '留空保持原令牌；填入新访问令牌可更新',
+    });
+    const secretLabel = isWebhook
+      ? '轮换 Webhook 密钥（可选）'
+      : isImap
+        ? '更新授权码 / 专用密码（可选）'
+        : isFeishu
+          ? '更新 App Secret（可选）'
+          : isWecom
+            ? '更新 Sidecar 访问令牌（可选）'
+            : '更新访问令牌（可选）';
+
+    const feishuPickerBox = el('div', { class: 'feishu-chat-picker', hidden: true });
+    const feishuDiscoverBtn = isFeishu
+      ? el('button', {
+          type: 'button',
+          class: 'btn-ghost btn-sm',
+          text: '重新拉取飞书群列表',
+          onClick: async () => {
+            feishuDiscoverBtn.disabled = true;
+            try {
+              const res = await apiFetch('/api/v1/feishu/chats/discover', {
+                method: 'POST',
+                body: JSON.stringify({ connectionId: conn.id }),
+              });
+              clearNode(feishuPickerBox);
+              const chats = Array.isArray(res.chats) ? res.chats : [];
+              if (!chats.length) {
+                feishuPickerBox.appendChild(el('p', { class: 'gov-meta', text: '暂未拉取到机器人所在的群聊。' }));
+              } else {
+                const currentSet = new Set(
+                  String(scopeInput?.value || '')
+                    .split(/[\s,，;；]+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                );
+                for (const chat of chats) {
+                  const cb = el('input', { type: 'checkbox', value: chat.chatId });
+                  if (currentSet.has(chat.chatId)) cb.checked = true;
+                  cb.addEventListener('change', () => {
+                    const checked = Array.from(feishuPickerBox.querySelectorAll('input[type="checkbox"]:checked')).map((n) => n.value);
+                    if (scopeInput) scopeInput.value = checked.join(', ');
+                  });
+                  feishuPickerBox.appendChild(
+                    el('label', { class: 'feishu-chat-option' },
+                      cb,
+                      el('span', { class: 'feishu-chat-name', text: chat.name || chat.chatId }),
+                      el('code', { class: 'feishu-chat-id', text: chat.chatId }),
+                    ),
+                  );
+                }
+              }
+              feishuPickerBox.hidden = false;
+            } catch (err) {
+              if (err.status !== 401) showToast(`拉取群列表失败：${err.message}`, { error: true });
+            } finally {
+              feishuDiscoverBtn.disabled = false;
+            }
+          },
+        })
+      : null;
+
+    const saveBtn = el('button', { type: 'submit', class: 'btn-primary btn-sm', text: '保存修改' });
+    const cancelBtn = el('button', {
+      type: 'button',
+      class: 'btn-ghost btn-sm',
+      text: '取消',
+      onClick: () => { editPanel.hidden = true; },
+    });
+
+    const form = el('form', {
+      class: 'connection-edit-form',
+      onSubmit: async (event) => {
+        event.preventDefault();
+        saveBtn.disabled = true;
+        try {
+          const payload = {
+            displayName: nameInput.value.trim(),
+          };
+          if (scopeInput) {
+            const rawVal = scopeInput.value.trim();
+            if (isMail) {
+              const items = rawVal.split(/[,，\n]+/).map((s) => s.trim()).filter(Boolean);
+              if (items.length) {
+                if (mailDriver === 'gmail') payload.labelIds = items;
+                else payload.folders = items;
+              }
+            } else if (isFeishu) {
+              payload.chatIds = rawVal ? rawVal.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean) : [];
+            } else if (isWecom) {
+              payload.approvedRooms = rawVal ? rawVal.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean) : [];
+            } else if (isWebhook) {
+              payload.defaultProjectName = rawVal || null;
+            }
+          }
+          const newSecret = secretInput.value.trim();
+          if (newSecret) {
+            if (isImap) payload.pass = newSecret;
+            else if (isFeishu) payload.appSecret = newSecret;
+            else if (isWecom) payload.sidecarToken = newSecret;
+            else if (isWebhook) payload.secret = newSecret;
+            else payload.accessToken = newSecret;
+            payload.reactivate = true;
+          }
+          await apiFetch(`/api/v1/connections/${encodeURIComponent(conn.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          });
+          editPanel.hidden = true;
+          showToast(`已更新来源「${payload.displayName || displayName}」`);
+          await refreshGovernanceData();
+        } catch (err) {
+          if (err.status !== 401) showToast(`保存修改失败：${err.message}`, { error: true });
+        } finally {
+          saveBtn.disabled = false;
+        }
+      },
+    },
+    el('label', {}, el('span', { text: '连接名称' }), nameInput),
+    scopeInput ? el('label', {}, el('span', { text: scopeLabelText }), scopeInput) : null,
+    feishuDiscoverBtn ? el('div', { class: 'connection-edit-extra' }, feishuDiscoverBtn, feishuPickerBox) : null,
+    el('label', {}, el('span', { text: secretLabel }), secretInput),
+    el('div', { class: 'connection-edit-actions' }, saveBtn, cancelBtn),
+    );
+    editPanel.appendChild(form);
+  }
+
+  const editBtn = el('button', {
+    type: 'button',
+    class: 'btn-ghost btn-sm',
+    text: '编辑',
+    onClick: () => {
+      if (editPanel.hidden) {
+        buildEditForm();
+        editPanel.hidden = false;
+      } else {
+        editPanel.hidden = true;
+      }
+    },
+  });
+
+  const revokeBtn = isRevoked
+    ? null
+    : el('button', {
+        type: 'button',
+        class: 'btn-ghost btn-sm',
+        text: '撤权',
+        onClick: async () => {
+          if (!window.confirm(`确认撤权停用「${displayName}」？撤权后将立即停止同步并隐藏受限原文，之后可通过「编辑」重新填入凭证恢复。`)) {
+            return;
+          }
+          revokeBtn.disabled = true;
+          try {
+            await apiFetch(`/api/v1/connections/${encodeURIComponent(conn.id)}/revoke`, {
+              method: 'POST',
+              body: '{}',
+            });
+            showToast(`已撤权停用「${displayName}」`);
+            await refreshGovernanceData();
+          } catch (err) {
+            if (err.status !== 401) showToast(`撤权失败：${err.message}`, { error: true });
+          } finally {
+            revokeBtn.disabled = false;
+          }
+        },
+      });
+
+  const deleteBtn = el('button', {
+    type: 'button',
+    class: 'btn-ghost btn-sm is-danger',
+    text: '删除',
+    onClick: async () => {
+      if (!window.confirm(`确认删除来源「${displayName}」？本地保存的加密凭证将被立即清除，无法撤销。`)) {
+        return;
+      }
+      deleteBtn.disabled = true;
+      try {
+        await apiFetch(`/api/v1/connections/${encodeURIComponent(conn.id)}`, {
+          method: 'DELETE',
+        });
+        showToast(`已删除来源「${displayName}」`);
+        await refreshGovernanceData();
+      } catch (err) {
+        if (err.status !== 401) showToast(`删除失败：${err.message}`, { error: true });
+      } finally {
+        deleteBtn.disabled = false;
+      }
+    },
+  });
+
+  return {
+    buttons: [editBtn, revokeBtn, deleteBtn].filter(Boolean),
+    editPanel,
+  };
+}
+
+export function renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceData, formatLocalTime }) {
+  const isRevoked = conn.status === 'revoked';
+  const displayName = conn.sourceLabel || conn.displayName || conn.id;
+  const endpointUrl = `${window.location.origin}${conn.webhookPath || `/api/v1/webhooks/${encodeURIComponent(conn.id)}/ingest`}`;
+  const manage = createConnectionManageControls(conn, { apiFetch, refreshGovernanceData });
+
+  const copyBtn = el('button', {
+    type: 'button',
+    class: 'btn-ghost btn-sm',
+    text: '复制地址',
+    onClick: async () => {
+      try {
+        await navigator.clipboard.writeText(endpointUrl);
+        showToast('已复制 Webhook 推送地址');
+      } catch {
+        showToast('请手动选中并复制上方推送地址');
+      }
+    },
+  });
+
+  const testBtn = el('button', {
+    type: 'button',
+    class: 'btn-secondary btn-sm',
+    text: '发送测试推送',
+    disabled: isRevoked,
+    onClick: async () => {
+      testBtn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/v1/webhooks/${encodeURIComponent(conn.id)}/test`, {
+          method: 'POST',
+          body: '{}',
+        });
+        showToast(`测试消息已推送并入队（${res.insertedCount || 1} 条），稍后可在「我的简报」查看`);
+        await refreshGovernanceData();
+      } catch (err) {
+        if (err.status !== 401) showToast(`测试推送失败：${err.message}`, { error: true });
+      } finally {
+        testBtn.disabled = isRevoked;
+      }
+    },
+  });
+
+  const badge = isRevoked
+    ? { label: '已撤权', tone: 'tone-error' }
+    : (conn.sourceCount || 0) > 0
+      ? { label: '接收正常', tone: 'tone-green' }
+      : { label: '等待推送', tone: 'tone-neutral' };
+
+  return el('article', { class: `source-card source-card-compact webhook-source-card${isRevoked ? ' has-attention' : ''}` },
+    el('div', { class: 'source-card-head' },
+      el('div', { class: 'source-identity' },
+        el('span', { class: 'source-mark', 'aria-hidden': 'true', text: 'HOOK' }),
+        el('div', { class: 'source-title' },
+          el('h4', { text: displayName }),
+          el('p', {
+            text: conn.scope?.defaultProjectName
+              ? `Webhook 推送 · 默认项目：${conn.scope.defaultProjectName}`
+              : 'Webhook 被动接收外部 Agent / 脚本推送',
+          }),
+        ),
+      ),
+      el('span', { class: `status-badge ${badge.tone}`, text: badge.label }),
+    ),
+    el('div', { class: 'source-facts' },
+      el('span', { text: `已接收 ${conn.sourceCount || 0} 条` }),
+      el('span', { text: conn.lastSyncedAt ? `最近接收 ${formatLocalTime(conn.lastSyncedAt)}` : '尚未收到推送' }),
+      el('span', { text: '无需定时拉取' }),
+    ),
+    el('div', { class: 'webhook-endpoint-bar' },
+      el('span', { class: 'webhook-endpoint-label', text: 'POST' }),
+      el('code', { class: 'webhook-endpoint-url', text: endpointUrl, title: endpointUrl }),
+      copyBtn,
+    ),
+    manage.editPanel,
+    el('div', { class: 'source-card-footer' },
+      el('span', { class: 'source-timestamp', text: '推送型来源（需携带 X-BriefDesk-Webhook-Secret）' }),
+      el('div', { class: 'source-actions' },
+        ...manage.buttons,
+        testBtn,
+      ),
+    ),
+  );
+}

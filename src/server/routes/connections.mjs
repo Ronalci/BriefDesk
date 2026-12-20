@@ -299,7 +299,13 @@ export function registerConnectionRoutes(app, {
     const driver = mailDriver(resolveCollectorType(conn, null, { kind: conn.credentialKind }));
     const mail = describeMailConnection(store, conn, driver);
     const syncSchedule = resolveConnectionSyncSchedule(conn, settings);
-    return redactSecrets({ ...conn, ...(mail ? { mail } : {}), syncSchedule });
+    const webhookPath = conn.channel === 'webhook' ? `/api/v1/webhooks/${encodeURIComponent(conn.id)}/ingest` : null;
+    return redactSecrets({
+      ...conn,
+      ...(mail ? { mail } : {}),
+      ...(webhookPath ? { webhookPath } : {}),
+      syncSchedule,
+    });
   }
 
   app.get('/api/v1/sync/settings', async () => {
@@ -565,6 +571,77 @@ export function registerConnectionRoutes(app, {
     });
   });
 
+  // ── Webhook Test Push (from authenticated Web Console) ────────────────────
+  app.post('/api/v1/webhooks/:connectionId/test', async (request, reply) => {
+    const connectionId = String(request.params.connectionId || '').trim();
+    const connMeta = store.listConnectionMetadata({ connectionId })[0] || null;
+    if (!connMeta || connMeta.channel !== 'webhook') {
+      return reply.code(404).send({ ok: false, error: 'webhook_connection_not_found' });
+    }
+    if (connMeta.status === 'revoked') {
+      return reply.code(403).send({ ok: false, error: 'webhook_connection_revoked' });
+    }
+
+    const nowIsoStr = new Date().toISOString();
+    const projectName = String(connMeta.scope?.defaultProjectName || connMeta.displayName || 'Webhook 测试').trim();
+    const ingested = await store.ingestSources({
+      connection: {
+        id: connectionId,
+        channel: 'webhook',
+        tenantKey: connMeta.tenantKey || '',
+        displayName: connMeta.displayName || connectionId,
+      },
+      project: projectName ? { id: `proj_wh_${connectionId}`, name: projectName } : null,
+      sources: [
+        {
+          nativeId: `wh_test_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          version: 1,
+          channel: 'webhook',
+          occurredAt: nowIsoStr,
+          allowedScope: 'default',
+          sender: {
+            channel: 'webhook',
+            tenantKey: connectionId,
+            nativeId: 'briefdesk_webhook_test',
+            displayName: 'BriefDesk 测试助手',
+          },
+          metadata: {
+            subject: 'Webhook 连通性测试消息',
+            project: projectName,
+            testPush: true,
+          },
+          text: `Webhook「${connMeta.displayName || connectionId}」测试推送成功（${nowIsoStr}）。外部 Agent 或自动化脚本发来的结构化汇报会沿同一路径进入 BriefDesk 审核队列。`,
+        },
+      ],
+      cursor: {
+        scopeKey: 'webhook_push',
+        value: nowIsoStr,
+        coverageStatus: 'complete',
+      },
+      jobType: 'judge_case',
+      enqueueIfAllDuplicate: false,
+    });
+
+    store.updateConnectionStatus({ connectionId, status: 'active', touchLastSyncedAt: true });
+    store.recordAuditEvent?.({
+      category: 'config',
+      action: 'webhook_test_pushed',
+      severity: 'info',
+      actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+      targetType: 'connection',
+      targetId: connectionId,
+      summary: `已向 Webhook「${connMeta.displayName || connectionId}」发送测试推送`,
+    });
+
+    return reply.code(200).send({
+      ok: true,
+      connectionId,
+      receivedCount: 1,
+      insertedCount: ingested.insertedCount ?? 1,
+      jobId: ingested.job?.id || null,
+    });
+  });
+
   app.get('/api/v1/connections', async () => {
     const settings = store.getSyncSettings();
     return {
@@ -578,6 +655,142 @@ export function registerConnectionRoutes(app, {
     const conn = store.listConnectionMetadata({ connectionId: request.params.id })[0] || null;
     if (!conn) return reply.code(404).send({ ok: false, error: 'connection_not_found' });
     return { ok: true, connection: presentConnection(conn) };
+  });
+
+  app.patch('/api/v1/connections/:id', async (request, reply) => {
+    const connectionId = String(request.params.id || '').trim();
+    const existing = store.listConnectionMetadata({ connectionId })[0] || null;
+    if (!existing) {
+      return reply.code(404).send({ ok: false, error: 'connection_not_found' });
+    }
+    const body = request.body || {};
+    const scopePatch = {};
+    if (body.scope && typeof body.scope === 'object' && !Array.isArray(body.scope)) {
+      Object.assign(scopePatch, body.scope);
+    }
+    for (const field of [
+      'folders',
+      'labelIds',
+      'chatIds',
+      'approvedRooms',
+      'organizationName',
+      'defaultProjectName',
+      'lookbackDays',
+    ]) {
+      if (body[field] !== undefined) {
+        scopePatch[field] = body[field];
+      }
+    }
+    if (scopePatch.organizationName !== undefined && scopePatch.organizationName !== null) {
+      if (typeof scopePatch.organizationName !== 'string' || scopePatch.organizationName.length > 120) {
+        return reply.code(400).send({ ok: false, error: 'invalid_organization_name' });
+      }
+      scopePatch.organizationName = scopePatch.organizationName.trim();
+    }
+    if (scopePatch.defaultProjectName !== undefined && scopePatch.defaultProjectName !== null) {
+      if (typeof scopePatch.defaultProjectName !== 'string' || scopePatch.defaultProjectName.length > 120) {
+        return reply.code(400).send({ ok: false, error: 'invalid_project_name' });
+      }
+      scopePatch.defaultProjectName = scopePatch.defaultProjectName.trim();
+    }
+    if (scopePatch.lookbackDays !== undefined && scopePatch.lookbackDays !== null) {
+      const days = Number(scopePatch.lookbackDays);
+      if (!Number.isFinite(days) || !Number.isInteger(days) || days < 1 || days > 90) {
+        return reply.code(400).send({ ok: false, error: 'invalid_lookback_days' });
+      }
+      scopePatch.lookbackDays = days;
+    }
+
+    const credential = extractCredentialFromRequestBody(body, existing.channel);
+    if (
+      existing.channel === 'webhook' &&
+      credential?.secret !== undefined &&
+      (typeof credential.secret !== 'string' || credential.secret.trim().length < 12)
+    ) {
+      return reply.code(400).send({ ok: false, error: 'invalid_webhook_secret' });
+    }
+
+    try {
+      const updated = store.updateConnectionDetails({
+        connectionId,
+        ...(body.displayName !== undefined ? { displayName: body.displayName } : {}),
+        scopePatch: Object.keys(scopePatch).length > 0 ? scopePatch : null,
+        credential: credential && typeof credential === 'object' ? credential : undefined,
+        reactivate: Boolean(body.reactivate),
+      });
+      if (!updated) {
+        return reply.code(404).send({ ok: false, error: 'connection_not_found' });
+      }
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'connection_updated',
+        severity: 'info',
+        actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+        targetType: 'connection',
+        targetId: connectionId,
+        summary: `已更新来源「${updated.displayName || connectionId}」${credential ? '（含凭证更新）' : ''}`,
+        details: { channel: updated.channel, updatedCredential: Boolean(credential) },
+      });
+      return reply.code(200).send({ ok: true, connection: presentConnection(updated) });
+    } catch (error) {
+      return reply.code(400).send({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.post('/api/v1/connections/:id/revoke', async (request, reply) => {
+    const connectionId = String(request.params.id || '').trim();
+    const res = store.revokeConnection({ connectionId });
+    if (!res?.found) {
+      return reply.code(404).send({ ok: false, error: 'connection_not_found' });
+    }
+    store.recordAuditEvent?.({
+      category: 'access',
+      action: 'connection_revoked',
+      severity: 'warn',
+      actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+      targetType: 'connection',
+      targetId: connectionId,
+      summary: `已撤权停用来源「${res.connection?.displayName || connectionId}」`,
+      details: { channel: res.connection?.channel || null },
+    });
+    return reply.code(200).send({
+      ok: true,
+      revoked: true,
+      alreadyRevoked: Boolean(res.alreadyRevoked),
+      connection: presentConnection(res.connection),
+    });
+  });
+
+  app.delete('/api/v1/connections/:id', async (request, reply) => {
+    const connectionId = String(request.params.id || '').trim();
+    const res = store.deleteConnection({ connectionId });
+    if (!res?.found) {
+      return reply.code(404).send({ ok: false, error: 'connection_not_found' });
+    }
+    store.recordAuditEvent?.({
+      category: 'access',
+      action: 'connection_deleted',
+      severity: 'warn',
+      actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+      targetType: 'connection',
+      targetId: connectionId,
+      summary: `已删除来源「${res.connection?.displayName || connectionId}」并清除本地加密凭证`,
+      details: {
+        channel: res.connection?.channel || null,
+        mode: res.mode,
+        retractedSources: res.retractedSources,
+      },
+    });
+    return reply.code(200).send({
+      ok: true,
+      deleted: true,
+      mode: res.mode,
+      retractedSources: res.retractedSources,
+      connectionId,
+    });
   });
 
   app.post('/api/v1/connections', async (request, reply) => {

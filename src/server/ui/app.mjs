@@ -28,12 +28,14 @@ import {
   renderModelSettingsView,
 } from './model-mcp.mjs';
 import {
+  createConnectionManageControls,
   discoverFeishuChats,
   MAIL_DRIVER_MARKS,
   MAIL_PRESETS,
   MAIL_PRESET_LABELS,
   renderConnectionScheduleBar,
   renderGlobalSyncScheduleCard,
+  renderWebhookConnectionCard,
   setSourceFormOpen,
   setSourceFormTab,
   submitFeishuConnection,
@@ -1521,6 +1523,7 @@ function renderMailConnection(conn) {
     }
   }
 
+  const manage = createConnectionManageControls(conn, { apiFetch, refreshGovernanceData });
   return el('article', { class: `source-card mail-source${health.tone === 'tone-green' ? '' : ' has-attention'}` },
     el('div', { class: 'source-card-head' },
       el('div', { class: 'source-identity' },
@@ -1562,9 +1565,11 @@ function renderMailConnection(conn) {
       })),
     ),
     renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceData }),
+    manage.editPanel,
     el('div', { class: 'source-card-footer' },
       el('span', { class: 'source-timestamp', text: sourceTimestamp }),
       el('div', { class: 'source-actions' },
+        ...manage.buttons,
         el('button', { type: 'button', class: 'btn-secondary btn-sm', text: '同步邮箱',
         disabled: ['syncing', 'revoked', 'paused', 'credential_missing'].includes(mail.syncStatus),
         onClick: (event) => syncSource(conn, event.currentTarget),
@@ -1774,6 +1779,13 @@ function renderGovernanceBody() {
     }
     const otherGrid = el('div', { class: 'source-cards-grid' });
     for (const conn of otherConnections) {
+      if (conn.channel === 'webhook') {
+        otherGrid.appendChild(
+          renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceData, formatLocalTime }),
+        );
+        continue;
+      }
+      const manage = createConnectionManageControls(conn, { apiFetch, refreshGovernanceData });
       const cov = COVERAGE_META[conn.coverageStatus] || { label: conn.coverageStatus, tone: 'tone-neutral' };
       const isRevoked = conn.status === 'revoked';
       const channelLabel = CHANNEL_LABELS[conn.channel] || conn.channel;
@@ -1817,34 +1829,38 @@ function renderGovernanceBody() {
               })
             : null,
           renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceData }),
+          manage.editPanel,
           el('div', { class: 'source-card-footer' },
             el('span', { class: 'source-timestamp', text: `${channelLabel}连接` }),
             el('div', { class: 'source-actions' },
-            el('button', {
-              type: 'button',
-              class: 'btn-ghost btn-sm',
-              text: '检查连接',
-              onClick: async () => {
-                try {
-                  const res = await apiFetch(`/api/v1/connections/${encodeURIComponent(conn.id)}/probe`, {
-                    method: 'POST',
-                    body: JSON.stringify({}),
-                  });
-                  const probeLabels = { active: '连接正常', paused: '已暂停', revoked: '授权已失效', error: '连接异常' };
-                  const statusText = probeLabels[res.connectionStatus] || res.connectionStatus || '已完成';
-                  showToast(`检查完成（${conn.sourceLabel || conn.displayName}）：${statusText}`);
-                } catch (err) {
-                  showToast(`探测结果: ${err.message}`, { error: true });
-                }
-                await refreshGovernanceData();
-              },
-            }),
-            el('button', {
-              type: 'button',
-              class: 'btn-secondary btn-sm',
-              text: '立即同步',
-              onClick: (event) => syncSource(conn, event.currentTarget),
-            }),
+              ...manage.buttons,
+              el('button', {
+                type: 'button',
+                class: 'btn-ghost btn-sm',
+                text: '检查连接',
+                disabled: isRevoked,
+                onClick: async () => {
+                  try {
+                    const res = await apiFetch(`/api/v1/connections/${encodeURIComponent(conn.id)}/probe`, {
+                      method: 'POST',
+                      body: JSON.stringify({}),
+                    });
+                    const probeLabels = { active: '连接正常', paused: '已暂停', revoked: '授权已失效', error: '连接异常' };
+                    const statusText = probeLabels[res.connectionStatus] || res.connectionStatus || '已完成';
+                    showToast(`检查完成（${conn.sourceLabel || conn.displayName}）：${statusText}`);
+                  } catch (err) {
+                    showToast(`探测结果: ${err.message}`, { error: true });
+                  }
+                  await refreshGovernanceData();
+                },
+              }),
+              el('button', {
+                type: 'button',
+                class: 'btn-secondary btn-sm',
+                text: '立即同步',
+                disabled: isRevoked,
+                onClick: (event) => syncSource(conn, event.currentTarget),
+              }),
             ),
           ),
         ),
