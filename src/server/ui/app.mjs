@@ -138,31 +138,19 @@ function updateModeChrome() {
       }
     }
     pill.title = isDemo
-      ? (state.demoPreviewAvailable ? '当前为虚构样例预览，点击返回您的真实工作区' : '当前为独立样例演示模式（退出后数据不保存）')
-      : (state.demoPreviewAvailable ? '当前为本地持久化真实工作区，点击可预览样例数据' : '当前为本地持久化真实工作区');
+      ? (state.demoPreviewAvailable ? '当前为虚构样例预览，点击返回真实工作区' : '当前为独立样例模式（退出后数据不保存）')
+      : (state.demoPreviewAvailable ? '当前为持久化真实工作区，点击查看样例' : '当前为本地持久化真实工作区');
   }
 
-  const menuGroupMode = $('settings-group-mode');
   const menuSwitch = $('menu-mode-switch');
   const menuSwitchLabel = $('menu-mode-switch-label');
-  const menuSwitchDesc = $('menu-mode-switch-desc');
   if (menuSwitch && menuSwitchLabel) {
     if (isDemo) {
       menuSwitchLabel.textContent = state.demoPreviewAvailable ? '返回真实工作区' : '如何启动真实工作区';
-      if (menuSwitchDesc) {
-        menuSwitchDesc.textContent = state.demoPreviewAvailable
-          ? '切回本地持久化工作区，管理你的真实来源'
-          : '在终端运行 npm start 即可开启持久化真实工作区';
-      }
       menuSwitch.hidden = false;
-      if (menuGroupMode) menuGroupMode.hidden = false;
     } else {
-      menuSwitchLabel.textContent = '预览样例数据';
-      if (menuSwitchDesc) {
-        menuSwitchDesc.textContent = '独立内存沙箱体验，不写入真实数据库';
-      }
+      menuSwitchLabel.textContent = '查看样例';
       menuSwitch.hidden = !state.demoPreviewAvailable;
-      if (menuGroupMode) menuGroupMode.hidden = !state.demoPreviewAvailable;
     }
   }
 
@@ -185,14 +173,8 @@ function updateModeChrome() {
   const authStateEl = $('menu-auth-state');
   if (authStateEl) {
     authStateEl.textContent = isDemo
-      ? '样例模式'
+      ? '样例'
       : state.requireAuth ? '已配对' : '本地模式';
-  }
-  const authDescEl = $('menu-auth-desc');
-  if (authDescEl) {
-    authDescEl.textContent = state.requireAuth
-      ? `当前设备：${state.deviceName}`
-      : '当前为本机免登模式，可随时查看鉴权配置';
   }
 }
 
@@ -223,24 +205,14 @@ function updateNavigationChrome() {
 
   const navBrief = $('nav-brief');
   const navRel = $('nav-relationships');
-  const navSources = $('nav-sources');
-  const navIdentity = $('nav-identity');
-  const navNotifications = $('nav-notifications');
   const mobBrief = $('mobile-nav-brief');
   const mobRel = $('mobile-nav-relationships');
   const mobSources = $('mobile-nav-sources');
 
   const isGov = screen === 'governance';
-  const govTab = state.governance.tab || 'connections';
-  const isSourcesActive = isGov && govTab === 'connections';
-  const isIdentityActive = isGov && govTab === 'identity';
-  const isNotifActive = isGov && govTab === 'notifications';
 
   navBrief.classList.toggle('active', highlightTarget === 'brief');
   navRel.classList.toggle('active', highlightTarget === 'relationships');
-  navSources?.classList.toggle('active', isSourcesActive);
-  navIdentity?.classList.toggle('active', isIdentityActive);
-  navNotifications?.classList.toggle('active', isNotifActive);
   mobBrief.classList.toggle('active', highlightTarget === 'brief');
   mobRel.classList.toggle('active', highlightTarget === 'relationships');
   mobSources?.classList.toggle('active', isGov);
@@ -250,9 +222,6 @@ function updateNavigationChrome() {
     [mobBrief, highlightTarget === 'brief'],
     [navRel, highlightTarget === 'relationships'],
     [mobRel, highlightTarget === 'relationships'],
-    [navSources, isSourcesActive],
-    [navIdentity, isIdentityActive],
-    [navNotifications, isNotifActive],
     [mobSources, isGov],
   ]) {
     if (!node) continue;
@@ -267,7 +236,7 @@ function updateNavigationChrome() {
   $('screen-evidence').hidden = screen !== 'evidence';
   const isFirstRun = !state.sampleData && state.connectionCount === 0;
   $('brief-search-form').hidden = screen !== 'brief' || isFirstRun;
-  $('account-trigger').classList.remove('is-active');
+  $('account-trigger').classList.toggle('is-active', isGov);
 
   const backBtn = $('evidence-back-btn');
   const topbarIcon = $('topbar-icon');
@@ -294,9 +263,16 @@ function updateNavigationChrome() {
     topbarIcon.appendChild(svgIcon('i-contact-followup', 18, 18));
     topbarTitle.textContent = '联系人资料';
   } else if (screen === 'governance') {
-    backBtn.hidden = true;
+    backBtn.hidden = false;
+    const returnLabel = state.governance.returnTo === 'relationships' ? '客户跟进' : '我的简报';
+    $('evidence-back-label').textContent = returnLabel;
+    backBtn.setAttribute(
+      'aria-label',
+      state.governance.returnTo === 'relationships' ? '返回客户跟进' : '返回我的简报',
+    );
     topbarIcon.className = 'topbar-icon evidence-icon';
     clearNode(topbarIcon);
+    const govTab = state.governance.tab || 'connections';
     const govIcon = govTab === 'identity' ? 'i-people' : govTab === 'notifications' ? 'i-bell' : 'i-refresh';
     topbarIcon.appendChild(svgIcon(govIcon, 18, 18));
     topbarTitle.textContent = govTab === 'identity' ? '身份确认' : govTab === 'notifications' ? '简报与提醒' : '来源与同步';
@@ -335,21 +311,25 @@ function updateSyncDisplay() {
   const sugCount = state.governance.loaded
     ? (state.governance.suggestions || []).length
     : (state.governance.pendingSuggestionCount ?? 0);
+  const alertCount = sugCount + gapCount;
   const accountBadge = $('account-alert-count');
   if (accountBadge) {
-    accountBadge.hidden = true;
+    accountBadge.textContent = String(alertCount);
+    accountBadge.hidden = alertCount === 0;
   }
-  $('account-trigger')?.setAttribute('aria-label', '系统设置');
-  $('mobile-auth-btn')?.setAttribute('aria-label', '系统设置');
+  const settingsLabel = alertCount ? `系统设置，${alertCount} 项待检查` : '系统设置';
+  $('account-trigger')?.setAttribute('aria-label', settingsLabel);
+  $('mobile-auth-btn')?.setAttribute('aria-label', settingsLabel);
+  if ($('menu-connections-badge')) {
+    $('menu-connections-badge').textContent = String(gapCount);
+    $('menu-connections-badge').hidden = gapCount === 0;
+  }
+  if ($('menu-identity-badge')) {
+    $('menu-identity-badge').textContent = String(sugCount);
+    $('menu-identity-badge').hidden = sugCount === 0;
+  }
 
   $('gov-tab-conn-count').textContent = String(conns.length);
-  const navSourcesCount = $('nav-sources-count');
-  if (navSourcesCount) navSourcesCount.textContent = String(conns.length);
-  const navIdentityCount = $('nav-identity-count');
-  if (navIdentityCount) {
-    navIdentityCount.textContent = String(sugCount);
-    navIdentityCount.hidden = sugCount === 0;
-  }
   $('gov-tab-id-count').textContent = String(sugCount);
   $('gov-tab-notif-count').textContent = String((state.governance.notifications || []).length);
 }

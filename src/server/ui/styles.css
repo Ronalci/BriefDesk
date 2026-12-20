@@ -5405,63 +5405,55 @@ button:disabled {
   background: var(--orange-soft);
 }
 
-/* ── Grouped Settings Popover ───────────────────────────────────────────── */
+/* ── Clean Settings Popover ─────────────────────────────────────────────── */
 .account-settings-panel {
   left: 12px;
   bottom: 58px;
   z-index: 160;
-  width: 264px;
+  width: 224px;
   max-width: calc(100vw - 24px);
-  padding: 10px;
-}
-
-.settings-group {
-  display: grid;
-  gap: 4px;
-}
-
-.settings-group.settings-device {
-  margin-top: 8px;
-  padding-top: 8px;
-}
-
-.settings-group-label {
-  padding: 2px 8px 0;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.settings-links .settings-item-rich {
-  align-items: flex-start;
   padding: 8px;
-  border-radius: 7px;
-  text-align: left;
 }
 
-.settings-links .settings-item-rich > svg {
-  margin-top: 2px;
-  flex: none;
-}
-
-.settings-item-copy {
+.settings-list {
   display: grid;
   gap: 2px;
-  min-width: 0;
 }
 
-.settings-item-copy strong {
-  color: var(--ink);
+.settings-list.settings-secondary {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-list button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
   font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
+  font-weight: 500;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.settings-item-copy small {
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.4;
+.settings-list button:hover,
+.settings-list button:focus-visible {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.settings-list button > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted-strong);
 }
 
 /* ── Redesigned Sources & Sync Page Layout ──────────────────────────────── */
@@ -5469,12 +5461,6 @@ button:disabled {
   max-width: 1040px;
   width: 100%;
   gap: 16px;
-}
-
-@media (min-width: 680px) {
-  .governance-tabs {
-    display: none;
-  }
 }
 
 .governance-body {
