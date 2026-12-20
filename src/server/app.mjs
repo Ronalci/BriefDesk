@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
@@ -5,6 +6,7 @@ import { registerUiAssetRoutes } from './ui-assets.mjs';
 import { createCollectorRunner } from '../collectors/runner.mjs';
 import { projectCalendarBrief } from '../collectors/msgraph-calendar.mjs';
 import { createStore } from '../db/store.mjs';
+import { buildRedactedEvalCase } from '../eval/export-case.mjs';
 import { createFeishuDocumentTitleResolver } from '../feishu-documents.mjs';
 import { feishuClient } from '../feishu.mjs';
 import { createProvider } from '../model/provider.mjs';
@@ -450,6 +452,44 @@ export function buildApp({
       const msg = error instanceof Error ? error.message : String(error);
       return reply.code(msg === 'work_item_not_found' ? 404 : 400).send({ ok: false, error: msg });
     }
+  });
+
+  app.post('/api/v1/work-items/:id/export-eval', async (request, reply) => {
+    const body = request.body || {};
+    const detail = await store.getWorkItemWithEvidence(request.params.id);
+    if (!detail) {
+      return reply.code(404).send({ ok: false, error: 'work_item_not_found' });
+    }
+    const evalCase = buildRedactedEvalCase(detail, {
+      expectedFinalStatus: body.expectedFinalStatus || null,
+      forbidTextPatterns: Array.isArray(body.forbidTextPatterns) ? body.forbidTextPatterns : [],
+      note: typeof body.note === 'string' ? body.note : '',
+    });
+    const filename = `${evalCase.id}.json`;
+    let savedPath = null;
+    if (body.saveToCustomDir === true) {
+      const baseDataDir = dbPath && dbPath !== ':memory:' ? dirname(resolve(dbPath)) : resolve(dirname(fileURLToPath(import.meta.url)), '../../data');
+      const customDir = resolve(baseDataDir, 'custom-evals');
+      await mkdir(customDir, { recursive: true });
+      savedPath = resolve(customDir, filename);
+      await writeFile(savedPath, JSON.stringify(evalCase, null, 2), 'utf8');
+    }
+    store.recordAuditEvent?.({
+      category: 'config',
+      action: 'eval_case_exported',
+      severity: 'info',
+      actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+      targetType: 'work_item',
+      targetId: request.params.id,
+      summary: `已脱敏导出 Eval 回归用例 ${evalCase.id}（含 ${evalCase.sources.length} 条授权原文）`,
+      details: { caseId: evalCase.id, sourceCount: evalCase.sources.length, savedToDisk: Boolean(savedPath) },
+    });
+    return reply.code(200).send({
+      ok: true,
+      filename,
+      savedPath,
+      evalCase,
+    });
   });
 
   app.post('/api/v1/work-items/:id/decisions', async (request, reply) => {

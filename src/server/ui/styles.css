@@ -6287,3 +6287,32 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ── P2 Webhook Created Box & Evidence Eval Export Row ─────────────────── */
+.source-catalog-badge.tone-neutral {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.webhook-created-box {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid rgba(54, 112, 90, 0.35);
+  border-radius: 10px;
+  background: var(--green-soft);
+}
+
+.webhook-created-box strong {
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.eval-export-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}

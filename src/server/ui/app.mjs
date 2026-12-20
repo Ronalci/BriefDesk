@@ -38,6 +38,7 @@ import {
   setSourceFormTab,
   submitFeishuConnection,
   submitMailConnection,
+  submitWebhookConnection,
   submitWecomConnection,
   updateMailFormFields,
 } from './sources.mjs';
@@ -1593,6 +1594,17 @@ function renderGovernanceBody() {
             ),
             el('span', { class: 'gateway-action' }, el('span', { text: '连接企业微信' }), svgIcon('i-chevron', 14, 14)),
             ),
+            el('button', {
+              type: 'button', class: 'gateway-row', id: 'webhook-add-btn',
+              onClick: () => setMailForm(true, 'webhook'),
+            },
+            el('span', { class: 'source-catalog-badge tone-neutral', 'aria-hidden': 'true', text: 'HOOK' }),
+            el('span', { class: 'gateway-copy' },
+              el('strong', { text: 'Agent / Webhook 推送' }),
+              el('small', { text: '接收外部 Agent 汇报、监控告警或个人数据推送，统一进入人工审核' }),
+            ),
+            el('span', { class: 'gateway-action' }, el('span', { text: '创建 Webhook' }), svgIcon('i-chevron', 14, 14)),
+            ),
           ),
         ),
       );
@@ -1608,6 +1620,7 @@ function renderGovernanceBody() {
         el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true, 'mail') }),
         el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'feishu-add-btn', text: '连接飞书', onClick: () => setMailForm(true, 'feishu') }),
         el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企业微信', onClick: () => setMailForm(true, 'wecom') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'webhook-add-btn', text: '创建 Webhook', onClick: () => setMailForm(true, 'webhook') }),
       ),
     ));
     body.appendChild(renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }));
@@ -2258,6 +2271,9 @@ function bindEvents() {
   });
   $('wecom-connection-form')?.addEventListener('submit', (event) =>
     submitWecomConnection(event, { apiFetch, refreshGovernanceData }),
+  );
+  $('webhook-connection-form')?.addEventListener('submit', (event) =>
+    submitWebhookConnection(event, { apiFetch, refreshGovernanceData }),
   );
   $('mail-form-cancel').addEventListener('click', () => {
     setMailForm(false);

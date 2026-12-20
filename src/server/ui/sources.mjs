@@ -94,6 +94,9 @@ const SOURCE_FORM_ERRORS = {
   invalid_wecom_credentials: '请填写有效的企业 Corp ID 和 Sidecar 访问令牌。',
   invalid_wecom_sidecar_url: '请填写合法的 http(s) 会话存档 Sidecar 地址（例如 http://wecom-sidecar:3460）。',
   invalid_wecom_rooms: '群 Room ID 格式无效或超出数量上限（最多 100 个）。',
+  invalid_webhook_name: '请填写 Webhook 连接名称。',
+  invalid_webhook_secret: '自定义 Webhook 密钥至少需要 12 个字符且不能包含控制字符。',
+  invalid_project_name: '项目名称过长（最多 120 字符）。',
   invalid_organization_name: '企业/团队名称过长（最多 120 字符）。',
   invalid_sync_interval: '请选择有效的同步频率。',
 };
@@ -114,15 +117,20 @@ export function setSourceFormOpen(open, tab = null) {
     state.governance.sourceFormTab = tab;
   }
   if (!open) {
-    for (const formId of ['mail-connection-form', 'feishu-connection-form', 'wecom-connection-form']) {
+    for (const formId of ['mail-connection-form', 'feishu-connection-form', 'wecom-connection-form', 'webhook-connection-form']) {
       $(formId)?.reset();
     }
-    for (const errId of ['mail-form-error', 'feishu-form-error', 'wecom-form-error']) {
+    for (const errId of ['mail-form-error', 'feishu-form-error', 'wecom-form-error', 'webhook-form-error']) {
       const node = $(errId);
       if (node) {
         node.hidden = true;
         node.textContent = '';
       }
+    }
+    const whCreated = $('webhook-created-box');
+    if (whCreated) {
+      clearNode(whCreated);
+      whCreated.hidden = true;
     }
     const discovered = $('feishu-discovered-chats');
     if (discovered) {
@@ -140,7 +148,7 @@ export function setSourceFormOpen(open, tab = null) {
 }
 
 export function setSourceFormTab(tab = 'mail') {
-  const activeTab = ['mail', 'feishu', 'wecom'].includes(tab) ? tab : 'mail';
+  const activeTab = ['mail', 'feishu', 'wecom', 'webhook'].includes(tab) ? tab : 'mail';
   state.governance.sourceFormTab = activeTab;
 
   document.querySelectorAll('[data-source-form-tab]').forEach((btn) => {
@@ -153,6 +161,7 @@ export function setSourceFormTab(tab = 'mail') {
     mail: $('mail-connection-form'),
     feishu: $('feishu-connection-form'),
     wecom: $('wecom-connection-form'),
+    webhook: $('webhook-connection-form'),
   };
   for (const [key, node] of Object.entries(forms)) {
     if (node) node.hidden = key !== activeTab;
@@ -165,7 +174,9 @@ export function setSourceFormTab(tab = 'mail') {
         ? '连接飞书来源'
         : activeTab === 'wecom'
           ? '连接企业微信（会话存档）'
-          : '添加邮箱';
+          : activeTab === 'webhook'
+            ? '创建 Agent / Webhook 推送端点'
+            : '添加邮箱';
   }
 
   if (activeTab === 'mail') {
@@ -173,8 +184,10 @@ export function setSourceFormTab(tab = 'mail') {
     $('mail-driver')?.focus();
   } else if (activeTab === 'feishu') {
     $('feishu-display-name')?.focus();
-  } else {
+  } else if (activeTab === 'wecom') {
     $('wecom-display-name')?.focus();
+  } else {
+    $('webhook-display-name')?.focus();
   }
 }
 
@@ -471,6 +484,76 @@ export async function submitWecomConnection(event, { apiFetch, refreshGovernance
   } catch (error) {
     if (error.status === 401) return;
     errorBox.textContent = SOURCE_FORM_ERRORS[error.payload?.error] || '无法保存企业微信连接，请核对配置后重试。';
+    errorBox.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+export async function submitWebhookConnection(event, { apiFetch, refreshGovernanceData }) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const button = $('webhook-form-submit');
+  const errorBox = $('webhook-form-error');
+  const createdBox = $('webhook-created-box');
+  button.disabled = true;
+  errorBox.hidden = true;
+  try {
+    const res = await apiFetch('/api/v1/source-connections', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'webhook',
+        displayName: String(data.get('displayName') || '').trim(),
+        defaultProjectName: String(data.get('defaultProjectName') || '').trim(),
+        ...(String(data.get('webhookSecret') || '').trim()
+          ? { webhookSecret: String(data.get('webhookSecret') || '').trim() }
+          : {}),
+      }),
+    });
+    const wh = res.webhook || {};
+    const fullUrl = `${window.location.origin}${wh.ingestPath || ''}`;
+    const curlExample = [
+      `curl -X POST "${fullUrl}" \\`,
+      `  -H "Content-Type: application/json" \\`,
+      `  -H "X-BriefDesk-Webhook-Secret: ${wh.secret || ''}" \\`,
+      `  -d '{"title":"每日进展汇报","sender":"Research Agent","text":"已完成竞品更新核查，请确认下一步动作。"}'`,
+    ].join('\n');
+
+    if (createdBox) {
+      clearNode(createdBox);
+      createdBox.appendChild(el('strong', { text: 'Webhook 端点已创建（密钥仅本次展示，请妥善保存）' }));
+      createdBox.appendChild(el('pre', { class: 'mcp-code-block', text: curlExample }));
+      createdBox.appendChild(
+        el('div', { class: 'gov-actions' },
+          el('button', {
+            type: 'button',
+            class: 'btn-secondary btn-sm',
+            text: '复制 curl 示例',
+            onClick: async () => {
+              try {
+                await navigator.clipboard.writeText(curlExample);
+                showToast('已复制 Webhook 推送示例命令');
+              } catch {
+                showToast('复制失败，请手动选中复制', { error: true });
+              }
+            },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'btn-primary btn-sm',
+            text: '完成并返回来源列表',
+            onClick: () => setSourceFormOpen(false),
+          }),
+        ),
+      );
+      createdBox.hidden = false;
+    }
+    showToast('已创建 Webhook 接收端点，请复制保存密钥');
+    await refreshGovernanceData({ full: true });
+  } catch (error) {
+    if (error.status === 401) return;
+    errorBox.textContent = SOURCE_FORM_ERRORS[error.payload?.error] || '无法创建 Webhook 端点，请核对名称与密钥后重试。';
     errorBox.hidden = false;
   } finally {
     button.disabled = false;

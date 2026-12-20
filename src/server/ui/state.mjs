@@ -7,6 +7,7 @@ export const CHANNEL_LABELS = {
   wecom: '企微',
   msgraph: 'M365',
   public: '公开信源',
+  webhook: 'Agent / Webhook',
 };
 
 export const WORK_ITEM_STATUS = {

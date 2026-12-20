@@ -135,6 +135,10 @@ export function registerAuthGuard(app, { store, requireAuth = false, adminKey = 
     if (method === 'POST' && path === '/api/v1/pairing/exchange') {
       return;
     }
+    // Push webhooks authenticate via per-connection X-BriefDesk-Webhook-Secret inside the route handler
+    if (method === 'POST' && /^\/api\/v1\/webhooks\/[^/]+\/ingest$/.test(path)) {
+      return;
+    }
 
     const headerCheck = authenticateHeaders(request, { store, resolvedAdminKey });
     if (headerCheck.ok) {

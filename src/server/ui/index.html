@@ -332,6 +332,7 @@
               <button type="button" role="tab" data-source-form-tab="mail" aria-selected="true" class="active">邮箱（含腾讯企业邮）</button>
               <button type="button" role="tab" data-source-form-tab="feishu" aria-selected="false">飞书群聊</button>
               <button type="button" role="tab" data-source-form-tab="wecom" aria-selected="false">企业微信</button>
+              <button type="button" role="tab" data-source-form-tab="webhook" aria-selected="false">Agent / Webhook</button>
             </div>
 
             <form id="mail-connection-form" autocomplete="off">
@@ -418,6 +419,22 @@
               <p class="gov-meta" id="wecom-form-error" role="alert" hidden></p>
               <div class="gov-actions">
                 <button type="submit" class="btn-primary btn-sm" id="wecom-form-submit">保存企微连接</button>
+              </div>
+            </form>
+
+            <form id="webhook-connection-form" autocomplete="off" hidden>
+              <p class="gov-meta source-form-guide">创建专属加密 Webhook 端点，用于接收外部调研 Agent、自动化脚本、监控告警或个人数据推送（如 Health Auto Export），所有推送自动进入 BriefDesk 原文库与三阶段审核。</p>
+              <div class="mail-form-grid">
+                <label>连接名称 <input id="webhook-display-name" name="displayName" required maxlength="120" placeholder="例如 调研 Agent 汇报 / 晨间健康数据"></label>
+                <label>默认归属项目（可选） <input name="defaultProjectName" maxlength="120" placeholder="例如 每日情报 / 个人健康"></label>
+                <label class="mail-form-wide">自定义 Webhook 密钥（可选，至少 12 位；留空将自动生成高强度密钥）
+                  <input name="webhookSecret" type="password" maxlength="256" autocomplete="new-password" placeholder="留空自动生成 bdwh_...">
+                </label>
+              </div>
+              <p class="gov-meta" id="webhook-form-error" role="alert" hidden></p>
+              <div class="webhook-created-box" id="webhook-created-box" hidden></div>
+              <div class="gov-actions">
+                <button type="submit" class="btn-primary btn-sm" id="webhook-form-submit">创建 Webhook 端点</button>
               </div>
             </form>
           </div>

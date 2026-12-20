@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { resolveCollectorType } from '../../collectors/runner.mjs';
 import { describeMailConnection, mailDriver, normalizeMailRegistration } from '../../collectors/mail-connections.mjs';
-import { normalizeFeishuRegistration, normalizeWecomRegistration } from '../../collectors/source-connections.mjs';
+import {
+  normalizeFeishuRegistration,
+  normalizeWebhookRegistration,
+  normalizeWecomRegistration,
+} from '../../collectors/source-connections.mjs';
 import { hasSensitiveData, redactSecrets } from '../../db/credentials.mjs';
 import { normalizeSyncIntervalMs, resolveConnectionSyncSchedule } from '../../db/sync-settings.mjs';
 import { feishuClient } from '../../feishu.mjs';
 import { getLocalTimeParts } from '../../notify/scheduler.mjs';
+import { constantTimeEqual, extractBearerToken } from '../auth.mjs';
 import { runConnectionProbe, runModelPreflight } from '../preflight.mjs';
 
 const INLINE_CREDENTIAL_FIELDS = [
@@ -231,7 +236,7 @@ export function registerConnectionRoutes(app, {
 
     if ((!appId || !appSecret) && body.connectionId) {
       const loaded = store.loadConnectionCredential(String(body.connectionId));
-      const creds = loaded?.credential || {};
+      const creds = loaded?.data || loaded?.secret || {};
       if (!appId) appId = String(creds.appId || creds.app_id || '').trim();
       if (!appSecret) appSecret = String(creds.appSecret || creds.app_secret || '').trim();
       if (!baseUrl && creds.baseUrl) baseUrl = String(creds.baseUrl).trim();
@@ -367,14 +372,197 @@ export function registerConnectionRoutes(app, {
         entry = normalizeFeishuRegistration(body);
       } else if (kind === 'wecom') {
         entry = normalizeWecomRegistration(body);
+      } else if (kind === 'webhook') {
+        entry = normalizeWebhookRegistration(body);
       } else {
         return reply.code(400).send({ ok: false, error: 'invalid_source_kind' });
       }
     } catch (error) {
       return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
     }
-    const conn = store.upsertConnectionConfig({ id: `conn_${kind}_${randomUUID().slice(0, 10)}`, ...entry });
+    const { generatedSecret, ...connEntry } = entry;
+    const connId = `conn_${kind}_${randomUUID().slice(0, 10)}`;
+    const conn = store.upsertConnectionConfig({ id: connId, ...connEntry });
+    if (kind === 'webhook') {
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'webhook_source_created',
+        severity: 'info',
+        actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
+        targetType: 'connection',
+        targetId: connId,
+        summary: `已创建通用 Agent / Webhook 接收端点（${connEntry.displayName}）`,
+      });
+      return reply.code(201).send({
+        ok: true,
+        connection: presentConnection(conn),
+        webhook: {
+          connectionId: connId,
+          ingestPath: `/api/v1/webhooks/${encodeURIComponent(connId)}/ingest`,
+          secretHeader: 'X-BriefDesk-Webhook-Secret',
+          secret: generatedSecret,
+        },
+      });
+    }
     return reply.code(201).send({ ok: true, connection: presentConnection(conn) });
+  });
+
+  // ── Generic Push Webhook / External Agent Report Ingest ───────────────────
+  const MAX_WEBHOOK_ITEMS = 50;
+  const MAX_WEBHOOK_TEXT_BYTES = 65_536;
+
+  app.post('/api/v1/webhooks/:connectionId/ingest', async (request, reply) => {
+    const connectionId = String(request.params.connectionId || '').trim();
+    const connMeta = store.listConnectionMetadata({ connectionId })[0] || null;
+    if (!connMeta || connMeta.channel !== 'webhook') {
+      return reply.code(404).send({ ok: false, error: 'webhook_connection_not_found' });
+    }
+    if (connMeta.status === 'revoked') {
+      return reply.code(403).send({ ok: false, error: 'webhook_connection_revoked' });
+    }
+    if (connMeta.status === 'paused') {
+      return reply.code(403).send({ ok: false, error: 'webhook_connection_paused' });
+    }
+
+    const loaded = store.loadConnectionCredential(connectionId);
+    const credData = loaded?.data || loaded?.secret || {};
+    const expectedSecret = String(credData.webhookSecret || credData.secret || '').trim();
+    const suppliedHeader = String(request.headers['x-briefdesk-webhook-secret'] || '').trim();
+    const suppliedBearer = extractBearerToken(request.headers.authorization) || '';
+    const suppliedSecret = suppliedHeader || suppliedBearer;
+
+    if (!expectedSecret || !suppliedSecret || !constantTimeEqual(suppliedSecret, expectedSecret)) {
+      store.recordAuditEvent?.({
+        category: 'access',
+        action: 'webhook_auth_failed',
+        severity: 'block',
+        actor: 'webhook',
+        targetType: 'connection',
+        targetId: connectionId,
+        summary: `Webhook 推送鉴权失败（${connMeta.displayName || connectionId}）`,
+      });
+      return reply.code(401).send({ ok: false, error: 'invalid_webhook_secret' });
+    }
+
+    const body = request.body || {};
+    const rawItems = Array.isArray(body.items)
+      ? body.items
+      : Array.isArray(body.events)
+        ? body.events
+        : Array.isArray(body)
+          ? body
+          : body && typeof body === 'object'
+            ? [body]
+            : [];
+
+    if (rawItems.length === 0) {
+      return reply.code(400).send({ ok: false, error: 'webhook_items_required' });
+    }
+    if (rawItems.length > MAX_WEBHOOK_ITEMS) {
+      return reply.code(413).send({ ok: false, error: 'webhook_batch_too_large', maxItems: MAX_WEBHOOK_ITEMS });
+    }
+
+    const nowIsoStr = new Date().toISOString();
+    const sources = [];
+    for (let idx = 0; idx < rawItems.length; idx += 1) {
+      const item = rawItems[idx];
+      if (!item || typeof item !== 'object') continue;
+      const title = typeof item.title === 'string' ? item.title.trim() : '';
+      const summary = typeof item.summary === 'string' ? item.summary.trim() : '';
+      let text = typeof item.text === 'string' ? item.text.trim() : '';
+      if (!text) {
+        const parts = [];
+        if (title) parts.push(title);
+        if (summary) parts.push(summary);
+        const structured = item.payload ?? item.data ?? item.metrics ?? null;
+        if (structured !== null && structured !== undefined) {
+          parts.push(typeof structured === 'string' ? structured : JSON.stringify(structured, null, 2));
+        }
+        text = parts.join('\n\n').trim() || JSON.stringify(item, null, 2);
+      }
+      if (Buffer.byteLength(text, 'utf8') > MAX_WEBHOOK_TEXT_BYTES) {
+        text = text.slice(0, 16_000) + '\n…[truncated]';
+      }
+
+      const nativeId = String(item.id || item.nativeId || `wh_${Date.now()}_${idx}_${randomUUID().slice(0, 6)}`).slice(0, 160);
+      const senderName = String(item.sender || item.agentName || item.source || connMeta.displayName || 'Webhook Agent').trim().slice(0, 120);
+      const senderNativeId = String(item.senderId || senderName.toLowerCase().replace(/\s+/g, '_')).slice(0, 120);
+      const occurredAt =
+        typeof item.occurredAt === 'string' && !Number.isNaN(Date.parse(item.occurredAt))
+          ? item.occurredAt
+          : nowIsoStr;
+
+      sources.push({
+        nativeId,
+        version: 1,
+        channel: 'webhook',
+        occurredAt,
+        allowedScope: 'default',
+        sender: {
+          channel: 'webhook',
+          tenantKey: connectionId,
+          nativeId: senderNativeId,
+          displayName: senderName,
+        },
+        metadata: {
+          ...(title ? { subject: title } : {}),
+          ...(item.project ? { project: String(item.project).trim() } : {}),
+          ...(item.metadata && typeof item.metadata === 'object' ? redactSecrets(item.metadata) : {}),
+        },
+        text,
+      });
+    }
+
+    if (sources.length === 0) {
+      return reply.code(400).send({ ok: false, error: 'webhook_items_required' });
+    }
+
+    const projectName = String(
+      body.project || rawItems[0]?.project || connMeta.scope?.defaultProjectName || connMeta.displayName || 'Webhook 汇报',
+    ).trim();
+
+    const ingested = await store.ingestSources({
+      connection: {
+        id: connectionId,
+        channel: 'webhook',
+        tenantKey: connMeta.tenantKey || '',
+        displayName: connMeta.displayName || connectionId,
+      },
+      project: projectName ? { id: `proj_wh_${connectionId}`, name: projectName } : null,
+      sources,
+      cursor: {
+        scopeKey: 'webhook_push',
+        value: nowIsoStr,
+        coverageStatus: 'complete',
+      },
+      jobType: 'judge_case',
+      enqueueIfAllDuplicate: false,
+    });
+
+    store.updateConnectionStatus({ connectionId, status: 'active', touchLastSyncedAt: true });
+    store.recordAuditEvent?.({
+      category: 'config',
+      action: 'webhook_ingested',
+      severity: 'info',
+      actor: 'webhook',
+      targetType: 'connection',
+      targetId: connectionId,
+      summary: `Webhook「${connMeta.displayName || connectionId}」接收 ${ingested.insertedCount ?? sources.length} 条外部汇报并入队审核`,
+      details: {
+        received: sources.length,
+        inserted: ingested.insertedCount ?? sources.length,
+        duplicate: ingested.duplicateCount ?? 0,
+      },
+    });
+
+    return reply.code(200).send({
+      ok: true,
+      connectionId,
+      receivedCount: sources.length,
+      insertedCount: ingested.insertedCount ?? sources.length,
+      duplicateCount: ingested.duplicateCount ?? 0,
+      jobId: ingested.job?.id || null,
+    });
   });
 
   app.get('/api/v1/connections', async () => {

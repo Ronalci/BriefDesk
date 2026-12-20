@@ -10,8 +10,8 @@
  *   node eval/run.mjs --replay eval/results/mock.json
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createProvider } from '../src/model/provider.mjs';
 import { replayRunResult, runPipeline } from '../src/pipeline/judge.mjs';
 import { EVAL_DATASET } from './dataset.mjs';
@@ -36,6 +36,7 @@ function parseArgs(argv) {
     pipelines: ALL_PIPELINES,
     comparePipeline: 'staged_tiered_review',
     cases: null,
+    extraDir: null,
     out: null,
     mdOut: null,
     replay: null,
@@ -62,6 +63,7 @@ function parseArgs(argv) {
     }
     else if (flag === '--pipeline' && next) { args.comparePipeline = next.trim(); i += 1; }
     else if (flag === '--cases' && next) { args.cases = new Set(next.split(',').map((s) => s.trim()).filter(Boolean)); i += 1; }
+    else if (flag === '--extra-dir' && next) { args.extraDir = next; i += 1; }
     else if (flag === '--out' && next) { args.out = next; i += 1; }
     else if (flag === '--md-out' && next) { args.mdOut = next; i += 1; }
     else if (flag === '--replay' && next) { args.replay = next; i += 1; }
@@ -175,6 +177,30 @@ async function runCompare(compareFiles, { pipeline, mdOut, out }) {
   }
 }
 
+async function loadExtraCases(extraDir) {
+  if (!extraDir) return [];
+  const absDir = resolve(extraDir);
+  let entries;
+  try {
+    entries = await readdir(absDir);
+  } catch {
+    return [];
+  }
+  const extra = [];
+  for (const name of entries.sort()) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const parsed = JSON.parse(await readFile(join(absDir, name), 'utf8'));
+      if (parsed && typeof parsed === 'object' && parsed.id && Array.isArray(parsed.sources)) {
+        extra.push(parsed);
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+  return extra;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.replay) {
@@ -201,9 +227,11 @@ async function main() {
       })
     : provider;
 
+  const extraCases = await loadExtraCases(args.extraDir);
+  const allCases = [...EVAL_DATASET, ...extraCases];
   const selectedCases = args.cases
-    ? EVAL_DATASET.filter((c) => args.cases.has(c.id))
-    : EVAL_DATASET;
+    ? allCases.filter((c) => args.cases.has(c.id))
+    : allCases;
   if (selectedCases.length === 0) {
     throw new Error('未匹配到任何评测样本，请检查 --cases 参数');
   }

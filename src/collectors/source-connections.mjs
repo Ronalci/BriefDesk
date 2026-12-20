@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { normalizeSyncIntervalMs } from '../db/sync-settings.mjs';
 
 function cleanString(value) {
@@ -163,5 +164,47 @@ export function normalizeWecomRegistration(input = {}) {
     displayName,
     scope,
     credential,
+  };
+}
+
+export function normalizeWebhookRegistration(input = {}) {
+  const displayName = cleanString(input?.displayName);
+  if (!displayName || displayName.length > 120 || hasControlChars(displayName)) {
+    throw new Error('invalid_webhook_name');
+  }
+  const organizationName = cleanString(input?.organizationName ?? input?.scope?.organizationName);
+  if (organizationName.length > 120 || hasControlChars(organizationName)) {
+    throw new Error('invalid_organization_name');
+  }
+  const defaultProjectName = cleanString(input?.defaultProjectName ?? input?.scope?.defaultProjectName);
+  if (defaultProjectName.length > 120 || hasControlChars(defaultProjectName)) {
+    throw new Error('invalid_project_name');
+  }
+
+  const auth = input?.credential && typeof input.credential === 'object' ? input.credential : input;
+  const suppliedSecret = cleanString(auth?.webhookSecret ?? auth?.secret);
+  if (suppliedSecret && (suppliedSecret.length < 12 || suppliedSecret.length > 256 || hasControlChars(suppliedSecret))) {
+    throw new Error('invalid_webhook_secret');
+  }
+  const webhookSecret = suppliedSecret || `bdwh_${randomBytes(24).toString('hex')}`;
+
+  const scope = {
+    provider: 'webhook',
+    syncIntervalMs: 0, // push-based source
+    ...(organizationName ? { organizationName } : {}),
+    ...(defaultProjectName ? { defaultProjectName } : {}),
+  };
+
+  const credential = {
+    kind: 'webhook_secret',
+    webhookSecret,
+  };
+
+  return {
+    channel: 'webhook',
+    displayName,
+    scope,
+    credential,
+    generatedSecret: webhookSecret,
   };
 }

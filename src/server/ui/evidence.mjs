@@ -305,6 +305,37 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
     );
   }
 
+  const exportEvalBtn = el('button', {
+    type: 'button',
+    class: 'btn-ghost btn-sm',
+    id: 'export-eval-case-btn',
+    text: '导出脱敏 Eval 回归用例',
+    onClick: async () => {
+      exportEvalBtn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/export-eval`, {
+          method: 'POST',
+          body: JSON.stringify({ note: state.evidence.decisionNotes.get(item.id) || '' }),
+        });
+        const blob = new Blob([JSON.stringify(res.evalCase, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = res.filename || 'eval-case.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`已导出脱敏回归样本 ${res.filename}（已自动隐藏人名、邮箱与电话）`);
+      } catch (err) {
+        if (err.status !== 401) showToast(`导出 Eval 用例失败: ${err.message}`, { error: true });
+      } finally {
+        exportEvalBtn.disabled = false;
+      }
+    },
+  });
+  decisionBody.appendChild(el('div', { class: 'eval-export-row' }, exportEvalBtn));
+
   // Citations list
   leftFrag.appendChild(
     el(
