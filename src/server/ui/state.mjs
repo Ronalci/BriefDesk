@@ -135,6 +135,8 @@ export const state = {
     notifications: [],
     briefRuns: [],
     briefRunsUnavailable: false,
+    modelData: null,
+    mcpData: null,
     triggerEl: null,
   },
 
@@ -172,6 +174,8 @@ export function resetTransientState() {
   state.governance.suggestions = [];
   state.governance.notifications = [];
   state.governance.briefRuns = [];
+  state.governance.modelData = null;
+  state.governance.mcpData = null;
   state.evidence.workItemId = null;
   state.evidence.item = null;
   state.evidence.decisionNotes.clear();

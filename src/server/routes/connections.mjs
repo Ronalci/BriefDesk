@@ -4,6 +4,7 @@ import { describeMailConnection, mailDriver, normalizeMailRegistration } from '.
 import { normalizeFeishuRegistration, normalizeWecomRegistration } from '../../collectors/source-connections.mjs';
 import { hasSensitiveData, redactSecrets } from '../../db/credentials.mjs';
 import { normalizeSyncIntervalMs, resolveConnectionSyncSchedule } from '../../db/sync-settings.mjs';
+import { feishuClient } from '../../feishu.mjs';
 import { getLocalTimeParts } from '../../notify/scheduler.mjs';
 import { runConnectionProbe, runModelPreflight } from '../preflight.mjs';
 
@@ -111,14 +112,90 @@ export function registerConnectionRoutes(app, {
   store,
   provider,
   reviewProvider,
+  getActiveProviders = null,
+  modelFetch = fetch,
+  feishuDiscoveryFetch = fetch,
   probeConnection,
   connectionProbers,
   resolvedRunner,
 }) {
-  // ── Model Preflight Check ─────────────────────────────────────────────────
+  const resolveProviders = () =>
+    typeof getActiveProviders === 'function'
+      ? getActiveProviders()
+      : { source: 'env', updatedAt: null, provider, reviewProvider };
+
+  // ── Model Settings & Preflight Check (No .env Restart Required) ───────────
+  app.get('/api/v1/model/settings', async () => {
+    const settings = store.getModelSettings({
+      fallbackProvider: provider,
+      fallbackReviewProvider: reviewProvider,
+    });
+    return {
+      ok: true,
+      settings,
+      latestPreflight: store.getLatestModelPreflight(),
+      recentPreflights: store.listModelPreflights({ limit: 5 }),
+    };
+  });
+
+  app.put('/api/v1/model/settings', async (request, reply) => {
+    const body = request.body || {};
+    try {
+      const primary = body.primary && typeof body.primary === 'object' ? body.primary : body;
+      const review = body.review !== undefined ? body.review : null;
+      const settings = store.saveModelSettings({ primary, review });
+      return reply.code(200).send({
+        ok: true,
+        settings,
+      });
+    } catch (error) {
+      return reply.code(400).send({
+        ok: false,
+        error: error?.code || (error instanceof Error ? error.message : 'invalid_model_settings'),
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  app.post('/api/v1/model/test', async (request, reply) => {
+    const body = request.body || {};
+    try {
+      let targetProvider;
+      if (body.provider || body.baseUrl || body.model || body.apiKey) {
+        targetProvider = store.buildTestProvider({
+          role: body.role === 'review' ? 'review' : 'primary',
+          provider: body.provider,
+          baseUrl: body.baseUrl,
+          model: body.model,
+          apiKey: body.apiKey,
+          fetchImpl: modelFetch,
+        });
+      } else {
+        const active = resolveProviders();
+        targetProvider = body.role === 'review' ? active.reviewProvider : active.provider;
+      }
+      const result = await runModelPreflight({ store, provider: targetProvider });
+      return reply.code(200).send({
+        ok: result.ok,
+        preflight: result.log,
+        schemaValid: result.schemaValid,
+        schemaErrors: result.schemaErrors,
+        error: result.error,
+        recentPreflights: store.listModelPreflights({ limit: 5 }),
+      });
+    } catch (error) {
+      return reply.code(400).send({
+        ok: false,
+        error: error?.code || (error instanceof Error ? error.message : 'model_test_failed'),
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
   app.post('/api/v1/preflight/model', async (request) => {
     const body = request.body || {};
-    const targetProvider = body.role === 'review' ? reviewProvider : provider;
+    const active = resolveProviders();
+    const targetProvider = body.role === 'review' ? active.reviewProvider : active.provider;
     const result = await runModelPreflight({ store, provider: targetProvider });
     const limit = Math.min(Math.max(Number(body.limit) || 10, 1), 100);
     return {
@@ -129,6 +206,71 @@ export function registerConnectionRoutes(app, {
       error: result.error,
       recent: store.listModelPreflights({ limit }),
     };
+  });
+
+  // ── Feishu Group Chat Discovery (Zero-Friction Chat Picker) ───────────────
+  app.post('/api/v1/feishu/chats/discover', async (request, reply) => {
+    const body = request.body || {};
+    let appId = String(body.appId || '').trim();
+    let appSecret = String(body.appSecret || '').trim();
+    let baseUrl = String(body.baseUrl || '').trim();
+
+    if ((!appId || !appSecret) && body.connectionId) {
+      const loaded = store.loadConnectionCredential(String(body.connectionId));
+      const creds = loaded?.credential || {};
+      if (!appId) appId = String(creds.appId || creds.app_id || '').trim();
+      if (!appSecret) appSecret = String(creds.appSecret || creds.app_secret || '').trim();
+      if (!baseUrl && creds.baseUrl) baseUrl = String(creds.baseUrl).trim();
+    }
+
+    if (!appId || !appSecret) {
+      return reply.code(400).send({
+        ok: false,
+        error: 'invalid_feishu_credentials',
+        message: '请先填写飞书 App ID 和 App Secret。',
+      });
+    }
+    if (baseUrl) {
+      let parsed;
+      try {
+        parsed = new URL(baseUrl);
+      } catch {
+        return reply.code(400).send({ ok: false, error: 'invalid_feishu_base_url' });
+      }
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+        return reply.code(400).send({ ok: false, error: 'invalid_feishu_base_url' });
+      }
+    }
+
+    try {
+      const client = feishuClient({
+        appId,
+        appSecret,
+        ...(baseUrl ? { baseUrl } : {}),
+        fetchRequest: feishuDiscoveryFetch,
+        maxRetries: 1,
+        requestTimeoutMs: 10_000,
+      });
+      const [{ chats, hasMore }, botInfo, tenantInfo] = await Promise.all([
+        client.listChats({ pageSize: 50, maxChats: 200 }),
+        client.getBotInfo().catch(() => null),
+        client.getTenantInfo().catch(() => null),
+      ]);
+      return reply.code(200).send({
+        ok: true,
+        botName: botInfo?.app_name || null,
+        orgName: tenantInfo?.displayName || tenantInfo?.name || null,
+        chats,
+        hasMore: Boolean(hasMore),
+      });
+    } catch (error) {
+      const status = error?.status === 401 || error?.tokenInvalid ? 401 : error?.revoked ? 403 : 502;
+      return reply.code(status).send({
+        ok: false,
+        error: error?.revoked ? 'feishu_permission_missing' : error?.tokenInvalid ? 'feishu_auth_failed' : 'feishu_discover_failed',
+        message: error instanceof Error ? error.message : '无法拉取飞书群列表，请检查 App ID、App Secret 与 im:chat:readonly 权限。',
+      });
+    }
   });
 
   // ── Connections & Sync Coverage Status ────────────────────────────────────

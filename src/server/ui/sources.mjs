@@ -1,4 +1,4 @@
-import { $, el, showToast } from './dom.mjs';
+import { $, clearNode, el, showToast } from './dom.mjs';
 import { SYNC_FREQUENCY_OPTIONS, formatSyncIntervalLabel, state } from './state.mjs';
 
 export const MAIL_PRESETS = {
@@ -123,6 +123,16 @@ export function setSourceFormOpen(open, tab = null) {
         node.hidden = true;
         node.textContent = '';
       }
+    }
+    const discovered = $('feishu-discovered-chats');
+    if (discovered) {
+      clearNode(discovered);
+      discovered.hidden = true;
+    }
+    const discoverStatus = $('feishu-discover-status');
+    if (discoverStatus) {
+      discoverStatus.textContent = '';
+      discoverStatus.hidden = true;
     }
     return;
   }
@@ -256,6 +266,139 @@ export async function submitMailConnection(event, { apiFetch, refreshGovernanceD
     errorBox.hidden = false;
   } finally {
     button.disabled = false;
+  }
+}
+
+export async function discoverFeishuChats({ apiFetch }) {
+  const form = $('feishu-connection-form');
+  const btn = $('feishu-discover-chats-btn');
+  const statusEl = $('feishu-discover-status');
+  const listEl = $('feishu-discovered-chats');
+  const errorBox = $('feishu-form-error');
+  if (!form || !btn || !listEl) return;
+
+  const appId = String(form.elements.namedItem('appId')?.value || '').trim();
+  const appSecret = String(form.elements.namedItem('appSecret')?.value || '').trim();
+  if (!appId || !appSecret) {
+    if (errorBox) {
+      errorBox.textContent = '请先填写飞书 App ID 和 App Secret，再拉取可同步群列表。';
+      errorBox.hidden = false;
+    }
+    return;
+  }
+
+  if (errorBox) errorBox.hidden = true;
+  btn.disabled = true;
+  btn.textContent = '拉取中…';
+  if (statusEl) {
+    statusEl.textContent = '正在验证飞书应用并拉取机器人已加入的群聊…';
+    statusEl.hidden = false;
+  }
+
+  try {
+    const res = await apiFetch('/api/v1/feishu/chats/discover', {
+      method: 'POST',
+      body: JSON.stringify({ appId, appSecret }),
+    });
+
+    const displayNameInput = form.elements.namedItem('displayName');
+    const orgInput = form.elements.namedItem('organizationName');
+    if (displayNameInput && !displayNameInput.value.trim() && res.botName) {
+      displayNameInput.value = res.botName;
+    }
+    if (orgInput && !orgInput.value.trim() && res.orgName) {
+      orgInput.value = res.orgName;
+    }
+
+    const chats = Array.isArray(res.chats) ? res.chats : [];
+    const chatIdsInput = form.elements.namedItem('chatIds');
+    const currentSelected = new Set(
+      String(chatIdsInput?.value || '')
+        .split(/[\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+
+    clearNode(listEl);
+    if (chats.length === 0) {
+      listEl.hidden = true;
+      if (statusEl) {
+        statusEl.textContent = '凭证验证成功，但机器人尚未加入任何群聊；请在飞书将机器人拉进项目群后再试。';
+        statusEl.hidden = false;
+      }
+      showToast('飞书凭证验证成功，暂未发现机器人所在群聊');
+      return;
+    }
+
+    const syncSelectedToInput = () => {
+      if (!chatIdsInput) return;
+      const checkedIds = [...listEl.querySelectorAll('input[type="checkbox"]:checked')].map((box) => box.value);
+      chatIdsInput.value = checkedIds.join(', ');
+    };
+
+    const toolbar = el('div', { class: 'feishu-chat-picker-bar' },
+      el('span', { text: `发现 ${chats.length} 个可同步群聊（勾选即自动填入下方）` }),
+      el('div', { class: 'feishu-chat-picker-actions' },
+        el('button', {
+          type: 'button',
+          class: 'btn-ghost btn-sm',
+          text: '全选',
+          onClick: () => {
+            listEl.querySelectorAll('input[type="checkbox"]').forEach((box) => { box.checked = true; });
+            syncSelectedToInput();
+          },
+        }),
+        el('button', {
+          type: 'button',
+          class: 'btn-ghost btn-sm',
+          text: '清空',
+          onClick: () => {
+            listEl.querySelectorAll('input[type="checkbox"]').forEach((box) => { box.checked = false; });
+            syncSelectedToInput();
+          },
+        }),
+      ),
+    );
+    listEl.appendChild(toolbar);
+
+    const grid = el('div', { class: 'feishu-chat-picker-list' });
+    for (const chat of chats) {
+      const box = el('input', {
+        type: 'checkbox',
+        value: chat.chatId,
+        checked: currentSelected.size === 0 ? false : currentSelected.has(chat.chatId),
+      });
+      box.addEventListener('change', syncSelectedToInput);
+      grid.appendChild(
+        el('label', { class: 'feishu-chat-option' },
+          box,
+          el('span', { class: 'feishu-chat-option-copy' },
+            el('strong', { text: chat.name || chat.chatId }),
+            el('small', { text: `${chat.external ? '外部群 · ' : ''}${chat.chatId}` }),
+          ),
+        ),
+      );
+    }
+    listEl.appendChild(grid);
+    listEl.hidden = false;
+
+    if (statusEl) {
+      const meta = [res.orgName, res.botName].filter(Boolean).join(' · ');
+      statusEl.textContent = `${meta ? `${meta} · ` : ''}拉取成功，共 ${chats.length} 个群聊。`;
+      statusEl.hidden = false;
+    }
+    showToast(`已拉取 ${chats.length} 个飞书群聊，请勾选需要同步的群`);
+  } catch (error) {
+    if (error.status === 401 && error.payload?.error === 'session_revoked_or_invalid') return;
+    listEl.hidden = true;
+    if (statusEl) statusEl.hidden = true;
+    if (errorBox) {
+      errorBox.textContent = error.payload?.message || '无法拉取飞书群列表，请核对 App ID、App Secret 及 im:chat:readonly 权限。';
+      errorBox.hidden = false;
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '拉取可同步群列表';
   }
 }
 

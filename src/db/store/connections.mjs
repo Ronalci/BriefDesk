@@ -20,6 +20,12 @@ import {
 } from '../../connection-display.mjs';
 import { withImmediateTransaction } from '../schema.mjs';
 import {
+  buildTestProvider as buildTestProviderFromDb,
+  getModelSettings as getModelSettingsFromDb,
+  resolveConfiguredProviders as resolveConfiguredProvidersFromDb,
+  saveModelSettings as saveModelSettingsInDb,
+} from '../model-settings.mjs';
+import {
   getSyncSettings as getSyncSettingsFromDb,
   normalizeSyncIntervalMs,
   saveSyncSettings as saveSyncSettingsInDb,
@@ -731,12 +737,42 @@ export function createConnectionsModule({
     });
   }
 
+  function getModelSettings(options = {}) {
+    return getModelSettingsFromDb(db, options);
+  }
+
+  function saveModelSettings(options = {}) {
+    return saveModelSettingsInDb(db, {
+      ...options,
+      getMasterKey,
+      keyVersion,
+    });
+  }
+
+  function resolveConfiguredProviders(options = {}) {
+    return resolveConfiguredProvidersFromDb(db, {
+      ...options,
+      getMasterKey,
+    });
+  }
+
+  function buildTestProvider(options = {}) {
+    return buildTestProviderFromDb(db, {
+      ...options,
+      getMasterKey,
+    });
+  }
+
   return {
     getSyncCursor,
     setSyncCursor,
     updateConnectionStatus,
     getSyncSettings,
     saveSyncSettings,
+    getModelSettings,
+    saveModelSettings,
+    resolveConfiguredProviders,
+    buildTestProvider,
     updateConnectionSchedule,
     saveConnectionCredential,
     loadConnectionCredential,

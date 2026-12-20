@@ -35,6 +35,7 @@ class FeishuApiError extends Error {
 export function feishuClient({
   appId,
   appSecret,
+  baseUrl = apiOrigin,
   fetchRequest = fetch,
   maxMessages = Infinity,
   pageSize = DEFAULT_PAGE_SIZE,
@@ -44,11 +45,12 @@ export function feishuClient({
   requestTimeoutMs = 8_000,
   sleep = defaultSleep,
 } = {}) {
+  const resolvedOrigin = String(baseUrl || apiOrigin).trim().replace(/\/+$/, '') || apiOrigin;
   let token;
   let pendingToken;
 
   async function rawFetch(path, { body, query, accessToken } = {}) {
-    const url = new URL(path, apiOrigin);
+    const url = new URL(path, resolvedOrigin);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value != null) url.searchParams.set(key, String(value));
     }
@@ -219,6 +221,42 @@ export function feishuClient({
         query: { user_id_type: 'open_id' },
       });
       return result.data?.chat || result.data || null;
+    },
+
+    async listChats({ pageSize: chatPageSize = 50, maxChats = 200 } = {}) {
+      const chats = [];
+      let pageToken;
+      let pagesFetched = 0;
+      const clampedPageSize = Math.min(Math.max(Number(chatPageSize) || 50, 1), 100);
+      do {
+        const { data } = await onBehalfOfApp('/open-apis/im/v1/chats', {
+          query: {
+            user_id_type: 'open_id',
+            page_size: clampedPageSize,
+            ...(pageToken ? { page_token: pageToken } : {}),
+          },
+        });
+        const items = Array.isArray(data?.items) ? data.items : [];
+        pagesFetched += 1;
+        for (const item of items) {
+          if (!item?.chat_id) continue;
+          chats.push({
+            chatId: String(item.chat_id),
+            name: String(item.name || item.chat_id).trim(),
+            description: String(item.description || '').trim(),
+            external: Boolean(item.external),
+            chatStatus: item.chat_status || 'normal',
+          });
+          if (chats.length >= maxChats) {
+            return { chats, hasMore: Boolean(data?.has_more), pagesFetched };
+          }
+        }
+        if (!data?.has_more || !data?.page_token || data.page_token === pageToken || items.length === 0) {
+          return { chats, hasMore: false, pagesFetched };
+        }
+        pageToken = data.page_token;
+      } while (pageToken);
+      return { chats, hasMore: false, pagesFetched };
     },
 
     async getWikiNode(token) {

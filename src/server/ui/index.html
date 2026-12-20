@@ -114,6 +114,14 @@
           <svg aria-hidden="true"><use href="#i-bell"/></svg>
           <span>简报与提醒</span>
         </button>
+        <button type="button" data-governance-tab="model">
+          <svg aria-hidden="true"><use href="#i-spark"/></svg>
+          <span>模型与推理</span>
+        </button>
+        <button type="button" data-governance-tab="mcp">
+          <svg aria-hidden="true"><use href="#i-sliders"/></svg>
+          <span>MCP 外部接入</span>
+        </button>
       </div>
 
       <div class="settings-list settings-secondary">
@@ -297,6 +305,12 @@
             <button type="button" role="tab" data-gov-tab="notifications" aria-selected="false">
               简报 <b id="gov-tab-notif-count">0</b>
             </button>
+            <button type="button" role="tab" data-gov-tab="model" aria-selected="false">
+              模型
+            </button>
+            <button type="button" role="tab" data-gov-tab="mcp" aria-selected="false">
+              MCP
+            </button>
           </div>
 
           <div class="mail-connection-form-panel" id="mail-connection-form-panel" hidden>
@@ -366,7 +380,12 @@
                 <label>飞书 App ID <input name="appId" required maxlength="128" placeholder="cli_xxxxxxxxxxxxxxxx"></label>
                 <label>飞书 App Secret <input name="appSecret" type="password" required maxlength="256" autocomplete="new-password"></label>
                 <label>首次回溯天数 <input name="lookbackDays" type="number" value="7" min="1" max="90"></label>
-                <label class="mail-form-wide">要同步的群 Chat ID（多个用逗号或换行分隔，可选）
+                <div class="mail-form-wide feishu-discover-row">
+                  <button type="button" class="btn-secondary btn-sm" id="feishu-discover-chats-btn">拉取可同步群列表</button>
+                  <span class="gov-meta" id="feishu-discover-status" hidden></span>
+                </div>
+                <div class="mail-form-wide feishu-chat-picker" id="feishu-discovered-chats" hidden></div>
+                <label class="mail-form-wide">要同步的群 Chat ID（勾选上方群聊会自动填入，也可手动逗号分隔）
                   <input name="chatIds" placeholder="oc_xxxxxxxxxxxxxxxx, oc_yyyyyyyyyyyyyyyy">
                 </label>
               </div>

@@ -13,6 +13,7 @@ const UI_ROUTES = new Map([
   ['/ui/evidence.mjs', { rel: './ui/evidence.mjs', type: 'application/javascript; charset=utf-8' }],
   ['/ui/relationships.mjs', { rel: './ui/relationships.mjs', type: 'application/javascript; charset=utf-8' }],
   ['/ui/sources.mjs', { rel: './ui/sources.mjs', type: 'application/javascript; charset=utf-8' }],
+  ['/ui/model-mcp.mjs', { rel: './ui/model-mcp.mjs', type: 'application/javascript; charset=utf-8' }],
   ['/ui/source-display.mjs', { rel: '../shared/source-display.mjs', type: 'application/javascript; charset=utf-8' }],
   ['/ui/reply-action.mjs', { rel: './ui/reply-action.mjs', type: 'application/javascript; charset=utf-8' }],
   ['/favicon.svg', { rel: './ui/assets/paperclip-b-avatar.svg', type: 'image/svg+xml; charset=utf-8' }],

@@ -23,6 +23,11 @@ import {
   renderPersonDetail as renderPersonDetailModule,
 } from './relationships.mjs';
 import {
+  renderMcpSetupView,
+  renderModelSettingsView,
+} from './model-mcp.mjs';
+import {
+  discoverFeishuChats,
   MAIL_DRIVER_MARKS,
   MAIL_PRESETS,
   MAIL_PRESET_LABELS,
@@ -273,9 +278,25 @@ function updateNavigationChrome() {
     topbarIcon.className = 'topbar-icon evidence-icon';
     clearNode(topbarIcon);
     const govTab = state.governance.tab || 'connections';
-    const govIcon = govTab === 'identity' ? 'i-people' : govTab === 'notifications' ? 'i-bell' : 'i-refresh';
+    const govIcon = govTab === 'identity'
+      ? 'i-people'
+      : govTab === 'notifications'
+        ? 'i-bell'
+        : govTab === 'model'
+          ? 'i-spark'
+          : govTab === 'mcp'
+            ? 'i-sliders'
+            : 'i-refresh';
     topbarIcon.appendChild(svgIcon(govIcon, 18, 18));
-    topbarTitle.textContent = govTab === 'identity' ? '身份确认' : govTab === 'notifications' ? '简报与提醒' : '来源与同步';
+    topbarTitle.textContent = govTab === 'identity'
+      ? '身份确认'
+      : govTab === 'notifications'
+        ? '简报与提醒'
+        : govTab === 'model'
+          ? '模型与推理'
+          : govTab === 'mcp'
+            ? 'MCP 外部接入'
+            : '来源与同步';
   } else {
     backBtn.hidden = false;
     const returnLabel = state.evidenceReturnTo === 'relationships' ? '客户跟进' : '我的简报';
@@ -357,7 +378,11 @@ function updateBrowserUrl(replace = false) {
         ? 'identity'
         : state.governance.tab === 'notifications'
           ? 'notifications'
-          : 'sources';
+          : state.governance.tab === 'model'
+            ? 'model'
+            : state.governance.tab === 'mcp'
+              ? 'mcp'
+              : 'sources';
       url.searchParams.set('view', govView);
     } else {
       url.searchParams.delete('view');
@@ -1203,15 +1228,50 @@ async function refreshGovernanceData({ full = true } = {}) {
   }
 }
 
+async function refreshModelSettings() {
+  try {
+    const res = await apiFetch('/api/v1/model/settings');
+    state.governance.modelData = res;
+    if (state.activeScreen === 'governance' && state.governance.tab === 'model') {
+      renderGovernanceBody();
+    }
+  } catch (err) {
+    if (err.status !== 401) {
+      showToast(`加载模型配置失败: ${err.message}`, { error: true });
+    }
+  }
+}
+
+async function refreshMcpSetup() {
+  try {
+    const res = await apiFetch('/api/v1/mcp/setup');
+    state.governance.mcpData = res;
+    if (state.activeScreen === 'governance' && state.governance.tab === 'mcp') {
+      renderGovernanceBody();
+    }
+  } catch (err) {
+    if (err.status !== 401) {
+      showToast(`加载 MCP 配置失败: ${err.message}`, { error: true });
+    }
+  }
+}
+
 function openGovernancePage(tab = 'connections', triggerEl = null, { pushHistory = true, skipRefresh = false } = {}) {
   if (state.activeScreen === 'brief' || state.activeScreen === 'relationships') {
     state.governance.returnTo = state.activeScreen;
+  }
+  if (tab !== 'connections' && !$('mail-connection-form-panel').hidden) {
+    setMailForm(false);
   }
   state.governance.tab = tab;
   state.governance.triggerEl = triggerEl || document.activeElement;
   switchScreen('governance', { pushHistory });
   renderGovernanceBody();
-  if (!skipRefresh && (!state.governance.loaded || tab === 'notifications' || tab === 'connections' || tab === 'identity')) {
+  if (tab === 'model') {
+    void refreshModelSettings();
+  } else if (tab === 'mcp') {
+    void refreshMcpSetup();
+  } else if (!skipRefresh && (!state.governance.loaded || tab === 'notifications' || tab === 'connections' || tab === 'identity')) {
     void refreshGovernanceData({ full: true });
   }
   requestAnimationFrame(() => {
@@ -1381,6 +1441,16 @@ function renderGovernanceBody() {
 
   const body = $('governance-body');
   clearNode(body);
+
+  if (state.governance.tab === 'model') {
+    renderModelSettingsView(body, { state, apiFetch, refreshModelSettings });
+    return;
+  }
+
+  if (state.governance.tab === 'mcp') {
+    renderMcpSetupView(body, { state });
+    return;
+  }
 
   if (state.governance.tab === 'connections') {
     const conns = state.governance.connections;
@@ -1837,6 +1907,10 @@ async function loadAuthenticatedWorkspace(initialBriefData = null) {
       openGovernancePage('identity', null, { pushHistory: false, skipRefresh: true });
     } else if (viewParam === 'notifications') {
       openGovernancePage('notifications', null, { pushHistory: false, skipRefresh: true });
+    } else if (viewParam === 'model') {
+      openGovernancePage('model', null, { pushHistory: false, skipRefresh: true });
+    } else if (viewParam === 'mcp') {
+      openGovernancePage('mcp', null, { pushHistory: false, skipRefresh: true });
     } else {
       switchScreen('brief', { pushHistory: false });
     }
@@ -2149,6 +2223,9 @@ function bindEvents() {
   $('feishu-connection-form')?.addEventListener('submit', (event) =>
     submitFeishuConnection(event, { apiFetch, refreshGovernanceData }),
   );
+  $('feishu-discover-chats-btn')?.addEventListener('click', () => {
+    void discoverFeishuChats({ apiFetch });
+  });
   $('wecom-connection-form')?.addEventListener('submit', (event) =>
     submitWecomConnection(event, { apiFetch, refreshGovernanceData }),
   );
@@ -2163,7 +2240,9 @@ function bindEvents() {
       updateNavigationChrome();
       updateBrowserUrl(false);
       renderGovernanceBody();
-      if (state.governance.tab === 'notifications') void refreshGovernanceData();
+      if (state.governance.tab === 'model') void refreshModelSettings();
+      else if (state.governance.tab === 'mcp') void refreshMcpSetup();
+      else if (state.governance.tab === 'notifications') void refreshGovernanceData();
     });
   });
 
@@ -2349,6 +2428,10 @@ function bindEvents() {
       openGovernancePage('identity', null, { pushHistory: false });
     } else if (view === 'notifications') {
       openGovernancePage('notifications', null, { pushHistory: false });
+    } else if (view === 'model') {
+      openGovernancePage('model', null, { pushHistory: false });
+    } else if (view === 'mcp') {
+      openGovernancePage('mcp', null, { pushHistory: false });
     } else {
       switchScreen('brief', { pushHistory: false });
       loadBrief();

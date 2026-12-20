@@ -108,14 +108,18 @@ export function startWorkerDaemon() {
   async function tickWorker() {
     if (stopping) return;
     try {
+      const activeProviders = store.resolveConfiguredProviders({
+        fallbackProvider: provider,
+        fallbackReviewProvider: reviewProvider,
+      });
       let processedAny = true;
       let consecutiveErrors = 0;
       while (!stopping && processedAny && consecutiveErrors < 5) {
         try {
           const outcome = await processNextJob({
             store,
-            provider,
-            reviewProvider,
+            provider: activeProviders.provider,
+            reviewProvider: activeProviders.reviewProvider,
             workerId,
           });
           consecutiveErrors = 0;

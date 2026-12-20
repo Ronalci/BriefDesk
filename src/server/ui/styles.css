@@ -5924,3 +5924,223 @@ button:disabled {
     max-width: 100%;
   }
 }
+
+
+/* ── Model Settings, Feishu Chat Picker & MCP Setup ─────────────────────── */
+.feishu-discover-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.feishu-chat-picker {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.feishu-chat-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.feishu-chat-picker-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.feishu-chat-picker-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.feishu-chat-option {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start !important;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.feishu-chat-option:hover {
+  border-color: var(--line-strong);
+}
+
+.feishu-chat-option input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+  margin-top: 2px;
+  flex: none;
+  accent-color: var(--orange);
+}
+
+.feishu-chat-option-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.feishu-chat-option-copy strong {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feishu-chat-option-copy small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-settings-card,
+.mcp-setup-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.model-settings-card label {
+  display: grid;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.model-settings-card input,
+.model-settings-card select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.model-review-details {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.model-review-details summary {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.model-review-details .sync-toggle-label {
+  margin-top: 10px;
+}
+
+.model-review-details .mail-form-grid {
+  margin-top: 12px;
+}
+
+.model-test-result {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.model-test-result.is-ok {
+  border: 1px solid rgba(54, 112, 90, 0.3);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.model-test-result.is-error {
+  border: 1px solid rgba(163, 38, 38, 0.3);
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.mcp-guardrails-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.mcp-code-block {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
+.mcp-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mcp-tool-item {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+}
+
+.mcp-tool-item code {
+  color: var(--orange-dark);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mcp-tool-item p {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 679px) {
+  .feishu-chat-picker-list,
+  .mcp-tools-grid {
+    grid-template-columns: 1fr;
+  }
+}

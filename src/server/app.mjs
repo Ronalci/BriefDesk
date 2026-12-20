@@ -1,3 +1,5 @@
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { registerUiAssetRoutes } from './ui-assets.mjs';
 import { createCollectorRunner } from '../collectors/runner.mjs';
@@ -39,6 +41,8 @@ export function buildApp({
   monitoringFetch = fetch,
   feishuDocumentFetch = fetch,
   feishuDocumentClientFactory = null,
+  feishuDiscoveryFetch = fetch,
+  modelFetch = fetch,
   monitoringNow = Date.now,
   serveUi = true,
   workspaceMode = 'workspace',
@@ -275,13 +279,34 @@ export function buildApp({
     return reply.code(200).send({ ok: true, ...result });
   });
 
+  let cachedProvidersKey = null;
+  let cachedProviders = null;
+  function getActiveProviders() {
+    if (typeof store.resolveConfiguredProviders !== 'function') {
+      return { source: 'env', updatedAt: null, provider, reviewProvider };
+    }
+    const meta = store.getModelSettings({ fallbackProvider: provider, fallbackReviewProvider: reviewProvider });
+    const cacheKey = `${meta.source}:${meta.updatedAt || ''}`;
+    if (cachedProviders && cachedProvidersKey === cacheKey) {
+      return cachedProviders;
+    }
+    cachedProviders = store.resolveConfiguredProviders({
+      fallbackProvider: provider,
+      fallbackReviewProvider: reviewProvider,
+      fetchImpl: modelFetch,
+    });
+    cachedProvidersKey = cacheKey;
+    return cachedProviders;
+  }
+
   // ── Trigger one background judgment job (for local/dev & testing) ─────────
   app.post('/api/v1/jobs/process-next', async (request) => {
     const body = request.body || {};
+    const active = getActiveProviders();
     const outcome = await processNextJob({
       store,
-      provider,
-      reviewProvider,
+      provider: active.provider,
+      reviewProvider: active.reviewProvider,
       workerId: body.workerId || 'api-inline-worker',
       leaseMs: body.leaseMs || 30_000,
     });
@@ -367,10 +392,11 @@ export function buildApp({
     const updatedBy =
       body.updatedBy ||
       (request.auth?.type === 'session' ? `${request.auth.session.deviceName}:ai-draft` : 'ai-draft');
+    const active = getActiveProviders();
     const result = await generateReplyDraft({
       store,
       workItemId: request.params.id,
-      provider,
+      provider: active.provider,
       tone: body.tone || 'professional',
       instruction: body.instruction || '',
       allowedSourceIds: Array.isArray(body.allowedSourceIds) ? body.allowedSourceIds : null,
@@ -435,11 +461,56 @@ export function buildApp({
     }
   });
 
+  // ── Read-only MCP Setup Helper (AI Taste / Agent-Ready Context Gateway) ──
+  const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  app.get('/api/v1/mcp/setup', async () => {
+    const mcpEntry = resolve(projectRoot, 'src/mcp/stdio.mjs');
+    const resolvedDb = dbPath && dbPath !== ':memory:' ? resolve(dbPath) : resolve(projectRoot, 'data/briefdesk.sqlite');
+    const resolvedVault = vaultDir ? resolve(vaultDir) : resolve(projectRoot, 'data/vault');
+    const envBlock = {
+      BRIEFDESK_DB_PATH: resolvedDb,
+      BRIEFDESK_VAULT_DIR: resolvedVault,
+      ...(requireAuth ? { BRIEFDESK_SESSION_TOKEN: '<YOUR_DEVICE_SESSION_TOKEN>' } : {}),
+    };
+    const serverConfig = {
+      command: 'node',
+      args: [mcpEntry],
+      env: envBlock,
+    };
+    const mcpServersJson = JSON.stringify({ mcpServers: { briefdesk: serverConfig } }, null, 2);
+    return {
+      ok: true,
+      mode: 'stdio_read_only',
+      requireAuth,
+      guardrails: [
+        'SQLite 以操作系统级只读模式（readOnly + PRAGMA query_only = ON）挂载，外部 Agent 无法写入或篡改任何记录',
+        '已撤权或失效来源的正文、引文与草稿在 MCP 返回前自动屏蔽，绝不透出原文',
+        '每条结论附带逐字原文引文与覆盖缺口，外部 Agent 无法绕过权限直接访问你的邮箱/飞书凭证',
+        '支持通过 BRIEFDESK_MCP_ALLOWED_SOURCE_IDS 进一步收敛单个外部 Agent 可见范围',
+      ],
+      tools: [
+        { name: 'briefdesk_list_brief', summary: '列出当前会话可见的待办简报事项（支持按联系人/项目/公司分组与关键词检索）' },
+        { name: 'briefdesk_get_work_item_evidence', summary: '获取指定事项的判断依据、待核实项与授权原文逐字引文' },
+        { name: 'briefdesk_get_person_timeline', summary: '获取某位客户的跨渠道身份与按时间倒序的授权沟通时间线' },
+        { name: 'briefdesk_get_sync_status', summary: '获取各渠道来源连接状态、同步时间与覆盖缺口' },
+      ],
+      configs: {
+        claudeDesktop: mcpServersJson,
+        cursor: mcpServersJson,
+        genericStdio: mcpServersJson,
+      },
+      entryPoint: mcpEntry,
+    };
+  });
+
   // ── Domain Route Modules ──────────────────────────────────────────────────
   registerConnectionRoutes(app, {
     store,
     provider,
     reviewProvider,
+    getActiveProviders,
+    modelFetch,
+    feishuDiscoveryFetch,
     probeConnection,
     connectionProbers,
     resolvedRunner,
