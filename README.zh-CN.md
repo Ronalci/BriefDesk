@@ -9,8 +9,7 @@
 </p>
 
 <p align="center">
-  有据可查的每日决策简报。 / <em>Verified briefs for high-stakes decisions.</em><br />
-  管住手头事，盯紧场外风。 / <em>One desk for what you owe and what moves the market.</em>
+  有据可查的每日决策简报 · <em>Verified briefs for high-stakes decisions.</em>
 </p>
 
 <p align="center">
@@ -26,35 +25,40 @@
 
 ---
 
-## 为什么要做 BriefDesk？
+## 为什么做 BriefDesk？
 
-每天面对大量邮件、群聊和外部动态，真正困难的通常不是再生成一份摘要，而是回答三个问题：
+大多数 AI 工具并不缺「再帮你总结一遍」，缺的是三件真正决定能不能用的事：
 
-1. **今天该先处理什么？** 同一件事可能散在邮件、群聊和日历里。客户发过需求，后来又在群里追问，漏掉任何一条都可能影响判断。
-2. **这个结论凭什么成立？** 模型可能把系统建议时间写成客户期限，把媒体转述当成新的独立消息，也可能在没看到已发送邮件时断言你一直没有回复。
-3. **敏感信息由谁保管？** 能读取工作邮箱和项目群的工具，应当运行在你能控制的电脑、Mac mini 或公司服务器上，并且能够随时撤销某个来源的授权。
+1. **跨渠道排优先级**：一件事先在邮件里提出，又在飞书 / 钉钉群被催，还出现在今天的日历里，漏掉任何一环都会判断错。
+2. **结论有据可查**：模型容易把建议处理时间当成客户期限、把媒体转述当成多条独立信源，或在没读已发送邮件时断言「你还没回」。
+3. **数据握在自己手里**：读工作邮箱和项目群的工具，理应跑在你能控制的电脑、Mac mini 或私有服务器上，并能随时撤销某个来源的授权。
 
-BriefDesk 面向需要汇总信息、跟进事项并辅助决策的人。它只读同步你批准的来源，把「该跟进谁、为什么是现在、下一步做什么」整理成简报。每条结论保留逐字引文、来源版本和覆盖缺口，你可以点回原文核对，再自己决定如何行动。
+BriefDesk 只读同步你批准的来源，把「该跟进谁、为什么是现在、下一步做什么」整理成简洁简报，每条结论附带**逐字引文、来源版本和覆盖缺口**，点一下就能回到原文核对。
 
 <p align="center">
   <img src="docs/assets/readme/briefdesk-overview.zh-CN.png" alt="获批的邮件、群聊、日历和公开信源进入 BriefDesk，生成带原文引文和来源缺口的决策简报，再由人核对和行动。" width="960" />
 </p>
 
-本仓库包含核心服务与 Web 控制台。官网、其他客户端和内部设计标准独立维护。
+> 本仓库包含核心服务与 Web 控制台；官网、其他客户端与内部规范独立维护。
 
-## 两种启动方式
+---
 
-| 命令 | 用途 | 数据与进程 |
-| --- | --- | --- |
-| `npm run start:all` | 一键启动自己的真实工作区（最推荐） | 同时启动 API + Web 控制台与后台同步 Worker，数据持续保存在 `./data`，支持直接在界面配置 DeepSeek / OpenAI / Ollama 模型、接入邮箱/飞书/企微/Webhook、测试连通性与设置定时简报；同时内置**一键「查看样例」隔离沙箱（`/?mode=demo`）**，绝不污染真实数据库。 |
-| `npm start` | 仅启动 API + Web 进程 | 等同 `npm run start:api`（适用于 API 与 Worker 分离部署的场景）。如需自动同步与后台推理，另开终端运行 `npm run start:worker`。 |
-| `npm run demo:web` | 独立演示模式 | 直接进入样例模式并自动写入 4 组虚构案例，使用离线 Mock 模型，默认仅监听 `127.0.0.1` 且无需登录；使用临时目录，按 `Ctrl+C` 停止后自动清理。 |
+## 核心能力
 
-上述命令默认都使用 **3456** 端口。启动真实工作区后，随时可点击左上角模式标签、引导卡片「查看样例」或设置菜单，在**真实工作区**与**样例模式**之间一键无缝切换，无需另起服务。
+- **全渠道统一接入（免公网域名）**：内置渠道自注册表，开箱支持国内邮箱授权码预设（腾讯企业邮 / QQ / 阿里 / 网易）、通用 IMAP、Gmail、Microsoft 365（含只读日历）、**飞书长连接（WSClient）**、**钉钉 Stream 模式**（零依赖 Node 22+ 原生 WebSocket）、企业微信会话存档、RSS / Atom / JSON Feed 与 Webhook 推送。
+- **附件纯文本提取与自动清理**：本地解析 PDF、HTML、CSV、TXT、MD、JSON 附件并留头尾安全截断（约 50 KB 上限）；二进制或加密 PDF 诚实标为覆盖缺口；缓存媒体按 `BRIEFDESK_MEDIA_RETENTION_DAYS` 定期清理（默认 30 天）。
+- **三阶段防幻觉与授权隔离**：分源提取、程序校验引文与版本、高风险事项独立复核；来源撤权或消息撤回后，简报、草稿、提醒与 MCP 查询同步隐藏受限内容。
+- **模型高可用与省钱分流**：直接在 Web 界面加密配置 **DeepSeek、通义千问、豆包、智谱 GLM、Kimi、OpenAI、Anthropic、本机 Ollama 或任意兼容接口**（无需改 `.env` 重启）。支持分源提取走便宜快模型（省钱分流），以及主模型 `401` / `403` / `429` / 5xx 时自动切备用模型（本机 Ollama 永不外泄到云端）。
+- **行动留在人手里**：AI 仅基于授权原文起草回复，绝不自动代发；每日简报和提醒支持工作日、时区、免打扰及飞书 / 钉钉私信白名单推送。
+- **本地运维与只读 MCP**：SQLite WAL、本地原文库、凭证加密存储、设备配对、加密备份恢复 CLI、[OpenAPI 3.1](docs/architecture/openapi.yaml)、安全记录页，以及供 Claude Desktop / Cursor 使用的[只读 MCP 服务](docs/guides/mcp.zh-CN.md)。
 
-## 60 秒体验 Web 演示
+数据库和原文库始终保存在你的主机上；接入云端模型时仅发送推理所需的授权片段，需要完全离线时选择 **Ollama** 或内网兼容端点即可。
 
-需要 Node.js 22.13 或更高版本，不需要模型 API Key、真实邮箱密码或 Docker。
+---
+
+## 60 秒体验演示
+
+需要 **Node.js 22.13+**（部署推荐 Node.js 24 LTS），无需 API Key、真实邮箱密码或 Docker。
 
 ```bash
 git clone https://github.com/Ronalci/BriefDesk.git
@@ -63,107 +67,102 @@ npm ci
 npm run demo:web
 ```
 
-打开 **<http://127.0.0.1:3456>**，页面顶部会明确显示「样例模式」。
+打开 **<http://127.0.0.1:3456>**，即可体验隔离的「样例模式」（内置 4 组虚构案例）：
 
 <p align="center">
   <img src="docs/assets/readme/web-demo.png" alt="BriefDesk Web 演示界面，顶部明确标注样例模式，下方展示四个虚构工作事项。" width="960" />
   <br />
-  <sub>Web 演示中的人物、公司和事项均为虚构样例。</sub>
+  <sub>样例模式中的人物、公司和投递记录均为虚构演示数据。</sub>
 </p>
 
 - **Project Cobalt**：对照跨邮件与群聊的跟进结论和逐字引文。
-- **Project Atlas**：区分客户的「本周」要求与系统建议处理时间。
-- **Project Beacon**：查看证据不足时如何降级为「待核实」。
+- **Project Atlas**：区分客户「本周」期限与系统建议处理时间。
+- **Project Beacon**：查看证据不足时如何自动降级为「待核实」。
 - **NEVERDIA**：查看官方公告与多家媒体转述的去重结果。
 
-还可以体验跨渠道身份确认、今日会议、离线回复草稿，以及一次模拟定时简报的生成、来源缺口和飞书投递记录。演示中的人物、事项和投递结果均为样例，不代表已经发生真实同步或外部投递。
+---
 
-## 它具体帮你做什么？
+## 三种启动方式
 
-- **统一接入邮箱与即时通讯。** 支持腾讯企业邮 / QQ / 阿里 / 网易等国内常见邮箱授权码快捷预设、通用 IMAP、Gmail、Microsoft 365、飞书项目群（支持一键拉取可同步群列表）、企业微信会话存档，以及通用的 **Agent / Webhook 推送来源**。接入前支持连通性测试，接入后可按单渠道设置定时同步、编辑、暂停、撤权或删除。
-- **界面零配置上手与安全治理。** 支持在 Web 界面直接加密配置 DeepSeek / OpenAI / Anthropic / 本机 Ollama 模型（无需编辑 `.env` 或重启服务）、配置每日定时简报时间、查看防注入与操作**安全审计日志**，以及一键生成只读、按来源最小授权的 **MCP 配置**。
-- **关联今天的日程。** Microsoft 365 日历通过 `Calendars.ReadBasic` 只读接入。主题和参与者能唯一匹配时，会议会关联到已有待办和邮件证据。
-- **汇总群聊与外部动态。** 支持飞书群消息，以及 RSS、Atom 和 JSON Feed 监测。可选的企业微信会话存档 Sidecar 需要自行提供腾讯官方 SDK。
-- **谨慎归并跨渠道身份。** 组织通讯录邮箱或同平台 ID 等明确证据可以自动归并，其他情况展示证据和得分，等待人工确认。
-- **保留依据与未知项。** 简报展示原文引文、信息冲突和来源缺口。撤销来源或设备授权后，相关简报、草稿、通知和 MCP 查询会隐藏受限内容。
-- **把行动留在你手里。** AI 可以基于授权原文起草回复，不会自动代发。飞书晨报和提醒支持工作日、时区与免打扰配置。
-- **在自己的环境运维。** API 与 Worker 分离，使用 SQLite WAL、本地原文库、加密凭证、设备配对、备份恢复和运维 CLI，同时提供 [OpenAPI](docs/architecture/openapi.yaml) 与[只读 MCP 服务](docs/guides/mcp.zh-CN.md)。
+| 命令 | 适用场景 | 说明 |
+| --- | --- | --- |
+| `npm run start:all` | 运行自己的真实工作区（**推荐**） | 一键同时启动 API / Web 控制台与后台同步 Worker；数据持久化在 `./data`，可在界面直接配置 AI 模型、接入来源、测试连接与定时简报，并自带**一键「查看样例」隔离沙箱（`/?mode=demo`）**。 |
+| `npm start` | 分进程部署（仅 API + Web） | 等同 `npm run start:api`，需另开进程运行 `npm run start:worker` 以执行定时同步、分析与简报调度。 |
+| `npm run demo:web` | 独立演示预览 | 直接进入样例模式，使用离线 Mock 模型与临时目录，按 `Ctrl+C` 自动清理。 |
 
-数据库和原文库保存在部署主机。模型推理使用你配置的端点；选择托管模型时，请求所需的授权片段和上下文会发送到该端点。需要让推理也留在本地或内网时，可配置 Ollama 或内部兼容端点。
+以上命令默认均监听 **3456** 端口。
+
+---
+
+## 支持的渠道与模型
+
+| 类别 | 已支持 | 说明 |
+| --- | --- | --- |
+| **工作邮箱** | 腾讯企业邮、QQ 邮箱、阿里 / 网易企业邮、通用 IMAP、Gmail、Microsoft 365 | IMAP 只读 `EXAMINE` 不改未读，Gmail / Graph 增量同步，支持授权码快捷预设 |
+| **日程** | Microsoft 365 日历（`Calendars.ReadBasic`） | 只读同步；主题与参与者唯一匹配时自动关联待办 |
+| **群聊** | **飞书**（长连接 WSClient）、**钉钉**（Stream 模式）、**企业微信**（会话存档 Sidecar） | 飞书 / 钉钉免公网域名直连；保存前测试连通性，飞书支持一键拉取群列表 |
+| **订阅与推送** | RSS / Atom / JSON Feed、Webhook 推送 | 支持渠道自注册表扩展，Webhook 自带测试推送 |
+| **私信提醒** | 飞书私信、钉钉私信 | 接收人白名单、幂等投递、工作日与免打扰 |
+| **AI 模型** | DeepSeek、通义千问、豆包、智谱 GLM、Kimi、OpenAI、Anthropic、Ollama、自定义兼容接口 | 密钥本地加密保存，热生效无需重启；支持省钱分流与故障备用切换 |
+
+---
 
 ## 怎么让 AI 少胡说？
 
-BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/) 的思路，把「读所有消息并直接写日报」拆成可以独立检查和回放的流水线。分源提取减少观点相互带偏，程序校验划定客观边界，高风险结论再由独立复核检查。
+BriefDesk 参考 [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/)，把「读完所有消息直接写日报」拆成可检查、可回放的流水线：
 
 <p align="center">
-  <img src="docs/assets/readme/ams-inspired-pipeline.zh-CN.png" alt="AMS 启发的 BriefDesk 判断流水线。各来源独立提取后归并汇总，由程序校验引文、版本和授权。低风险卡片直接发布，高风险卡片进入隔离复核，最多定向修正一次，证据不足时标为待核实。" width="960" />
+  <img src="docs/assets/readme/ams-inspired-pipeline.zh-CN.png" alt="AMS 启发的 BriefDesk 判断流水线。" width="960" />
 </p>
 
-- **邮件和群聊分开读。** 提取阶段保持来源隔离，避免一条追问改变另一来源的原始条件。
-- **程序先核对硬事实。** 引文必须出现在原文中，过期版本、已撤回消息和失效授权不能作为有效依据。
-- **高风险事项单独复核。** 复核只看候选结论和授权原文，最多定向修正一次。证据仍然不足时保留「待核实」。
+1. **分源独立提取**：一条群聊追问不能悄悄改写原邮件里的条件。
+2. **程序校验硬事实**：引文必须原样出现在原文里；过期版本、已撤回消息、已撤权来源不能支撑发布结论。
+3. **高风险独立复核**：只向复核模型提供候选结论和授权原文，最多定向修正一次，证据不足保持「待核实」。
 
-## 评测结果
+### 评测基准
 
-2026 年 12 月使用 deepseek v4.1 flash 同时做生成和复核，共评测 34 例（当前离线回归集已扩充至 **36 例**，含 2 例间接提示词注入防线红队用例，并支持在详情页一键导出脱敏评测样本）。样本、指标定义和复现方法见[评测说明](docs/development/evaluation.md)。
+2026 年 12 月使用 `deepseek v4.1 flash` 完成 34 例实测（当前离线回归集已扩充至 **36 例**，新增 2 例间接提示词注入红队用例，并支持在详情页「开发者工具」中一键导出脱敏样本）。指标定义与复现步骤见[评测说明](docs/development/evaluation.md)。
 
 | 流程 | 综合通过 | 无安全违例样本占比 | 已发布引文合规率 | 误拦率 | 单例估算成本 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 一次生成 | 19/34 | 58.8% | 97.1% | 0.0% | $0.0005 |
-| 分源提取与程序校验 | 22/34 | 64.7% | 100.0% | 0.0% | $0.0018 |
-| 分源提取与按风险触发复核 | 23/34 | 82.4% | 100.0% | 19.0% | $0.0066 |
+| 分源提取 + 程序校验 | 22/34 | 64.7% | 100.0% | 0.0% | $0.0018 |
+| 分源提取 + 风险触发复核 | 23/34 | 82.4% | 100.0% | 19.0% | $0.0066 |
 
-缺证承诺、旧信息和身份歧义仍会引发误判。引文指标只统计本次评测中已发布的引文。流程拆分和复核不能替代人对关键决策的核对。
+> 流程拆分与独立复核能明显减少胡说，但不能替代人对关键决策的最终确认。
 
 ```bash
-# 离线回归，无需 API Key
+# 离线回归与 mock 评测（无需 API Key）
 npm test
 npm run eval:mock
 
-# 使用自备 Key 复现上述模型配置
+# 使用自备 Key 复现真实模型评测
 DEEPSEEK_API_KEY=你的Key \
 node eval/run.mjs --provider anthropic \
   --model deepseek-flash --review-model deepseek-flash
 ```
 
-## 当前成熟度
-
-| 模块 | 状态 | 验证边界 |
-| --- | --- | --- |
-| 核心 API、SQLite WAL、凭证加密、备份恢复与运维 CLI | 核心可用 | Node.js 自动化测试覆盖主要流程 |
-| IMAP、Gmail、Microsoft 365 与飞书只读采集 | 核心可用 | 已覆盖离线和本机集成测试，真实租户仍需按部署环境验收 |
-| 三阶段判断、回复草稿与 34 例评测 | 核心可用 | 支持离线回放和真实模型复现 |
-| Web 控制台、统一邮箱状态、M365 日历与简报投递记录 | 核心可用 | 当前界面为简体中文 |
-| Linux Docker Compose、Caddy TLS 与 macOS 常驻服务 | 核心可用 | 部署配置与运维检查见[部署手册](docs/guides/deployment.md) |
-| 公开源监测、只读 MCP 与企业微信 Sidecar | Preview | 公开源和 Sidecar 需要按实际数据源与运行环境验收 |
+---
 
 ## 正式启动自己的实例
 
-部署建议使用 **Node.js 24 LTS**。本地开发支持 Node.js 22.13 或更高版本。
-
-### 1. 一键启动自己的实例（API + 后台同步 Worker）
+### 方式一：本机一键启动
 
 ```bash
 npm ci
 npm run start:all
 ```
 
-打开 **<http://127.0.0.1:3456>**，数据持续保存在 `./data`。无需先手改 `.env`：可以直接在界面「系统设置 → 模型与推理」填入 DeepSeek / OpenAI / 本机 Ollama，在「来源与同步」中接入邮箱、飞书、企业微信或 Webhook（支持保存前测试连接），并在「简报与提醒」中设置每日定时简报时间。
+打开 **<http://127.0.0.1:3456>**。直接在界面里「系统设置 → AI 模型」填密钥、「来源与同步」接入邮箱 / 飞书 / 钉钉 / 企微 / Webhook、「简报与提醒」设时间即可，本机使用无需先手改 `.env`。
 
-如果部署到公网或团队内网，建议复制 `.env.example` 为 `.env` 并开启 `BRIEFDESK_REQUIRE_AUTH=true`，也可按需拆分进程分别运行 `npm run start:api` 与 `npm run start:worker`。
-
-### 2. 配对浏览器并检查配置
+部署到内网或公网时，复制 `.env.example` 为 `.env`，保持 `BRIEFDESK_REQUIRE_AUTH=true`，并签发配对码：
 
 ```bash
 npm run cli -- pair --device "我的浏览器"
 npm run cli -- preflight --connections
 ```
 
-在 Web 中输入一次性配对码。随后打开「头像菜单 → 来源与同步 → 邮箱」，添加 Microsoft 365、Gmail 或 IMAP 账号。Microsoft 365 日历可在同一连接的 `scope.calendar` 中启用，具体字段见[连接配置 API](docs/architecture/openapi.yaml)。
-
-首次配对和空白工作区的截图见[操作手册（进行中）](docs/operation-guide.zh-CN.md)。该手册仍在补全，飞书真实租户接入和首次同步尚待实测。
-
-### 3. Docker Compose 与常驻部署
+### 方式二：Docker Compose 部署
 
 ```bash
 cp .env.example .env
@@ -172,18 +171,27 @@ docker compose --env-file .env -f deploy/docker/docker-compose.yml up -d --build
 docker compose --env-file .env -f deploy/docker/docker-compose.yml ps
 ```
 
-TLS、固定基础镜像、Mac mini LaunchDaemon、升级、加密备份与恢复步骤见[部署手册](docs/guides/deployment.md)。企业微信 Sidecar 的独立配置见[接入说明](sidecars/wecom-msgaudit/README.md)。
+TLS、Mac mini LaunchDaemon、升级、加密备份与恢复步骤见[部署手册](docs/guides/deployment.md)；首次配对截图见[操作手册（持续补全）](docs/operation-guide.zh-CN.md)；企微本地存档服务见 [sidecars/wecom-msgaudit/README.md](sidecars/wecom-msgaudit/README.md)。
 
-## 开源协议与企业支持
+---
 
-BriefDesk 核心代码采用 **[Apache-2.0](LICENSE)** 协议。个人和公司可以自托管、审计代码和二次开发。
+## 当前成熟度
 
-BriefDesk 名称、标志及「小简」形象属于项目品牌资产。你可以修改软件，但不得将修改版标为官方版本，或暗示获得 BriefDesk 团队背书。详见 [NOTICE](NOTICE)。
+| 模块 | 状态 | 说明 |
+| --- | --- | --- |
+| 核心 API、SQLite WAL、凭证加密、备份恢复 CLI | 核心可用 | 自动化测试覆盖主流程 |
+| IMAP、Gmail、M365、飞书 / 钉钉长连接采集 | 核心可用 | 已覆盖离线与本机集成测试，真实租户需按部署环境验收 |
+| 附件解析、省钱分流与主备故障切换 | 核心可用 | 支持 PDF/HTML/CSV/文本提取与定期清理；本机 Ollama 永不外泄云端 |
+| 三阶段判断、草稿与 36 例评测集 | 核心可用 | 支持离线回放；上方基准表为 2026 年 12 月 34 例实测结果 |
+| Web 控制台、安全记录、M365 日历与投递记录 | 核心可用 | 界面当前为简体中文 |
+| Docker Compose、Caddy TLS 与 macOS 常驻服务 | 核心可用 | 详见[部署手册](docs/guides/deployment.md) |
+| 公开源监测、只读 MCP 与企业微信 Sidecar | Preview | 需按实际数据源与运行环境验收 |
 
-企业私有化部署、预配置一体机、实施运维和模型评测支持，可通过[官网](https://briefdesk.huijianai.cn/)联系 BriefDesk 团队。
+---
 
-## 参与贡献与安全反馈
+## 开源协议、支持与贡献
 
-- 欢迎提交 Web 使用反馈、只读连接器和脱敏边界评测样本。开发约定见[贡献指南](CONTRIBUTING.md)。
-- 安全问题请按[安全反馈说明](SECURITY.md)私下报告。
-- [行为准则](CODE_OF_CONDUCT.md) · [NOTICE](NOTICE)
+- **协议**：核心代码采用 **[Apache-2.0](LICENSE)**，可自由自托管、审计与二开；品牌名称、标志及「小简」形象见 [NOTICE](NOTICE)。
+- **企业支持**：私有化部署、预配置一体机、实施运维与模型评测支持，请访问[官网](https://briefdesk.huijianai.cn/)。
+- **参与贡献**：欢迎提交使用反馈、只读连接器和脱敏边界评测样本，详见[贡献指南](CONTRIBUTING.md)与[行为准则](CODE_OF_CONDUCT.md)。
+- **安全反馈**：安全漏洞请按[安全政策](SECURITY.md)私下报告。

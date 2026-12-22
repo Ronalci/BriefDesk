@@ -5,12 +5,11 @@
 <h1 align="center">BriefDesk</h1>
 
 <p align="center">
-  <strong>A self-hosted daily decision brief agent — every recommendation links back to the original email or chat for verification.</strong>
+  <strong>Self-hosted daily decision brief agent — every recommendation links back to the original email or chat.</strong>
 </p>
 
 <p align="center">
-  有据可查的每日决策简报。 / <em>Verified briefs for high-stakes decisions.</em><br />
-  管住手头事，盯紧场外风。 / <em>One desk for what you owe and what moves the market.</em>
+  有据可查的每日决策简报 · <em>Verified briefs for high-stakes decisions.</em>
 </p>
 
 <p align="center">
@@ -21,40 +20,45 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://briefdesk.huijianai.cn/">Website, private deployments & appliances</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://briefdesk.huijianai.cn/">Website &amp; private deployments</a>
 </p>
 
 ---
 
 ## Why BriefDesk?
 
-When your day is spread across email, chat and public updates, the hard part is rarely generating another summary. You need to answer three questions:
+Most AI inbox tools generate another smooth summary you still cannot trust. When decisions span emails, group chats, attachments, and today's calendar, you actually need three things:
 
-1. **What deserves attention first?** A request may begin in email, continue in a group chat and appear on today's calendar. Missing any part can change the decision.
-2. **What supports this conclusion?** A model can confuse a suggested processing time with a customer deadline, count syndicated articles as independent signals or claim you have not replied without access to sent mail.
-3. **Who controls sensitive information?** A tool that reads your work inbox and project groups should run on infrastructure you control and let you revoke access to each source.
+1. **Priority across channels.** A request starts in email, gets nudged in Feishu or DingTalk, and shows up on today's calendar. Missing one message changes the answer.
+2. **Verifiable facts.** Models confuse suggested follow-up times with customer deadlines, double-count reprinted news, or claim you never replied without reading Sent mail.
+3. **Full data custody.** Anything reading work email and project groups should run on hardware you control, with source-level revocation and strict local encryption.
 
-BriefDesk is for people who consolidate information, follow up on commitments and make decisions from scattered inputs. It reads approved sources and organizes who needs follow-up, why now and what to do next. Every conclusion keeps verbatim citations, source versions and coverage gaps so you can inspect the original before acting.
+BriefDesk pulls read-only data from approved sources and produces concise briefs showing **who needs follow-up, why now, and what to do next** — with verbatim citations, source versions, and explicit coverage gaps you can verify before acting.
 
 <p align="center">
   <img src="docs/assets/readme/briefdesk-overview.png" alt="Approved email, chat, calendar and public feeds become a decision brief with citations and source gaps, followed by human review and action." width="960" />
 </p>
 
-This repository contains the core services and Web console. The website, other clients and internal design standards are maintained separately.
+> This repository hosts the BriefDesk core service and Web console. The marketing site, extra clients, and internal specs are maintained separately.
 
-## Choose a startup command
+---
 
-| Command | Purpose | Data and processes |
-| --- | --- | --- |
-| `npm run start:all` | Run your own workspace (recommended) | Launches both the API/Web console and background Worker/Collector together. Persists your real data in `./data`, supports configuring AI models (DeepSeek / OpenAI / Anthropic / local Ollama), connecting Email / Feishu / WeCom / Webhooks with pre-save connectivity tests, and scheduling daily briefs directly in the Web UI, plus a **1-click Sample Mode preview** (`/?mode=demo`). |
-| `npm start` | API + Web console only | Alias for `npm run start:api` for split-process deployments. Run `npm run start:worker` separately for live sync, judgment jobs and scheduled briefs. |
-| `npm run demo:web` | Standalone interactive demo | Boots directly into Sample Mode with 4 fictional cases and an offline mock model on `127.0.0.1` without sign-in. Uses a temporary data directory by default and cleans it up on `Ctrl+C`. |
+## Key Capabilities
 
-All commands use port **3456** by default. Inside your real workspace, you can switch between **Real workspace** and **Sample mode** anytime from the top-left badge, onboarding card, or Settings menu without starting a second server.
+- **One workspace for email, chat, feeds, and calendar** — Plug-in channel registry covering IMAP presets (Tencent Exmail, QQ, Aliyun, NetEase, generic IMAP), Gmail, Microsoft 365 (+ read-only Calendar), **Feishu long connection (WSClient)**, **DingTalk Stream mode** (zero-dependency Node 22+ native WebSocket), WeCom archive sidecar, RSS/Atom/JSON Feed, and inbound Webhooks — no public domain required for Feishu or DingTalk.
+- **Attachment text extraction with safe retention** — Parses PDF, HTML, CSV, TXT, MD, and JSON attachments locally with head-and-tail truncation (~50 KB cap), honestly flags unparsed binaries/encrypted PDFs as gaps, and prunes cached media via `BRIEFDESK_MEDIA_RETENTION_DAYS` (default `30`).
+- **Source-isolated, auditable reasoning** — Breaks synthesis into three checkable stages: per-source extraction, programmatic citation/authorization checks, and isolated high-risk review. Revoked or retracted sources are automatically hidden from briefs, drafts, notifications, and MCP queries.
+- **Model resilience & cost routing** — Configure **DeepSeek, Qwen (Aliyun), Doubao (Volcengine), Zhipu GLM, Kimi (Moonshot), OpenAI, Anthropic, local Ollama, or any OpenAI-compatible endpoint** right in the Web UI. Supports a cheaper fast **utility model** for Stage 1 extraction and automatic **failover** on `401`/`403`/`429`/5xx (local `ollama` never fails over to the cloud).
+- **Human-in-the-loop actions** — AI drafts replies strictly from authorized originals and never auto-sends. Scheduled daily briefs and reminders support workdays, timezones, quiet hours, and allowlisted Feishu or DingTalk delivery.
+- **Local-first ops & read-only MCP** — SQLite WAL + content-addressed vault + encrypted credentials at rest, device pairing, encrypted backup/restore CLI, [OpenAPI 3.1](docs/architecture/openapi.yaml), Security Records UI, and a [read-only MCP server](docs/guides/mcp.zh-CN.md) for Claude Desktop and Cursor.
 
-## Try the Web demo in 60 seconds
+Data and the source vault stay on your host. When you choose a cloud model, only the authorized excerpts required for inference are sent to that endpoint. Use **Ollama** or an internal compatible gateway for fully offline inference.
 
-You need Node.js 22.13 or later. No model API key, real mailbox password or Docker is required.
+---
+
+## Try It in 60 Seconds
+
+Requires **Node.js 22.13+** (Node.js 24 LTS recommended for production). No API key, mailbox password, or Docker needed.
 
 ```bash
 git clone https://github.com/Ronalci/BriefDesk.git
@@ -63,136 +67,131 @@ npm ci
 npm run demo:web
 ```
 
-Open **<http://127.0.0.1:3456>**. The page is explicitly labeled **Sample mode**.
+Open **<http://127.0.0.1:3456>** to explore the isolated **Sample mode** with four fictional cases:
 
 <p align="center">
   <img src="docs/assets/readme/web-demo.png" alt="BriefDesk Web demo showing a sample-mode banner and four fictional work items." width="960" />
   <br />
-  <sub>The Web demo uses fictional people, companies and work items.</sub>
+  <sub>All people, companies, and delivery records in Sample mode are fictional.</sub>
 </p>
 
-- **Project Cobalt**: Compare a cross-channel follow-up with its verbatim email and chat citations.
-- **Project Atlas**: See the distinction between a customer's “this week” request and a suggested processing time.
-- **Project Beacon**: See how insufficient evidence produces **Pending verification**.
-- **NEVERDIA**: Inspect an official announcement deduplicated from multiple media reprints.
+- **Project Cobalt** — Cross-channel email + chat follow-up with verbatim citations.
+- **Project Atlas** — Distinguishes a customer's "this week" request from a suggested processing time.
+- **Project Beacon** — Downgrades insufficient evidence to **Pending verification**.
+- **NEVERDIA** — Deduplicates an official announcement from reprinted news articles.
 
-You can also explore cross-channel identity confirmation, today's meetings, offline reply drafts, and a simulated scheduled brief with source gaps and Feishu delivery history. The people, work items and delivery results are samples. They do not represent a live sync or external delivery.
+---
 
-## What does it do?
+## Choose a Startup Command
 
-- **Unify mailbox operations.** IMAP, Gmail and Microsoft 365 use independent drivers, with connection state, sync progress and scope-level coverage gaps in one Web view. IMAP uses read-only `EXAMINE`; Gmail and Microsoft Graph support incremental sync.
-- **Connect today's schedule.** Microsoft 365 calendar connects read-only through `Calendars.ReadBasic`. A meeting is linked to an existing work item and its email evidence only when the subject and attendees produce a unique match.
-- **Bring in chats and public updates.** Supports Feishu group messages and RSS, Atom and JSON Feed monitoring. The optional WeCom archive sidecar requires Tencent's official SDK.
-- **Resolve identities conservatively.** Explicit evidence such as a directory email or same-platform ID can merge identities automatically. Other candidates show their evidence and score for human confirmation.
-- **Preserve evidence and unknowns.** Briefs expose verbatim citations, conflicts and source gaps. Revoking a source or device hides restricted content from briefs, drafts, notifications and MCP queries.
-- **Keep actions under your control.** AI can draft replies from authorized originals without sending them. Feishu briefs and reminders support workdays, timezones and quiet hours.
-- **Operate on your own infrastructure.** Separate API and Worker processes use SQLite WAL, a local source vault, encrypted credentials, device pairing, backup/restore and an operations CLI. [OpenAPI](docs/architecture/openapi.yaml) and a [read-only MCP server](docs/guides/mcp.zh-CN.md) are included.
+| Command | Best for | Details |
+| --- | --- | --- |
+| `npm run start:all` | Personal workspace **(recommended)** | Starts API + Web console and background Worker/Collector together. Persists data in `./data`, lets you set up AI models, sources, schedules, and MCP right in the UI, and includes a **1-click Sample mode sandbox** (`/?mode=demo`) that never touches real data. |
+| `npm start` | Split-process API only | Alias for `npm run start:api`. Run `npm run start:worker` in another process for background sync, judgment jobs, and scheduled briefs. |
+| `npm run demo:web` | Standalone preview | Boots straight into Sample mode on `127.0.0.1` with offline mock models and a temporary directory cleaned up on `Ctrl+C`. |
 
-The database and source vault stay on the deployment host. Inference uses your configured model endpoint. A hosted endpoint receives the authorized excerpts and context needed for its requests. Configure Ollama or an internal compatible endpoint when inference must also remain local or on your private network.
+All three listen on port **3456** by default.
 
-## How does it reduce unsupported claims?
+---
 
-BriefDesk draws on [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/) to split “read everything and write a report” into stages that can be checked and replayed independently. Source-isolated extraction limits opinion collapse, programmatic checks enforce objective boundaries, and an isolated reviewer examines high-risk claims.
+## Supported Channels & Models
+
+| Category | Supported integrations | Mode / Notes |
+| --- | --- | --- |
+| **Email** | Tencent Exmail, QQ Mail, Aliyun, NetEase, generic IMAP, Gmail, Microsoft 365 | Read-only (`EXAMINE` for IMAP, incremental sync for Gmail / Graph), domestic authorization-code presets |
+| **Calendar** | Microsoft 365 (`Calendars.ReadBasic`) | Read-only meeting links matched uniquely by subject and attendees |
+| **Team Chat** | **Feishu** (WSClient long connection), **DingTalk** (Stream mode), **WeCom** (archive sidecar) | No public domain needed for Feishu/DingTalk; pre-save connectivity test and Feishu chat picker |
+| **Feeds & Push** | RSS / Atom / JSON Feed, inbound Webhook | Extensible via the built-in channel registry; test-push button for Webhooks |
+| **Notifications** | Feishu DM, DingTalk DM | Allowlisted recipients, idempotency, workdays & quiet hours |
+| **AI Models** | DeepSeek, Qwen, Doubao, Zhipu GLM, Kimi, OpenAI, Anthropic, Ollama, custom OpenAI-compatible | Encrypted local storage, hot-reload without restart, utility model routing & failover |
+
+---
+
+## How BriefDesk Cuts Unsupported Claims
+
+Inspired by [Agent Management Science (AMS)](https://agent-sciences.org/blog/ams/), BriefDesk splits "read everything and write a report" into independent stages you can inspect and replay:
 
 <p align="center">
-  <img src="docs/assets/readme/ams-inspired-pipeline.png" alt="AMS-inspired BriefDesk pipeline. Independent extraction by source feeds synthesis and programmatic checks. Low-risk cards publish directly. High-risk cards enter isolated review, with at most one targeted revision. Insufficient evidence remains pending verification." width="960" />
+  <img src="docs/assets/readme/ams-inspired-pipeline.png" alt="AMS-inspired BriefDesk pipeline." width="960" />
 </p>
 
-- **Extract each source independently.** A chat follow-up cannot silently rewrite the conditions in an email.
-- **Check hard facts in code.** Citations must exist in the original. Stale versions, retracted messages and revoked permissions cannot support a published claim.
-- **Review high-risk items separately.** The reviewer receives candidate claims and authorized originals, with at most one targeted revision. Insufficient evidence remains pending verification.
+1. **Source-isolated extraction** — A chat nudge cannot silently rewrite terms stated in an email.
+2. **Programmatic hard checks** — Verifies every citation exists verbatim; blocks stale versions, retracted messages, and revoked sources.
+3. **Isolated risk-triggered review** — High-risk items go to a separate reviewer with at most one targeted revision; unresolved gaps stay **Pending verification**.
 
-## Benchmark
+### Benchmark
 
-The December 2026 benchmark used deepseek v4.1 flash for both generation and review across 34 cases. See the [evaluation guide](docs/development/evaluation.md) for cases, metric definitions and reproduction options.
+December 2026 live evaluation with `deepseek v4.1 flash` across 34 cases (the offline regression suite now includes **36 cases**, adding 2 indirect prompt-injection red-team cases, plus 1-click redacted eval export from any item). See the [evaluation guide](docs/development/evaluation.md) for definitions and reproduction steps.
 
-| Pipeline | Cases passed | Cases without a safety violation | Published citation validity | False blocks | Estimated cost / case |
+| Pipeline | Cases passed | No safety violation | Published citation validity | False blocks | Est. cost / case |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Single pass | 19/34 | 58.8% | 97.1% | 0.0% | $0.0005 |
-| Staged extraction and code checks | 22/34 | 64.7% | 100.0% | 0.0% | $0.0018 |
-| Staged extraction with risk-triggered review | 23/34 | 82.4% | 100.0% | 19.0% | $0.0066 |
+| Staged extraction + code checks | 22/34 | 64.7% | 100.0% | 0.0% | $0.0018 |
+| Staged extraction + risk-triggered review | 23/34 | 82.4% | 100.0% | 19.0% | $0.0066 |
 
-Missing evidence for commitments, outdated information and ambiguous identities still caused errors. The citation metric covers published citations in this benchmark. Staged generation and review do not replace human verification for consequential decisions.
+> Staged checks reduce unsupported claims but do not replace human verification on high-stakes decisions.
 
 ```bash
-# Offline regression, no API key required
+# Offline regression & mock eval (no API key required)
 npm test
 npm run eval:mock
 
-# Reproduce the model configuration with your own key
+# Live model benchmark
 DEEPSEEK_API_KEY=your-key \
 node eval/run.mjs --provider anthropic \
   --model deepseek-flash --review-model deepseek-flash
 ```
 
-## Current maturity
+---
 
-| Area | Status | Verification boundary |
-| --- | --- | --- |
-| Core API, SQLite WAL, encrypted credentials, backup/restore and operations CLI | Core | Automated Node.js tests cover the main flows |
-| Read-only IMAP, Gmail, Microsoft 365 and Feishu collectors | Core | Offline and local integration tests are included; validate each live tenant in its deployment environment |
-| Staged judgment, reply drafts and the 34-case evaluation | Core | Offline replay and live-model reproduction are supported |
-| Web console, unified mailbox status, M365 calendar and brief delivery history | Core | The interface currently uses Simplified Chinese |
-| Linux Docker Compose, Caddy TLS and macOS background services | Core | Deployment configuration and operations checks are in the [deployment guide](docs/guides/deployment.md) |
-| Public-feed monitoring, read-only MCP and the WeCom sidecar | Preview | Validate feeds and the sidecar against the actual sources and runtime |
+## Self-Host Your Own Instance
 
-## Start your own instance
-
-Use **Node.js 24 LTS** for deployment. Local development supports Node.js 22.13 or later.
-
-### 1. Configure and start the API and Worker
+### Option A: One-command local run
 
 ```bash
 npm ci
-cp .env.example .env
-# Edit .env to configure the model endpoint and admin key.
-# Keep BRIEFDESK_REQUIRE_AUTH=true for a live deployment.
-
-npm start
+npm run start:all
 ```
 
-`npm start` runs the API and Web console and persists data in `./data`. Open **<http://127.0.0.1:3456>** to see an empty workspace and source onboarding. Cobalt and the other demo cases are not inserted.
+Open **<http://127.0.0.1:3456>**. Configure your AI model in **Settings → AI Model**, connect sources in **Sources & Sync**, and schedule daily briefs in **Briefs & Reminders** — no manual `.env` editing required for local use.
 
-Open a second terminal in the checkout root so the Worker loads the same `.env`:
-
-```bash
-npm run start:worker
-```
-
-The Worker handles source sync, judgment jobs and scheduled briefs. With only `npm start`, you can configure connections and browse existing data, but background sync and scheduling do not run continuously.
-
-### 2. Pair your browser and check the configuration
+For shared networks or production, copy `.env.example` to `.env`, set `BRIEFDESK_REQUIRE_AUTH=true`, and pair your browser:
 
 ```bash
 npm run cli -- pair --device "My browser"
 npm run cli -- preflight --connections
 ```
 
-Enter the one-time code in the Web console. Then open **Avatar menu → Sources & sync → Email accounts** to add Microsoft 365, Gmail or IMAP. Enable Microsoft 365 calendar through `scope.calendar` on the same connection. See the [connection API](docs/architecture/openapi.yaml) for the fields.
-
-The [Chinese onboarding guide](docs/operation-guide.zh-CN.md) includes pairing and empty-workspace screenshots. It is still being expanded, and live Feishu tenant onboarding and initial sync remain to be verified.
-
-### 3. Docker Compose and background services
+### Option B: Docker Compose
 
 ```bash
 cp .env.example .env
-# Edit .env, then build and start the API + Worker
+# Edit .env (keep BRIEFDESK_REQUIRE_AUTH=true for production)
 docker compose --env-file .env -f deploy/docker/docker-compose.yml up -d --build
 docker compose --env-file .env -f deploy/docker/docker-compose.yml ps
 ```
 
-See the [deployment guide](docs/guides/deployment.md) for TLS, pinned base images, Mac mini LaunchDaemons, upgrades, encrypted backups and recovery. The WeCom sidecar has separate [setup instructions](sidecars/wecom-msgaudit/README.md).
+See the [deployment guide](docs/guides/deployment.md) for Caddy TLS, macOS LaunchDaemons, upgrades, encrypted backups, and disaster recovery. WeCom archive sidecar setup lives in [sidecars/wecom-msgaudit/README.md](sidecars/wecom-msgaudit/README.md).
 
-## License and enterprise support
+---
 
-The BriefDesk core is available under **[Apache-2.0](LICENSE)**. Individuals and companies can self-host, audit and extend it.
+## Current Maturity
 
-The BriefDesk name, logos and “小简” character are project brand assets. You may modify the software, but may not present a modified version as an official release or imply endorsement by the BriefDesk team. See [NOTICE](NOTICE).
+| Area | Status | Notes |
+| --- | --- | --- |
+| Core API, SQLite WAL, encrypted credentials, backup/restore CLI | Core | Covered by automated Node.js tests |
+| IMAP, Gmail, Microsoft 365, Feishu & DingTalk Stream collectors | Core | Offline & local integration tests included; verify live tenants on deployment |
+| Attachment parsing, utility routing & model failover | Core | PDF/HTML/CSV/text extraction with retention cleanup; local Ollama never fails over to cloud |
+| Three-stage judgment, drafts & 36-case eval suite | Core | Replayable offline; benchmark table reflects the Dec 2026 34-case live run |
+| Web console, Security Records, M365 calendar & brief history | Core | UI is currently Simplified Chinese |
+| Docker Compose, Caddy TLS & macOS LaunchDaemons | Core | Documented in the [deployment guide](docs/guides/deployment.md) |
+| Public feeds, read-only MCP & WeCom sidecar | Preview | Validate against target feeds and runtime SDK |
 
-For enterprise private deployments, preconfigured appliances, implementation, operations and model evaluation support, contact the BriefDesk team through the [website](https://briefdesk.huijianai.cn/).
+---
 
-## Contribute and report security issues
+## License, Support & Contributing
 
-- Web feedback, read-only connectors and sanitized boundary cases are welcome. See the [contribution guide](CONTRIBUTING.md).
-- Report security issues privately using the [security policy](SECURITY.md).
-- [Code of conduct](CODE_OF_CONDUCT.md) · [NOTICE](NOTICE)
+- **License**: [Apache-2.0](LICENSE). Self-host, audit, and extend freely. Project brand assets (name, logo, "小简") remain covered by [NOTICE](NOTICE).
+- **Enterprise support**: Private deployments, preconfigured appliances, ops, and model evaluations — visit [briefdesk.huijianai.cn](https://briefdesk.huijianai.cn/).
+- **Contribute**: Bug reports, read-only connectors, and redacted edge cases are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- **Security**: Please report vulnerabilities privately per [SECURITY.md](SECURITY.md).
