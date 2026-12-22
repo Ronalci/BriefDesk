@@ -7,15 +7,180 @@ import { ensureBriefIndexes, registerSearchFunctions } from './brief-query.mjs';
 import { ensureExtendedQueryIndexes, ensureQueryIndexes } from './query-indexes.mjs';
 import { ensureSourceIdentityContextTable } from './source-identity-context.mjs';
 
+export const CONTACT_MGMT_TABLES = Object.freeze([
+  'person_profile',
+  'work_item_participant',
+  'work_item_source_pin',
+  'person_relation',
+]);
+
+export const CONTACT_MGMT_COLUMNS = Object.freeze([
+  ['person', 'tier'],
+  ['person', 'tier_source'],
+  ['work_item', 'person_locked'],
+  ['work_item', 'manual_priority'],
+  ['affiliation', 'department'],
+  ['affiliation', 'is_primary'],
+  ['affiliation', 'source'],
+]);
+
+export const PROJECT_CURATION_TABLES = Object.freeze([
+  'person_project',
+]);
+
+export const PROJECT_CURATION_COLUMNS = Object.freeze([
+  ['work_item', 'project_locked'],
+]);
+
+function tableColumnSet(db, tableName) {
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  return new Set(rows.map((r) => r.name));
+}
+
+export function ensureContactManagementSchema(db) {
+  const personCols = tableColumnSet(db, 'person');
+  let addedPersonTier = false;
+  if (personCols.size > 0 && !personCols.has('tier')) {
+    db.exec(`ALTER TABLE person ADD COLUMN tier TEXT NOT NULL DEFAULT 'B'`);
+    addedPersonTier = true;
+  }
+  if (personCols.size > 0 && !personCols.has('tier_source')) {
+    db.exec(`ALTER TABLE person ADD COLUMN tier_source TEXT NOT NULL DEFAULT 'system'`);
+  }
+  if (addedPersonTier) {
+    db.exec(`
+      UPDATE person
+      SET tier = CASE lower(trim(priority))
+        WHEN 'high' THEN 'A'
+        WHEN 'low' THEN 'C'
+        ELSE 'B'
+      END
+    `);
+  }
+
+  const workItemCols = tableColumnSet(db, 'work_item');
+  if (workItemCols.size > 0 && !workItemCols.has('person_locked')) {
+    db.exec(`ALTER TABLE work_item ADD COLUMN person_locked INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (workItemCols.size > 0 && !workItemCols.has('manual_priority')) {
+    db.exec(`ALTER TABLE work_item ADD COLUMN manual_priority TEXT`);
+  }
+
+  const affiliationCols = tableColumnSet(db, 'affiliation');
+  if (affiliationCols.size > 0 && !affiliationCols.has('department')) {
+    db.exec(`ALTER TABLE affiliation ADD COLUMN department TEXT`);
+  }
+  if (affiliationCols.size > 0 && !affiliationCols.has('is_primary')) {
+    db.exec(`ALTER TABLE affiliation ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (affiliationCols.size > 0 && !affiliationCols.has('source')) {
+    db.exec(`ALTER TABLE affiliation ADD COLUMN source TEXT NOT NULL DEFAULT 'system'`);
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS person_profile (
+      person_id TEXT PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE,
+      job_title TEXT,
+      company_name TEXT,
+      department TEXT,
+      email TEXT,
+      phone TEXT,
+      city TEXT,
+      birth_month TEXT,
+      notes TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS work_item_participant (
+      work_item_id TEXT NOT NULL REFERENCES work_item(id) ON DELETE CASCADE,
+      person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'collaborator', -- primary | decision_maker | verifier | assistant | collaborator
+      origin TEXT NOT NULL DEFAULT 'user',       -- system | user
+      is_removed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (work_item_id, person_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS work_item_source_pin (
+      source_version_id TEXT PRIMARY KEY REFERENCES source_version(id) ON DELETE CASCADE,
+      work_item_id TEXT REFERENCES work_item(id) ON DELETE SET NULL,
+      pin_mode TEXT NOT NULL CHECK (pin_mode IN ('pinned', 'excluded')),
+      override_person_id TEXT REFERENCES person(id) ON DELETE SET NULL,
+      decided_by TEXT NOT NULL DEFAULT 'user',
+      reason TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS person_relation (
+      id TEXT PRIMARY KEY,
+      from_person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+      to_person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+      relation_type TEXT NOT NULL CHECK (relation_type IN ('reports_to', 'assistant_of', 'introduced_by', 'partner_with')),
+      status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'suggested', 'rejected')),
+      source TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user', 'rule')),
+      evidence_source_version_id TEXT REFERENCES source_version(id) ON DELETE SET NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (from_person_id, to_person_id, relation_type)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_wip_person
+      ON work_item_participant(person_id, is_removed, work_item_id);
+
+    CREATE INDEX IF NOT EXISTS idx_wisp_work_item
+      ON work_item_source_pin(work_item_id, pin_mode);
+
+    CREATE INDEX IF NOT EXISTS idx_wisp_override_person
+      ON work_item_source_pin(override_person_id)
+      WHERE override_person_id IS NOT NULL;
+
+    CREATE INDEX IF NOT EXISTS idx_person_rel_from
+      ON person_relation(from_person_id, status);
+
+    CREATE INDEX IF NOT EXISTS idx_person_rel_to
+      ON person_relation(to_person_id, status);
+
+    CREATE INDEX IF NOT EXISTS idx_affiliation_org
+      ON affiliation(organization_id, person_id);
+  `);
+}
+
+export function ensureProjectCurationSchema(db) {
+  const workItemCols = tableColumnSet(db, 'work_item');
+  if (workItemCols.size > 0 && !workItemCols.has('project_locked')) {
+    db.exec(`ALTER TABLE work_item ADD COLUMN project_locked INTEGER NOT NULL DEFAULT 0`);
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS person_project (
+      person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'manual' CHECK (status IN ('manual', 'excluded')),
+      role TEXT NOT NULL DEFAULT '',
+      decided_by TEXT NOT NULL DEFAULT 'user',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (person_id, project_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_person_project_project
+      ON person_project(project_id, status, person_id);
+  `);
+}
+
 export function ensureCoreSchema(db) {
   ensureSchedulerSchema(db);
   ensureBriefIndexes(db);
   ensureQueryIndexes(db);
   ensureExtendedQueryIndexes(db);
   ensureSourceIdentityContextTable(db);
+  ensureContactManagementSchema(db);
+  ensureProjectCurationSchema(db);
 }
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 8;
 
 const txDepthByDb = new WeakMap();
 const stmtCacheByDb = new WeakMap();
@@ -196,7 +361,9 @@ export function initSchema(db) {
       id TEXT PRIMARY KEY,
       display_name TEXT NOT NULL,
       is_self INTEGER NOT NULL DEFAULT 0,
-      priority TEXT NOT NULL DEFAULT 'normal', -- high | normal | low
+      priority TEXT NOT NULL DEFAULT 'normal', -- high | normal | low (kept synced with tier)
+      tier TEXT NOT NULL DEFAULT 'B',          -- S | A | B | C
+      tier_source TEXT NOT NULL DEFAULT 'system', -- system | user
       merged_into TEXT REFERENCES person(id),
       created_at TEXT NOT NULL
     );
@@ -240,8 +407,11 @@ export function initSchema(db) {
       person_id TEXT NOT NULL REFERENCES person(id),
       organization_id TEXT NOT NULL REFERENCES organization(id),
       title TEXT,
+      department TEXT,
       valid_from TEXT,
-      valid_to TEXT
+      valid_to TEXT,
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'system'
     );
 
     CREATE TABLE IF NOT EXISTS identity_event (
@@ -332,6 +502,8 @@ export function initSchema(db) {
       candidate_json TEXT NOT NULL,
       review_json TEXT,
       identity_link_version INTEGER NOT NULL DEFAULT 1,
+      person_locked INTEGER NOT NULL DEFAULT 0,
+      manual_priority TEXT,             -- boost | demote | NULL
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );

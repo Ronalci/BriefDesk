@@ -357,6 +357,8 @@ export function buildApp({
       const result = store.queryBrief({
         groupBy: query.groupBy || null,
         status: query.status || 'all',
+        sort: query.sort || 'priority',
+        tier: query.tier || null,
         q: query.q || '',
         limit: query.limit ?? null,
         cursor: query.cursor ?? null,
@@ -382,6 +384,164 @@ export function buildApp({
     const item = await withDocumentMetadata(loadedItem);
     if (!item) return reply.code(404).send({ ok: false, error: 'work_item_not_found' });
     return { ok: true, item };
+  });
+
+  app.patch('/api/v1/work-items/:id/people', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const opts = {
+        workItemId: request.params.id,
+        unlockPerson: Boolean(body.unlockPerson),
+        participants: Array.isArray(body.participants) ? body.participants : null,
+        decidedBy: actor,
+      };
+      if (Object.hasOwn(body, 'primaryPersonId')) opts.primaryPersonId = body.primaryPersonId;
+      if (Object.hasOwn(body, 'manualPriority')) opts.manualPriority = body.manualPriority;
+      const result = store.updateWorkItemPeople(opts);
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'work_item_people_updated',
+        severity: 'info',
+        actor,
+        targetType: 'work_item',
+        targetId: request.params.id,
+        summary: `已手工调整事项联系人关联（主联系人：${result.personName || '未归属'}）`,
+        details: {
+          personId: result.personId,
+          personLocked: result.personLocked,
+          manualPriority: result.manualPriority,
+          participantCount: result.participants.length,
+        },
+      });
+      return reply.code(200).send(result);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const status = msg.endsWith('_not_found') ? 404 : 400;
+      return reply.code(status).send({ ok: false, error: msg });
+    }
+  });
+
+  app.patch('/api/v1/work-items/:id/project', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const opts = {
+        workItemId: request.params.id,
+        unlockProject: Boolean(body.unlockProject),
+        syncSources: body.syncSources !== false,
+      };
+      if (Object.hasOwn(body, 'projectId')) opts.projectId = body.projectId;
+      if (Object.hasOwn(body, 'projectName')) opts.projectName = body.projectName;
+      if (Object.hasOwn(body, 'lock')) opts.lock = Boolean(body.lock);
+      const result = store.updateWorkItemProject(opts);
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'work_item_project_updated',
+        severity: 'info',
+        actor,
+        targetType: 'work_item',
+        targetId: request.params.id,
+        summary: `已调整事项所属项目（${result.projectName || '未分类项目'}）`,
+        details: result,
+      });
+      return reply.code(200).send(result);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const status = msg.endsWith('_not_found') ? 404 : 400;
+      return reply.code(status).send({ ok: false, error: msg });
+    }
+  });
+
+  app.patch('/api/v1/work-items/:id/sources/:sourceVersionId/project', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const result = store.updateSourceProject({
+        workItemId: request.params.id,
+        sourceVersionId: request.params.sourceVersionId,
+        projectId: Object.hasOwn(body, 'projectId') ? body.projectId : undefined,
+        projectName: body.projectName || '',
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'source_project_updated',
+        severity: 'info',
+        actor,
+        targetType: 'source_version',
+        targetId: request.params.sourceVersionId,
+        summary: `已调整原文 ${request.params.sourceVersionId} 所属项目（${result.projectName || '未分类项目'}）`,
+        details: result,
+      });
+      return reply.code(200).send(result);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const status = msg.endsWith('_not_found') ? 404 : 400;
+      return reply.code(status).send({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/v1/work-items/:id/sources/:sourceVersionId/split', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const result = store.splitSourceFromWorkItem({
+        workItemId: request.params.id,
+        sourceVersionId: request.params.sourceVersionId,
+        title: body.title || '',
+        personId: Object.hasOwn(body, 'personId') ? body.personId : undefined,
+        projectId: Object.hasOwn(body, 'projectId') ? body.projectId : undefined,
+        projectName: body.projectName || '',
+        decidedBy: actor,
+        reason: body.reason || '',
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'work_item_source_split',
+        severity: 'info',
+        actor,
+        targetType: 'work_item',
+        targetId: request.params.id,
+        summary: `已将原文 ${request.params.sourceVersionId} 拆分为新事项「${result.newWorkItem.title}」`,
+        details: result,
+      });
+      return reply.code(201).send(result);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const status = msg.endsWith('_not_found') ? 404 : 400;
+      return reply.code(status).send({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/v1/work-items/:id/sources/:sourceVersionId/move', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const result = store.moveSourceBetweenWorkItems({
+        sourceWorkItemId: request.params.id,
+        sourceVersionId: request.params.sourceVersionId,
+        targetWorkItemId: body.targetWorkItemId || null,
+        mode: body.mode || 'move',
+        overridePersonId: Object.hasOwn(body, 'overridePersonId') ? body.overridePersonId : undefined,
+        decidedBy: actor,
+        reason: body.reason || '',
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: `work_item_source_${result.mode}`,
+        severity: 'info',
+        actor,
+        targetType: 'work_item',
+        targetId: request.params.id,
+        summary: `已调整原文 ${request.params.sourceVersionId} 归属（模式：${result.mode}）`,
+        details: result,
+      });
+      return reply.code(200).send(result);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const status = msg.endsWith('_not_found') ? 404 : 400;
+      return reply.code(status).send({ ok: false, error: msg });
+    }
   });
 
   app.get('/api/v1/work-items/:id/draft', async (request, reply) => {

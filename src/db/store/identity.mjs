@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeEmail } from '../../identity/matcher.mjs';
+import {
+  higherTier,
+  normalizeTier,
+  resolveEffectiveTier,
+  tierRankOf,
+  tierToPriority,
+} from '../../shared/contact-tiers.mjs';
 import { BOT_EMAIL_PREFIXES, SHARED_EMAIL_PREFIXES } from '../../shared/identity-constants.mjs';
 import { resolvePersonId as resolvePersonIdInDb } from '../brief-query.mjs';
 import { prepareCached, withImmediateTransaction } from '../schema.mjs';
@@ -201,8 +208,8 @@ export function createIdentityModule({ db }) {
     // Create a standalone person for this unlinked identity
     const personId = `per_${randomUUID().slice(0, 12)}`;
     db.prepare(
-      `INSERT INTO person (id, display_name, is_self, priority, created_at)
-       VALUES (?, ?, 0, 'normal', ?)`,
+      `INSERT INTO person (id, display_name, is_self, priority, tier, tier_source, created_at)
+       VALUES (?, ?, 0, 'normal', 'B', 'system', ?)`,
     ).run(personId, displayName || normNative, occurredAt);
 
     db.prepare(
@@ -231,8 +238,33 @@ export function createIdentityModule({ db }) {
         ).all(...identities.map((i) => i.id))
       : [];
 
+    let profile = null;
+    try {
+      const profileRow = db.prepare('SELECT * FROM person_profile WHERE person_id = ?').get(resolvedId);
+      if (profileRow) {
+        profile = {
+          jobTitle: profileRow.job_title || null,
+          companyName: profileRow.company_name || null,
+          department: profileRow.department || null,
+          email: profileRow.email || null,
+          phone: profileRow.phone || null,
+          city: profileRow.city || null,
+          birthMonth: profileRow.birth_month || null,
+          notes: profileRow.notes || null,
+          updatedAt: profileRow.updated_at || null,
+        };
+      }
+    } catch {
+      profile = null;
+    }
+
+    const effectiveTier = resolveEffectiveTier(person);
+
     return {
       ...person,
+      tier: effectiveTier,
+      tierSource: person.tier_source || 'system',
+      profile,
       redirectedFrom: resolvedId !== personId ? personId : null,
       identities,
       attrs,
@@ -290,9 +322,11 @@ export function createIdentityModule({ db }) {
     const rows = db.prepare(
       `SELECT il.identity_id, il.person_id, il.status, il.method, il.score, il.evidence,
               i.channel, i.native_id, i.display_name AS identity_name, i.message_count AS identity_message_count,
-              p.display_name AS person_name, p.priority, p.is_self,
+              p.display_name AS person_name, p.priority, p.tier, p.tier_source, p.is_self,
               cand_link.person_id AS candidate_person_id,
               cand_p.priority AS candidate_priority,
+              cand_p.tier AS candidate_tier,
+              cand_p.tier_source AS candidate_tier_source,
               cand_p.is_self AS candidate_is_self,
               (
                 SELECT COUNT(*) FROM work_item wi
@@ -316,11 +350,24 @@ export function createIdentityModule({ db }) {
     ).all().map((row) => {
       const evidence = safeParseJson(row.evidence) || {};
       const rules = Array.isArray(evidence.rules) ? evidence.rules : [];
-      const isPriority =
-        row.priority === 'high' ||
-        row.candidate_priority === 'high' ||
-        Boolean(row.is_self) ||
-        Boolean(row.candidate_is_self);
+      const personTier = resolveEffectiveTier({
+        tier: row.tier,
+        tier_source: row.tier_source,
+        priority: row.priority,
+      });
+      const candidateTier = row.candidate_person_id
+        ? resolveEffectiveTier({
+            tier: row.candidate_tier,
+            tier_source: row.candidate_tier_source,
+            priority: row.candidate_priority,
+          })
+        : 'C';
+      const highestTier = higherTier(personTier, candidateTier);
+      const prioritySortRank = (row.is_self || row.candidate_is_self || highestTier === 'S')
+        ? 2
+        : highestTier === 'A'
+          ? 1
+          : 0;
       const totalMessages = (row.identity_message_count || 0) + (row.target_message_count || 0);
       return {
         identity_id: row.identity_id,
@@ -334,6 +381,7 @@ export function createIdentityModule({ db }) {
         identity_name: row.identity_name,
         person_name: row.person_name,
         priority: row.priority,
+        tier: personTier,
         is_self: Boolean(row.is_self),
         openWorkItemCount: row.open_work_item_count || 0,
         messageCount: totalMessages,
@@ -341,7 +389,7 @@ export function createIdentityModule({ db }) {
         recallReasons: Array.isArray(evidence.recallReasons) ? evidence.recallReasons : [],
         rules,
         evidence,
-        _sortPriority: isPriority ? 1 : 0,
+        _sortPriority: prioritySortRank,
         _sortOpenWi: (row.open_work_item_count || 0) > 0 ? 1 : 0,
         _sortRuleBoost: rules.includes('R7') ? 2 : rules.includes('R8') ? 1 : 0,
         _sortMessages: totalMessages,
@@ -411,6 +459,119 @@ export function createIdentityModule({ db }) {
           .run(identId, targetId);
       }
 
+      // Preserve highest effective tier across merged people & sync legacy priority
+      const targetRow = db.prepare('SELECT priority, tier, tier_source FROM person WHERE id = ?').get(targetId);
+      const sourceRow = db.prepare('SELECT priority, tier, tier_source FROM person WHERE id = ?').get(sourceId);
+      const mergedTier = higherTier(resolveEffectiveTier(targetRow), resolveEffectiveTier(sourceRow));
+      const mergedTierSource =
+        targetRow?.tier_source === 'user' || sourceRow?.tier_source === 'user' ? 'user' : 'system';
+      db.prepare(`UPDATE person SET tier = ?, tier_source = ?, priority = ? WHERE id = ?`)
+        .run(mergedTier, mergedTierSource, tierToPriority(mergedTier), targetId);
+
+      // Migrate person_profile (target fields win when non-empty)
+      const targetProf = db.prepare('SELECT * FROM person_profile WHERE person_id = ?').get(targetId);
+      const sourceProf = db.prepare('SELECT * FROM person_profile WHERE person_id = ?').get(sourceId);
+      if (sourceProf && !targetProf) {
+        db.prepare(`UPDATE person_profile SET person_id = ? WHERE person_id = ?`).run(targetId, sourceId);
+      } else if (sourceProf && targetProf) {
+        db.prepare(
+          `UPDATE person_profile SET
+             job_title = COALESCE(NULLIF(job_title, ''), ?),
+             company_name = COALESCE(NULLIF(company_name, ''), ?),
+             department = COALESCE(NULLIF(department, ''), ?),
+             email = COALESCE(NULLIF(email, ''), ?),
+             phone = COALESCE(NULLIF(phone, ''), ?),
+             city = COALESCE(NULLIF(city, ''), ?),
+             birth_month = COALESCE(NULLIF(birth_month, ''), ?),
+             notes = COALESCE(NULLIF(notes, ''), ?),
+             updated_at = ?
+           WHERE person_id = ?`,
+        ).run(
+          sourceProf.job_title,
+          sourceProf.company_name,
+          sourceProf.department,
+          sourceProf.email,
+          sourceProf.phone,
+          sourceProf.city,
+          sourceProf.birth_month,
+          sourceProf.notes,
+          timestamp,
+          targetId,
+        );
+        db.prepare('DELETE FROM person_profile WHERE person_id = ?').run(sourceId);
+      }
+
+      // Migrate affiliations & avoid duplicate identical org+title+valid_from rows
+      db.prepare(`UPDATE affiliation SET person_id = ? WHERE person_id = ?`).run(targetId, sourceId);
+
+      // Migrate work_item_participant without PK collisions
+      const srcParts = db.prepare('SELECT * FROM work_item_participant WHERE person_id = ?').all(sourceId);
+      for (const sp of srcParts) {
+        const existingPart = db.prepare(
+          'SELECT * FROM work_item_participant WHERE work_item_id = ? AND person_id = ?',
+        ).get(sp.work_item_id, targetId);
+        if (!existingPart) {
+          db.prepare(
+            'UPDATE work_item_participant SET person_id = ? WHERE work_item_id = ? AND person_id = ?',
+          ).run(targetId, sp.work_item_id, sourceId);
+        } else {
+          db.prepare('DELETE FROM work_item_participant WHERE work_item_id = ? AND person_id = ?')
+            .run(sp.work_item_id, sourceId);
+        }
+      }
+
+      // Migrate source pin person overrides
+      db.prepare('UPDATE work_item_source_pin SET override_person_id = ? WHERE override_person_id = ?')
+        .run(targetId, sourceId);
+
+      // Migrate person_project links (manual wins over excluded on collision)
+      const hasPersonProject = Boolean(
+        db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'person_project'").get(),
+      );
+      if (hasPersonProject) {
+        const srcProjLinks = db.prepare('SELECT * FROM person_project WHERE person_id = ?').all(sourceId);
+        for (const sp of srcProjLinks) {
+          const existingLink = db.prepare(
+            'SELECT * FROM person_project WHERE person_id = ? AND project_id = ?',
+          ).get(targetId, sp.project_id);
+          if (!existingLink) {
+            db.prepare(
+              'UPDATE person_project SET person_id = ?, updated_at = ? WHERE person_id = ? AND project_id = ?',
+            ).run(targetId, timestamp, sourceId, sp.project_id);
+          } else {
+            if (sp.status === 'manual' && existingLink.status !== 'manual') {
+              db.prepare(
+                `UPDATE person_project SET status = 'manual', updated_at = ? WHERE person_id = ? AND project_id = ?`,
+              ).run(timestamp, targetId, sp.project_id);
+            }
+            db.prepare('DELETE FROM person_project WHERE person_id = ? AND project_id = ?')
+              .run(sourceId, sp.project_id);
+          }
+        }
+      }
+
+      // Migrate person_relation edges (remove self-loops and collisions)
+      const srcRels = db.prepare(
+        'SELECT * FROM person_relation WHERE from_person_id = ? OR to_person_id = ?',
+      ).all(sourceId, sourceId);
+      for (const rel of srcRels) {
+        const newFrom = rel.from_person_id === sourceId ? targetId : rel.from_person_id;
+        const newTo = rel.to_person_id === sourceId ? targetId : rel.to_person_id;
+        if (newFrom === newTo) {
+          db.prepare('DELETE FROM person_relation WHERE id = ?').run(rel.id);
+          continue;
+        }
+        const dupRel = db.prepare(
+          'SELECT id FROM person_relation WHERE from_person_id = ? AND to_person_id = ? AND relation_type = ? AND id != ?',
+        ).get(newFrom, newTo, rel.relation_type, rel.id);
+        if (dupRel) {
+          db.prepare('DELETE FROM person_relation WHERE id = ?').run(rel.id);
+        } else {
+          db.prepare('UPDATE person_relation SET from_person_id = ?, to_person_id = ?, updated_at = ? WHERE id = ?')
+            .run(newFrom, newTo, timestamp, rel.id);
+        }
+      }
+
       // Path compression: redirect sourceId and any person previously merged into sourceId directly to targetId
       db.prepare(`UPDATE person SET merged_into = ? WHERE id = ? OR merged_into = ?`).run(targetId, sourceId, sourceId);
 
@@ -469,8 +630,8 @@ export function createIdentityModule({ db }) {
       // Create new person for split identity
       const newPersonId = `per_${randomUUID().slice(0, 12)}`;
       db.prepare(
-        `INSERT INTO person (id, display_name, is_self, priority, created_at)
-         VALUES (?, ?, 0, 'normal', ?)`,
+        `INSERT INTO person (id, display_name, is_self, priority, tier, tier_source, created_at)
+         VALUES (?, ?, 0, 'normal', 'B', 'system', ?)`,
       ).run(newPersonId, ident.display_name || ident.native_id, timestamp);
 
       db.prepare(
@@ -630,11 +791,69 @@ export function createIdentityModule({ db }) {
     });
   }
 
-  function listPeople({ limit = 100, includeMerged = false } = {}) {
+  function setPersonTier({ personId, tier, decidedBy = 'user', nowMs = Date.now() }) {
+    const normTier = normalizeTier(tier);
+    if (!normTier) throw new Error('invalid_tier');
+    if (!personId) throw new Error('person_not_found');
+
+    const timestamp = nowIso(nowMs);
+    return withImmediateTransaction(db, () => {
+      const resolvedId = resolvePersonId(personId);
+      if (!resolvedId) throw new Error('person_not_found');
+      const prev = db.prepare('SELECT id, display_name, priority, tier, tier_source FROM person WHERE id = ?').get(resolvedId);
+      const prevTier = resolveEffectiveTier(prev);
+      const nextPriority = tierToPriority(normTier);
+
+      db.prepare(`UPDATE person SET tier = ?, tier_source = 'user', priority = ? WHERE id = ?`)
+        .run(normTier, nextPriority, resolvedId);
+
+      db.prepare(
+        `INSERT INTO identity_event (id, event_type, actor, payload_json, created_at)
+         VALUES (?, 'tier_change', ?, ?, ?)`,
+      ).run(
+        `iev_${randomUUID().slice(0, 12)}`,
+        decidedBy,
+        JSON.stringify({ action: 'set_tier', personId: resolvedId, fromTier: prevTier, toTier: normTier }),
+        timestamp,
+      );
+
+      return {
+        ok: true,
+        personId: resolvedId,
+        displayName: prev?.display_name || resolvedId,
+        fromTier: prevTier,
+        tier: normTier,
+        priority: nextPriority,
+        person: getPerson(resolvedId),
+      };
+    });
+  }
+
+  function listPeople({ limit = 100, includeMerged = false, tier = null } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 1000);
+    const tierFilterSet = tier
+      ? new Set((Array.isArray(tier) ? tier : String(tier).split(',')).map((t) => normalizeTier(t)).filter(Boolean))
+      : null;
+    const personSelectSql = `
+      SELECT p.*,
+             COALESCE(
+               (SELECT pp.company_name FROM person_profile pp WHERE pp.person_id = p.id AND pp.company_name IS NOT NULL AND trim(pp.company_name) <> '' LIMIT 1),
+               (SELECT o.name FROM affiliation a JOIN organization o ON o.id = a.organization_id WHERE a.person_id = p.id AND o.name <> '' ORDER BY CASE WHEN a.valid_to IS NULL THEN 0 ELSE 1 END, a.is_primary DESC, a.valid_from DESC LIMIT 1),
+               (SELECT trim(ia.raw_value) FROM identity_link il JOIN identity_attr ia ON ia.identity_id = il.identity_id WHERE il.person_id = p.id AND il.status IN ('auto', 'confirmed') AND ia.type IN ('company', 'corp_name', 'remark_corp_name', 'organization', 'org') AND trim(ia.raw_value) <> '' ORDER BY CASE ia.authority WHEN 'authoritative' THEN 0 WHEN 'observed' THEN 1 ELSE 2 END, ia.observed_at DESC LIMIT 1)
+             ) AS _company,
+             COALESCE(
+               (SELECT pp.job_title FROM person_profile pp WHERE pp.person_id = p.id AND pp.job_title IS NOT NULL AND trim(pp.job_title) <> '' LIMIT 1),
+               (SELECT a.title FROM affiliation a WHERE a.person_id = p.id AND a.title IS NOT NULL AND trim(a.title) <> '' ORDER BY CASE WHEN a.valid_to IS NULL THEN 0 ELSE 1 END, a.is_primary DESC, a.valid_from DESC LIMIT 1)
+             ) AS _job_title,
+             COALESCE(
+               (SELECT pp.department FROM person_profile pp WHERE pp.person_id = p.id AND pp.department IS NOT NULL AND trim(pp.department) <> '' LIMIT 1),
+               (SELECT a.department FROM affiliation a WHERE a.person_id = p.id AND a.department IS NOT NULL AND trim(a.department) <> '' ORDER BY CASE WHEN a.valid_to IS NULL THEN 0 ELSE 1 END, a.is_primary DESC, a.valid_from DESC LIMIT 1)
+             ) AS _department
+      FROM person p
+    `;
     const peopleRows = includeMerged
-      ? db.prepare(`SELECT * FROM person ORDER BY is_self DESC, created_at ASC`).all()
-      : db.prepare(`SELECT * FROM person WHERE merged_into IS NULL ORDER BY is_self DESC, created_at ASC`).all();
+      ? db.prepare(`${personSelectSql} ORDER BY p.is_self DESC, p.created_at ASC`).all()
+      : db.prepare(`${personSelectSql} WHERE p.merged_into IS NULL ORDER BY p.is_self DESC, p.created_at ASC`).all();
 
     const peopleById = new Map(peopleRows.map((p) => [p.id, p]));
     function resolveMergedTarget(personId) {
@@ -684,26 +903,29 @@ export function createIdentityModule({ db }) {
     ).all();
     for (const row of statRows) statsByPerson.set(row.target_person_id, row);
 
-    const ranked = preparedPeople.map(({ p, targetId }) => {
-      const identities = identitiesByPerson.get(targetId) || [];
-      const sourceStats = statsByPerson.get(targetId) || { active_count: 0, last_at: null };
-      const identMsgSum = identities.reduce((sum, identity) => sum + (identity.message_count || 0), 0);
-      return {
-        p,
-        targetId,
-        identities,
-        sourceStats,
-        messageCount: Math.max(sourceStats.active_count || 0, identMsgSum),
-      };
-    });
+    const ranked = preparedPeople
+      .map(({ p, targetId }) => {
+        const identities = identitiesByPerson.get(targetId) || [];
+        const sourceStats = statsByPerson.get(targetId) || { active_count: 0, last_at: null };
+        const identMsgSum = identities.reduce((sum, identity) => sum + (identity.message_count || 0), 0);
+        const effectiveTier = resolveEffectiveTier(p);
+        return {
+          p,
+          effectiveTier,
+          targetId,
+          identities,
+          sourceStats,
+          messageCount: Math.max(sourceStats.active_count || 0, identMsgSum),
+        };
+      })
+      .filter((entry) => !tierFilterSet || tierFilterSet.size === 0 || tierFilterSet.has(entry.effectiveTier));
 
-    const prioRank = { high: 0, normal: 1, low: 2 };
     ranked.sort((a, b) => {
       const aSelf = Boolean(a.p.is_self);
       const bSelf = Boolean(b.p.is_self);
       if (aSelf !== bSelf) return aSelf ? -1 : 1;
-      const pa = prioRank[a.p.priority] ?? 1;
-      const pb = prioRank[b.p.priority] ?? 1;
+      const pa = tierRankOf(a.effectiveTier);
+      const pb = tierRankOf(b.effectiveTier);
       if (pa !== pb) return pa - pb;
       if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount;
       return String(a.p.created_at || '').localeCompare(String(b.p.created_at || ''));
@@ -744,22 +966,47 @@ export function createIdentityModule({ db }) {
       }
     }
 
+    const excludedProjectsByPerson = new Map();
     if (selectedPersonIds.length > 0) {
       const placeholders = selectedPersonIds.map(() => '?').join(',');
-      const wiProjectRows = db.prepare(
-        `SELECT DISTINCT wi.person_id, pr.id, pr.name
-         FROM work_item wi
-         JOIN project pr ON pr.id = wi.project_id
-         WHERE wi.person_id IN (${placeholders})
-         ORDER BY wi.person_id, pr.id, pr.name`,
-      ).all(...selectedPersonIds);
+      let wiProjectRows;
+      try {
+        wiProjectRows = db.prepare(
+          `SELECT DISTINCT wi.person_id, pr.id, pr.name, 'derived' AS link_status
+           FROM work_item wi
+           JOIN project pr ON pr.id = wi.project_id
+           WHERE wi.person_id IN (${placeholders})
+           UNION ALL
+           SELECT pp.person_id, pr.id, pr.name, pp.status AS link_status
+           FROM person_project pp
+           JOIN project pr ON pr.id = pp.project_id
+           WHERE pp.person_id IN (${placeholders})
+           ORDER BY 1, 2, 3`,
+        ).all(...selectedPersonIds, ...selectedPersonIds);
+      } catch (err) {
+        if (!String(err?.message || '').includes('no such table')) throw err;
+        wiProjectRows = db.prepare(
+          `SELECT DISTINCT wi.person_id, pr.id, pr.name, 'derived' AS link_status
+           FROM work_item wi
+           JOIN project pr ON pr.id = wi.project_id
+           WHERE wi.person_id IN (${placeholders})
+           ORDER BY wi.person_id, pr.id, pr.name`,
+        ).all(...selectedPersonIds);
+      }
       for (const row of wiProjectRows) {
         const personId = row.person_id;
+        const linkStatus = row.link_status;
         delete row.person_id;
+        delete row.link_status;
+        if (linkStatus === 'excluded') {
+          if (!excludedProjectsByPerson.has(personId)) excludedProjectsByPerson.set(personId, new Set());
+          excludedProjectsByPerson.get(personId).add(row.id);
+          continue;
+        }
         if (!workItemProjectsByPerson.has(personId)) {
           workItemProjectsByPerson.set(personId, []);
         }
-        workItemProjectsByPerson.get(personId).push(row);
+        workItemProjectsByPerson.get(personId).push({ ...row, source: linkStatus });
       }
 
       const workItemRows = db.prepare(
@@ -784,16 +1031,26 @@ export function createIdentityModule({ db }) {
       for (const row of suggestionRows) pendingSuggestionsByPerson.set(row.person_id, row.c);
     }
 
-    return selected.map(({ p, targetId, identities, sourceStats, messageCount }) => {
+    return selected.map(({ p, effectiveTier, targetId, identities, sourceStats, messageCount }) => {
       const projects = sourceProjectsByPerson.get(targetId) || [];
       const wiProjects = workItemProjectsByPerson.get(p.id) || [];
+      const excludedSet = excludedProjectsByPerson.get(p.id);
       const projectMap = new Map([...projects, ...wiProjects].map((pr) => [pr.id, pr]));
+      if (excludedSet) {
+        for (const exId of excludedSet) projectMap.delete(exId);
+      }
       const workItems = workItemsByPerson.get(p.id) || [];
       const openWorkItemCount = workItems.filter(
         (w) => w.status === 'published' || w.status === 'pending_verification',
       ).length;
+      const { _company, _job_title, _department, ...cleanP } = p;
       return {
-        ...p,
+        ...cleanP,
+        company: _company || null,
+        jobTitle: _job_title || null,
+        department: _department || null,
+        tier: effectiveTier,
+        tierSource: p.tier_source || 'system',
         isSelf: Boolean(p.is_self),
         identityCount: identities.length,
         messageCount,
@@ -844,6 +1101,7 @@ export function createIdentityModule({ db }) {
     splitIdentityFromPerson,
     decideIdentitySuggestion,
     setPersonSelf,
+    setPersonTier,
     listPeople,
     setIdentityKind,
   };

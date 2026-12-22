@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { withImmediateTransaction } from '../db/schema.mjs';
 import { readEvidenceFile } from '../db/vault.mjs';
+import { higherTier, resolveEffectiveTier, tierToPriority } from '../shared/contact-tiers.mjs';
 import { intersectAllowSets } from './feishu-notifier.mjs';
 
 const DEFAULT_TIMEZONE = 'Asia/Shanghai';
 const DEFAULT_DEDUPE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DUE_SOON_MINUTES = 120;
-const VALID_PRIORITIES = new Set(['high', 'normal', 'low']);
+const VALID_PRIORITIES = new Set(['high', 'normal', 'low', 's', 'a', 'b', 'c']);
 const WORKDAY_NAMES = new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
 
 function safeParseJson(value, fallback = null) {
@@ -649,6 +650,7 @@ async function loadActiveWorkItemsForRule(store, rule, effectivePolicy = null) {
   const rows = store.db
     .prepare(
       `SELECT wi.*, p.display_name AS person_name, p.priority AS person_priority,
+              p.tier AS person_tier, p.tier_source AS person_tier_source,
               pr.name AS project_name
        FROM work_item wi
        LEFT JOIN person p ON p.id = wi.person_id
@@ -706,6 +708,13 @@ async function loadActiveWorkItemsForRule(store, rule, effectivePolicy = null) {
     collectBlockedTokens(ev?.quote, blockedFragments);
     return false;
   }
+
+  const participantTierStmt = store.db.prepare(
+    `SELECT p.priority, p.tier, p.tier_source
+     FROM work_item_participant wip
+     JOIN person p ON p.id = wip.person_id
+     WHERE wip.work_item_id = ? AND wip.is_removed = 0 AND p.merged_into IS NULL`,
+  );
 
   const eligible = [];
   for (const row of rows) {
@@ -780,6 +789,22 @@ async function loadActiveWorkItemsForRule(store, rule, effectivePolicy = null) {
           ? createdMs
           : null;
 
+    let resolvedTier = row.person_id
+      ? resolveEffectiveTier({
+          tier: row.person_tier,
+          tier_source: row.person_tier_source,
+          priority: row.person_priority,
+        })
+      : 'B';
+    try {
+      for (const part of participantTierStmt.all(row.id)) {
+        resolvedTier = higherTier(resolvedTier, resolveEffectiveTier(part));
+      }
+    } catch {
+      // participant table may not exist in legacy test fixtures
+    }
+    const mappedPersonPriority = tierToPriority(resolvedTier);
+
     eligible.push({
       id: row.id,
       status: row.status,
@@ -789,11 +814,12 @@ async function loadActiveWorkItemsForRule(store, rule, effectivePolicy = null) {
       nextStep: safeNextStep,
       personId: row.person_id || null,
       personName: hasUnauthorizedInput ? null : (row.person_name || candidate.person || null),
-      personPriority: String(row.person_priority || 'normal').toLowerCase(),
+      personTier: resolvedTier,
+      personPriority: String(row.person_priority || mappedPersonPriority || 'normal').toLowerCase(),
       projectId: row.project_id || null,
       projectName: hasUnauthorizedInput ? null : (row.project_name || candidate.project || null),
       candidate,
-      effectivePriority: String(candidate.priority || row.person_priority || 'normal').toLowerCase(),
+      effectivePriority: String(candidate.priority || mappedPersonPriority || row.person_priority || 'normal').toLowerCase(),
       allSourcesBlocked,
       hasUnauthorizedInput,
       authorizedEvidenceCount: authorizedCount,
@@ -1014,11 +1040,16 @@ function evaluateInstantTrigger(item, rule, { nowMs, local }) {
     }
   }
 
-  // Check priority level match (e.g. high)
-  if (Array.isArray(rule.instantPriorityLevels) && rule.instantPriorityLevels.includes(item.effectivePriority)) {
+  // Check priority / tier level match (supports legacy 'high'/'normal'/'low' and S/A/B/C tiers)
+  const itemTierLower = item.personTier ? String(item.personTier).toLowerCase() : null;
+  if (
+    Array.isArray(rule.instantPriorityLevels) &&
+    (rule.instantPriorityLevels.includes(item.effectivePriority) ||
+      (itemTierLower && rule.instantPriorityLevels.includes(itemTierLower)))
+  ) {
     return {
       triggerReason: 'high_priority',
-      triggerLabel: '高优先级事项',
+      triggerLabel: item.personTier === 'S' ? 'S 级核心联系人事项' : '高优先级事项',
       deadline: item.hasUnauthorizedInput ? null : deadlineRaw,
       bodyPreview: item.hasUnauthorizedInput
         ? item.nextStep

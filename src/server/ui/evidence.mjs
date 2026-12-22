@@ -11,7 +11,9 @@ import {
 } from './dom.mjs';
 import {
   CHANNEL_LABELS,
+  CONTACT_TIER_META,
   DECISION_ACTIONS,
+  PARTICIPANT_ROLE_LABELS,
   WORK_ITEM_STATUS,
   setBoundedMapEntry,
   state,
@@ -145,7 +147,7 @@ export function updateEvidenceActiveCitation(idx, { scrollIntoView = true } = {}
   }
 }
 
-export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, openDraftDrawer }) {
+export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, loadCatalog, openDraftDrawer }) {
   const item = state.evidence.item;
   if (!item) return;
 
@@ -252,6 +254,268 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
   if (draftSourceKey) {
     conclusionTop.appendChild(el('div', { class: 'trace-quick-actions' }, makeDraftButton({ asPrimary: true })));
   }
+
+  // Contact, project & priority curation bar
+  const knownPeople = state.relationships.people || [];
+  const knownProjects = state.catalog?.projects || [];
+  const otherWorkItems = (state.brief.data?.items || []).filter((wi) => wi.id !== item.id && wi.status !== 'muted');
+  const curationDetails = el('details', {
+    class: 'evidence-curation-panel',
+    open: Boolean(state.evidence.curationOpen),
+    onToggle: (evt) => {
+      state.evidence.curationOpen = Boolean(evt.currentTarget.open);
+    },
+  },
+    el('summary', { class: 'evidence-curation-summary' },
+      el('span', { class: 'evidence-curation-title' },
+        el('strong', { text: '归属与优先级' }),
+        item.effectiveTier ? el('span', {
+          class: `tier-badge is-compact ${(CONTACT_TIER_META[item.effectiveTier] || CONTACT_TIER_META.B).tone}`,
+          text: item.effectiveTier,
+        }) : null,
+        item.project_name ? el('span', { class: 'dir-proj-pill', text: item.project_name }) : null,
+        item.personLocked ? el('span', { class: 'status-badge tone-blue', text: '已锁联系人' }) : null,
+        item.projectLocked ? el('span', { class: 'status-badge tone-blue', text: '已锁项目' }) : null,
+        item.manualPriority === 'boost' ? el('span', { class: 'status-badge tone-priority', text: '人工置顶' }) : null,
+        item.manualPriority === 'demote' ? el('span', { class: 'status-badge tone-neutral', text: '人工降权' }) : null,
+      ),
+      svgIcon('i-chevron', 12, 12),
+    ),
+  );
+  const curationBody = el('div', { class: 'evidence-curation-body' });
+  const primarySelect = el('select', { class: 'compact-select', 'aria-label': '选择主联系人' },
+    el('option', { value: '', text: '未归属联系人' }),
+    ...knownPeople.map((p) => {
+      const opt = el('option', { value: p.id, text: `[${p.tier || 'B'}] ${p.display_name}` });
+      if (p.id === item.person_id) opt.selected = true;
+      return opt;
+    }),
+  );
+  const savePrimaryBtn = el('button', {
+    type: 'button',
+    class: 'btn-secondary btn-sm',
+    text: '改绑并锁定',
+    onClick: async () => {
+      savePrimaryBtn.disabled = true;
+      try {
+        await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/people`, {
+          method: 'PATCH',
+          body: JSON.stringify({ primaryPersonId: primarySelect.value || null }),
+        });
+        showToast('已更新主联系人并锁定（后续重算不会覆盖）');
+        await Promise.all([openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false }), loadBrief()]);
+      } catch (err) {
+        if (err.status !== 401) showToast(`改绑失败：${err.message}`, { error: true });
+      } finally {
+        savePrimaryBtn.disabled = false;
+      }
+    },
+  });
+  curationBody.appendChild(el('div', { class: 'curation-row' },
+    el('span', { class: 'curation-label', text: '主联系人' }),
+    primarySelect,
+    savePrimaryBtn,
+    item.personLocked ? el('button', {
+      type: 'button',
+      class: 'btn-ghost btn-xs',
+      text: '解除锁定',
+      onClick: async () => {
+        try {
+          await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/people`, {
+            method: 'PATCH',
+            body: JSON.stringify({ unlockPerson: true }),
+          });
+          showToast('已解除归属锁定');
+          await openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false });
+        } catch (err) {
+          if (err.status !== 401) showToast(`操作失败：${err.message}`, { error: true });
+        }
+      },
+    }) : null,
+  ));
+
+  const projectSelect = el('select', { class: 'compact-select', 'aria-label': '选择所属项目' },
+    el('option', { value: '', text: '未归属项目' }),
+    ...knownProjects.map((pr) => {
+      const opt = el('option', { value: pr.id, text: pr.name });
+      if (pr.id === item.project_id) opt.selected = true;
+      return opt;
+    }),
+    el('option', { value: '__new__', text: '+ 新建项目…' }),
+  );
+  const newProjectInput = el('input', {
+    type: 'text',
+    class: 'compact-input',
+    placeholder: '输入新项目名称',
+    'aria-label': '新项目名称',
+    maxLength: 120,
+    hidden: true,
+  });
+  projectSelect.addEventListener('change', () => {
+    newProjectInput.hidden = projectSelect.value !== '__new__';
+    if (!newProjectInput.hidden) newProjectInput.focus();
+  });
+  const saveProjectBtn = el('button', {
+    type: 'button',
+    class: 'btn-secondary btn-sm',
+    text: '改绑并锁定',
+    onClick: async () => {
+      const isNew = projectSelect.value === '__new__';
+      const newName = isNew ? newProjectInput.value.trim() : '';
+      if (isNew && !newName) {
+        showToast('请输入新项目名称', { error: true });
+        newProjectInput.focus();
+        return;
+      }
+      saveProjectBtn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/project`, {
+          method: 'PATCH',
+          body: JSON.stringify(isNew ? { projectName: newName } : { projectId: projectSelect.value || null }),
+        });
+        showToast(`已更新所属项目为「${res.projectName || '未归属项目'}」并锁定`);
+        await Promise.all([
+          loadCatalog?.({ force: true }),
+          openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false }),
+          loadBrief(),
+        ]);
+      } catch (err) {
+        if (err.status !== 401) showToast(`改绑项目失败：${err.message}`, { error: true });
+      } finally {
+        saveProjectBtn.disabled = false;
+      }
+    },
+  });
+  curationBody.appendChild(el('div', { class: 'curation-row' },
+    el('span', { class: 'curation-label', text: '所属项目' }),
+    projectSelect,
+    newProjectInput,
+    saveProjectBtn,
+    item.projectLocked ? el('button', {
+      type: 'button',
+      class: 'btn-ghost btn-xs',
+      text: '解除锁定',
+      onClick: async () => {
+        try {
+          await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/project`, {
+            method: 'PATCH',
+            body: JSON.stringify({ unlockProject: true }),
+          });
+          showToast('已解除项目锁定');
+          await openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false });
+        } catch (err) {
+          if (err.status !== 401) showToast(`操作失败：${err.message}`, { error: true });
+        }
+      },
+    }) : null,
+  ));
+
+  const setManualPrio = async (val) => {
+    try {
+      await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/people`, {
+        method: 'PATCH',
+        body: JSON.stringify({ manualPriority: val }),
+      });
+      showToast(val === 'boost' ? '已将本事项人工置顶（+30）' : val === 'demote' ? '已将本事项人工降权（-25）' : '已恢复自动综合排序');
+      await Promise.all([openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false }), loadBrief()]);
+    } catch (err) {
+      if (err.status !== 401) showToast(`操作失败：${err.message}`, { error: true });
+    }
+  };
+  curationBody.appendChild(el('div', { class: 'curation-row' },
+    el('span', { class: 'curation-label', text: '事项优先级' }),
+    el('div', { class: 'curation-prio-group' },
+      el('button', {
+        type: 'button',
+        class: `btn-sm ${item.manualPriority === 'boost' ? 'btn-primary' : 'btn-secondary'}`,
+        text: '优先置顶',
+        onClick: () => setManualPrio('boost'),
+      }),
+      el('button', {
+        type: 'button',
+        class: `btn-sm ${!item.manualPriority ? 'btn-primary' : 'btn-secondary'}`,
+        text: '自动评分',
+        onClick: () => setManualPrio(null),
+      }),
+      el('button', {
+        type: 'button',
+        class: `btn-sm ${item.manualPriority === 'demote' ? 'btn-primary' : 'btn-secondary'}`,
+        text: '延后降权',
+        onClick: () => setManualPrio('demote'),
+      }),
+    ),
+  ));
+
+  const participants = item.participants || [];
+  const partChipRow = el('div', { class: 'curation-participants-list' },
+    participants.length > 0
+      ? participants.map((part) => el('span', { class: 'curation-part-chip' },
+          el('span', { class: `tier-badge is-compact ${(CONTACT_TIER_META[part.tier] || CONTACT_TIER_META.B).tone}`, text: part.tier || 'B' }),
+          el('span', { text: `${part.displayName} · ${PARTICIPANT_ROLE_LABELS[part.role] || part.role}` }),
+          part.role !== 'primary' ? el('button', {
+            type: 'button',
+            class: 'rel-node-remove',
+            'aria-label': `移除参与人 ${part.displayName}`,
+            text: '×',
+            onClick: async () => {
+              try {
+                await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/people`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ participants: [{ personId: part.personId, role: part.role, remove: true }] }),
+                });
+                showToast(`已移除参与人 ${part.displayName}`);
+                await Promise.all([openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false }), loadBrief()]);
+              } catch (err) {
+                if (err.status !== 401) showToast(`移除失败：${err.message}`, { error: true });
+              }
+            },
+          }) : null,
+        ))
+      : el('span', { class: 'gov-meta', text: '暂无额外参与人' }),
+  );
+  curationBody.appendChild(partChipRow);
+
+  if (knownPeople.length > 0) {
+    const addPartPerson = el('select', { class: 'compact-select', 'aria-label': '添加参与人' },
+      el('option', { value: '', text: '添加相关人…' }),
+      ...knownPeople.map((p) => el('option', { value: p.id, text: `[${p.tier || 'B'}] ${p.display_name}` })),
+    );
+    const addPartRole = el('select', { class: 'compact-select', 'aria-label': '参与人角色' },
+      el('option', { value: 'decision_maker', text: '决策人' }),
+      el('option', { value: 'verifier', text: '核实对象' }),
+      el('option', { value: 'assistant', text: '助理 / 代发' }),
+      el('option', { value: 'collaborator', text: '协作人' }),
+    );
+    const addPartBtn = el('button', {
+      type: 'button',
+      class: 'btn-secondary btn-sm',
+      text: '添加',
+      onClick: async () => {
+        if (!addPartPerson.value) {
+          showToast('请选择要添加的联系人', { error: true });
+          return;
+        }
+        addPartBtn.disabled = true;
+        try {
+          await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/people`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              participants: [{ personId: addPartPerson.value, role: addPartRole.value }],
+            }),
+          });
+          showToast('已添加参与人');
+          await Promise.all([openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false }), loadBrief()]);
+        } catch (err) {
+          if (err.status !== 401) showToast(`添加失败：${err.message}`, { error: true });
+        } finally {
+          addPartBtn.disabled = false;
+        }
+      },
+    });
+    curationBody.appendChild(el('div', { class: 'curation-row' }, addPartPerson, addPartRole, addPartBtn));
+  }
+  curationDetails.appendChild(curationBody);
+  conclusionTop.appendChild(curationDetails);
   leftFrag.appendChild(conclusionTop);
 
   const noteInput = el('input', {
@@ -640,6 +904,169 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
           ),
         );
       }
+      const buildSourceCurationMenu = () => {
+        const svId = ev.sourceVersionId;
+        if (!svId || !apiFetch) return null;
+        const details = el('details', { class: 'source-curation-menu' },
+          el('summary', { class: 'btn-ghost btn-xs', text: '调整归属' }),
+        );
+        const splitTitleInput = el('input', {
+          type: 'text',
+          class: 'compact-input',
+          placeholder: '新事项标题（可选）',
+          'aria-label': '拆分新事项标题',
+        });
+        const personPicker = el('select', { class: 'compact-select', 'aria-label': '指定联系人' },
+          el('option', { value: '', text: '保持默认 / 自动识别' }),
+          ...knownPeople.map((p) => {
+            const opt = el('option', { value: p.id, text: `[${p.tier || 'B'}] ${p.display_name}` });
+            if (ev.overridePersonId && p.id === ev.overridePersonId) opt.selected = true;
+            return opt;
+          }),
+        );
+        const sourceProjectPicker = el('select', { class: 'compact-select', 'aria-label': '指定所属项目' },
+          el('option', { value: '__keep__', text: '项目：保持当前' }),
+          el('option', { value: '', text: '未归属项目' }),
+          ...knownProjects.map((pr) => {
+            const opt = el('option', { value: pr.id, text: `项目：${pr.name}` });
+            if ((ev.projectId || item.project_id) && pr.id === (ev.projectId || item.project_id)) opt.selected = true;
+            return opt;
+          }),
+        );
+        const targetWiPicker = el('select', { class: 'compact-select', 'aria-label': '目标事项' },
+          el('option', { value: '', text: '选择目标事项…' }),
+          ...otherWorkItems.map((wi) => el('option', { value: wi.id, text: wi.title })),
+        );
+        const panel = el('div', { class: 'source-curation-popover' },
+          splitTitleInput,
+          personPicker,
+          sourceProjectPicker,
+          el('div', { class: 'source-curation-actions' },
+            el('button', {
+              type: 'button',
+              class: 'btn-primary btn-xs',
+              text: '拆分为新事项',
+              onClick: async () => {
+                try {
+                  const res = await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/sources/${encodeURIComponent(svId)}/split`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      title: splitTitleInput.value.trim(),
+                      ...(personPicker.value ? { personId: personPicker.value } : {}),
+                      ...(sourceProjectPicker.value !== '__keep__' ? { projectId: sourceProjectPicker.value || null } : {}),
+                    }),
+                  });
+                  details.open = false;
+                  showToast(`已拆分为新事项「${res.newWorkItem.title}」`);
+                  await loadBrief();
+                  if (res.originalWorkItem?.archived) {
+                    await openWorkItemEvidence(res.newWorkItem.id, state.evidenceReturnTo, { pushHistory: false });
+                  } else {
+                    await openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false });
+                  }
+                } catch (err) {
+                  if (err.status !== 401) showToast(`拆分失败：${err.message}`, { error: true });
+                }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              class: 'btn-secondary btn-xs',
+              text: '改绑当事人',
+              onClick: async () => {
+                try {
+                  await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/sources/${encodeURIComponent(svId)}/move`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      mode: 'reassign_person',
+                      overridePersonId: personPicker.value || null,
+                    }),
+                  });
+                  details.open = false;
+                  showToast('已更新该原文关联的当事人');
+                  await openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false });
+                } catch (err) {
+                  if (err.status !== 401) showToast(`改绑失败：${err.message}`, { error: true });
+                }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              class: 'btn-secondary btn-xs',
+              text: '改绑项目',
+              onClick: async () => {
+                if (sourceProjectPicker.value === '__keep__') {
+                  showToast('请先选择目标项目', { error: true });
+                  return;
+                }
+                try {
+                  const res = await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/sources/${encodeURIComponent(svId)}/project`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ projectId: sourceProjectPicker.value || null }),
+                  });
+                  details.open = false;
+                  showToast(`已更新该原文项目为「${res.projectName || '未归属项目'}」`);
+                  await Promise.all([
+                    openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false }),
+                    loadBrief(),
+                  ]);
+                } catch (err) {
+                  if (err.status !== 401) showToast(`改绑项目失败：${err.message}`, { error: true });
+                }
+              },
+            }),
+          ),
+          otherWorkItems.length > 0 ? el('div', { class: 'source-curation-move-row' },
+            targetWiPicker,
+            el('button', {
+              type: 'button',
+              class: 'btn-secondary btn-xs',
+              text: '挪移',
+              onClick: async () => {
+                if (!targetWiPicker.value) {
+                  showToast('请先选择目标事项', { error: true });
+                  return;
+                }
+                try {
+                  await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/sources/${encodeURIComponent(svId)}/move`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      mode: 'move',
+                      targetWorkItemId: targetWiPicker.value,
+                    }),
+                  });
+                  details.open = false;
+                  showToast('已挪移原文至目标事项');
+                  await Promise.all([loadBrief(), openWorkItemEvidence(targetWiPicker.value, state.evidenceReturnTo, { pushHistory: false })]);
+                } catch (err) {
+                  if (err.status !== 401) showToast(`挪移失败：${err.message}`, { error: true });
+                }
+              },
+            }),
+          ) : null,
+          el('button', {
+            type: 'button',
+            class: 'btn-ghost btn-xs source-exclude-btn',
+            text: '从本事项移出（不再自动归回）',
+            onClick: async () => {
+              try {
+                const res = await apiFetch(`/api/v1/work-items/${encodeURIComponent(item.id)}/sources/${encodeURIComponent(svId)}/move`, {
+                  method: 'POST',
+                  body: JSON.stringify({ mode: 'exclude' }),
+                });
+                details.open = false;
+                showToast(res.originalWorkItem?.archived ? '已移出最后一条原文，本事项已静音归档' : '已从本事项移出该原文');
+                await Promise.all([loadBrief(), openWorkItemEvidence(item.id, state.evidenceReturnTo, { pushHistory: false })]);
+              } catch (err) {
+                if (err.status !== 401) showToast(`移出失败：${err.message}`, { error: true });
+              }
+            },
+          }),
+        );
+        details.appendChild(panel);
+        return details;
+      };
+
       rightFrag.appendChild(
         el(
           'section',
@@ -650,7 +1077,11 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
           el(
             'div',
             { class: 'watch-source-heading' },
-            el('div', { class: 'watch-source-title' }, el('h3', { text: sourceTitle })),
+            el('div', { class: 'watch-source-title' },
+              el('h3', { text: sourceTitle }),
+              ev.overridePersonName ? el('span', { class: 'status-badge tone-blue', text: `当事人：${ev.overridePersonName}` }) : null,
+              ev.pinMode === 'pinned' ? el('span', { class: 'status-badge tone-neutral', text: '已固定' }) : null,
+            ),
             el(
               'div',
               { class: 'watch-source-meta' },
@@ -659,6 +1090,7 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
                 { class: 'watch-source-primary' },
                 el('time', { class: 'tabular-nums', datetime: ev.occurredAt, text: formatLocalTime(ev.occurredAt) }),
               ),
+              buildSourceCurationMenu(),
               draftSourceKey === sourceKey ? makeDraftButton() : null,
             ),
           ),

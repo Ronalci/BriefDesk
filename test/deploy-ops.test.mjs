@@ -143,7 +143,7 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     assert.equal(preview.ok, true);
     assert.equal(preview.dryRun, true);
     assert.equal(preview.backupPath, null);
-    assert.equal(preview.status.schemaVersion, 6);
+    assert.equal(preview.status.schemaVersion, 8);
     assert.equal(preview.status.currentVersion, 0);
     assert.equal(preview.status.targetVersion, MIGRATIONS.at(-1).version);
     assert.equal(preview.status.pending.length, 1);
@@ -242,7 +242,7 @@ test('migrations.mjs: dry-run, mandatory pre-upgrade encrypted backup, migration
     try {
       const rolledStatus = getMigrationStatus(rolledBackDb);
       assert.equal(rolledStatus.currentVersion, 0);
-      assert.equal(rolledStatus.schemaVersion, 6);
+      assert.equal(rolledStatus.schemaVersion, 8);
       assert.equal(
         rolledBackDb.prepare('SELECT COUNT(*) AS c FROM connection').get().c,
         1,
@@ -259,7 +259,7 @@ test('startup recognizes existing module schemas and rejects databases from a ne
     const store = createStore({ dbPath, vaultDir: join(dir, 'vault') });
     const before = getMigrationStatus(store.db);
     assert.equal(before.pending.length, 1);
-    assert.deepEqual(before.adoptions.map(({ version }) => version), [2, 3, 4, 5, 6]);
+    assert.deepEqual(before.adoptions.map(({ version }) => version), [2, 3, 4, 5, 6, 7, 8]);
     store.close();
 
     const adopted = await runMigrations({
@@ -316,7 +316,7 @@ test('existing v3 installations adopt brief and core query indexes through recor
       const before = getMigrationStatus(db);
       assert.equal(before.currentVersion, 3);
       assert.deepEqual(before.pending.map(({ version }) => version), [4, 5]);
-      assert.deepEqual(before.adoptions.map(({ version }) => version), [6]);
+      assert.deepEqual(before.adoptions.map(({ version }) => version), [6, 7, 8]);
     } finally {
       db.close();
     }
@@ -328,9 +328,9 @@ test('existing v3 installations adopt brief and core query indexes through recor
       backupDir,
       recoveryKey: 'Brief-Index-Migration-Recovery-Key-2026!',
     });
-    assert.equal(migrated.status.currentVersion, 6);
-    assert.equal(migrated.status.schemaVersion, 6);
-    assert.deepEqual(migrated.appliedMigrations.map(({ version }) => version), [4, 5, 6]);
+    assert.equal(migrated.status.currentVersion, 8);
+    assert.equal(migrated.status.schemaVersion, 8);
+    assert.deepEqual(migrated.appliedMigrations.map(({ version }) => version), [4, 5, 6, 7, 8]);
     assert.ok(migrated.backupPath && existsSync(migrated.backupPath));
     const store = createStore({ dbPath, vaultDir, keyFilePath });
     try {
@@ -381,7 +381,7 @@ test('existing v4 installations adopt core query indexes through the recorded v5
       assert.equal(before.currentVersion, 4);
       assert.equal(before.schemaVersion, 4);
       assert.deepEqual(before.pending.map(({ version }) => version), [5]);
-      assert.deepEqual(before.adoptions.map(({ version }) => version), [6]);
+      assert.deepEqual(before.adoptions.map(({ version }) => version), [6, 7, 8]);
     } finally {
       db.close();
     }
@@ -393,9 +393,9 @@ test('existing v4 installations adopt core query indexes through the recorded v5
       backupDir,
       recoveryKey: 'Core-Query-Index-Migration-Recovery-Key-2026!',
     });
-    assert.equal(migrated.status.currentVersion, 6);
-    assert.equal(migrated.status.schemaVersion, 6);
-    assert.deepEqual(migrated.appliedMigrations.map(({ version }) => version), [5, 6]);
+    assert.equal(migrated.status.currentVersion, 8);
+    assert.equal(migrated.status.schemaVersion, 8);
+    assert.deepEqual(migrated.appliedMigrations.map(({ version }) => version), [5, 6, 7, 8]);
     assert.ok(migrated.backupPath && existsSync(migrated.backupPath));
 
     const store = createStore({ dbPath, vaultDir, keyFilePath });

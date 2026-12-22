@@ -54,10 +54,17 @@ export async function processNextJob({
       await onAfterClaim(job);
     }
     const payload = job.payload || {};
-    let personId = payload.personId ? store.resolvePersonId(payload.personId) : null;
+    const inferredPublishKey = payload.publishKey || null;
+    const existingWiForJob = inferredPublishKey
+      ? store.db.prepare('SELECT id, person_id, person_locked, project_id, project_locked FROM work_item WHERE publish_key = ?').get(inferredPublishKey)
+      : null;
+    let personId = existingWiForJob?.person_locked && existingWiForJob.person_id
+      ? store.resolvePersonId(existingWiForJob.person_id)
+      : (payload.personId ? store.resolvePersonId(payload.personId) : null);
     let sources = await store.loadSourceVersionsForPersonOrIds({
       personId,
       sourceVersionIds: payload.sourceVersionIds || [],
+      workItemId: existingWiForJob?.id || null,
     });
 
     // If personId was not explicitly passed, infer from first source's confirmed person and load all their cross-channel sources
@@ -67,7 +74,13 @@ export async function processNextJob({
       ).get(sources[0].senderIdentityId);
       if (link) {
         personId = store.resolvePersonId(link.person_id);
-        const allPersonSources = await store.loadSourceVersionsForPersonOrIds({ personId });
+        const existingForPersonProject = store.db.prepare(
+          `SELECT id, person_id, person_locked FROM work_item WHERE publish_key = ?`,
+        ).get(payload.publishKey || `wi:${personId}:${payload.projectId || sources[0].projectId || 'general'}`);
+        const allPersonSources = await store.loadSourceVersionsForPersonOrIds({
+          personId,
+          workItemId: existingForPersonProject?.id || existingWiForJob?.id || null,
+        });
         if (allPersonSources.length > sources.length) {
           sources = allPersonSources;
         }
@@ -75,7 +88,9 @@ export async function processNextJob({
     }
 
     const person = personId ? store.getPerson(personId) : null;
-    const projectId = payload.projectId || sources.find((s) => s.projectId)?.projectId || null;
+    const projectId = existingWiForJob?.project_locked
+      ? (existingWiForJob.project_id || null)
+      : (payload.projectId || sources.find((s) => s.projectId)?.projectId || null);
     const projectRow = projectId
       ? store.db.prepare('SELECT id, name FROM project WHERE id = ?').get(projectId)
       : null;
@@ -126,6 +141,7 @@ export async function processNextJob({
       context: {
         date: new Date(nowMs).toISOString().slice(0, 10),
         person: person?.display_name || sources[0]?.sender || '未知联系人',
+        personTier: person?.tier || 'B',
         project: projectRow?.name || '未分类项目',
         goal: payload.goal || `跟进 ${person?.display_name || '联系人'} 相关事项`,
         allowedSourceIds,

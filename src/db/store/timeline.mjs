@@ -1,8 +1,14 @@
 import {
+  higherTier,
+  resolveEffectiveTier,
+  TIER_SCORE,
+} from '../../shared/contact-tiers.mjs';
+import {
   hydrateBriefRow,
   resolveActivePersonCompanies,
   resolvePersonCompany as resolvePersonCompanyInDb,
 } from '../brief-query.mjs';
+import { buildRelationGraphSafe } from './relations.mjs';
 import { readEvidenceFile } from '../vault.mjs';
 import {
   conversationNameFromEvidence,
@@ -52,31 +58,73 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
     const resolvedId = basePerson.id;
     const identIds = basePerson.identities.map((i) => i.id);
 
-    const sourceRows = identIds.length
-      ? db.prepare(
-          `SELECT sv.*, c.display_name AS connection_name, c.scope_json AS connection_scope_json,
-                  c.status AS connection_status,
-                  pr.name AS project_name, pr.organization_id AS project_org_id,
-                  smc.has_unparsed_attachments, smc.attachments_json
-           FROM source_version sv
-           JOIN connection c ON c.id = sv.connection_id
-           LEFT JOIN project pr ON pr.id = sv.project_id
-           LEFT JOIN source_mail_clue smc ON smc.source_version_id = sv.id
-           WHERE sv.sender_identity_id IN (${identIds.map(() => '?').join(',')})
-             AND sv.retracted = 0`,
-        ).all(...identIds)
-      : [];
+    const hasPinTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'work_item_source_pin'").get(),
+    );
+    const hasPartTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'work_item_participant'").get(),
+    );
+    const hasRelTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'person_relation'").get(),
+    );
+
+    const sourceRowMap = new Map();
+    if (identIds.length) {
+      const ownRows = db.prepare(
+        `SELECT sv.*, c.display_name AS connection_name, c.scope_json AS connection_scope_json,
+                c.status AS connection_status,
+                pr.name AS project_name, pr.organization_id AS project_org_id,
+                smc.has_unparsed_attachments, smc.attachments_json,
+                0 AS _via_override
+         FROM source_version sv
+         JOIN connection c ON c.id = sv.connection_id
+         LEFT JOIN project pr ON pr.id = sv.project_id
+         LEFT JOIN source_mail_clue smc ON smc.source_version_id = sv.id
+         WHERE sv.sender_identity_id IN (${identIds.map(() => '?').join(',')})
+           AND sv.retracted = 0`,
+      ).all(...identIds);
+      for (const row of ownRows) sourceRowMap.set(row.id, row);
+    }
+    if (hasPinTable) {
+      const overrideRows = db.prepare(
+        `SELECT sv.*, c.display_name AS connection_name, c.scope_json AS connection_scope_json,
+                c.status AS connection_status,
+                pr.name AS project_name, pr.organization_id AS project_org_id,
+                smc.has_unparsed_attachments, smc.attachments_json,
+                1 AS _via_override
+         FROM work_item_source_pin wisp
+         JOIN source_version sv ON sv.id = wisp.source_version_id
+         JOIN connection c ON c.id = sv.connection_id
+         LEFT JOIN project pr ON pr.id = sv.project_id
+         LEFT JOIN source_mail_clue smc ON smc.source_version_id = sv.id
+         WHERE wisp.override_person_id = ?
+           AND sv.retracted = 0`,
+      ).all(resolvedId);
+      for (const row of overrideRows) {
+        if (!sourceRowMap.has(row.id)) sourceRowMap.set(row.id, row);
+      }
+    }
+    const sourceRows = [...sourceRowMap.values()];
+    const allSourceIds = sourceRows.map((row) => row.id);
+
+    const pinBySvId = new Map();
+    if (hasPinTable && allSourceIds.length > 0) {
+      const pinRows = db.prepare(
+        `SELECT source_version_id, work_item_id, pin_mode, override_person_id, reason
+         FROM work_item_source_pin
+         WHERE source_version_id IN (${allSourceIds.map(() => '?').join(',')})`,
+      ).all(...allSourceIds);
+      for (const pr of pinRows) pinBySvId.set(pr.source_version_id, pr);
+    }
 
     const workItemLinksBySv = new Map();
-    if (identIds.length > 0) {
+    if (allSourceIds.length > 0) {
       const evLinks = db.prepare(
         `SELECT DISTINCT e.source_version_id, wi.id, wi.title, wi.status, wi.updated_at
          FROM evidence e
          JOIN work_item wi ON wi.id = e.work_item_id
-         JOIN source_version sv ON sv.id = e.source_version_id
-         WHERE sv.sender_identity_id IN (${identIds.map(() => '?').join(',')})
-           AND sv.retracted = 0`,
-      ).all(...identIds);
+         WHERE e.source_version_id IN (${allSourceIds.map(() => '?').join(',')})`,
+      ).all(...allSourceIds);
       for (const link of evLinks) {
         if (!workItemLinksBySv.has(link.source_version_id)) {
           workItemLinksBySv.set(link.source_version_id, []);
@@ -168,6 +216,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       }
 
       const hasUnparsedAttachments = Boolean(row.has_unparsed_attachments);
+      const pinInfo = pinBySvId.get(row.id) || null;
       const entry = {
         id: row.id,
         sourceVersionId: row.id,
@@ -192,6 +241,10 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         summary,
         hasUnparsedAttachments,
         attachmentNotice: hasUnparsedAttachments ? '包含未解析附件，请在原渠道查看完整附件。' : null,
+        pinMode: pinInfo?.pin_mode || null,
+        pinnedWorkItemId: pinInfo?.work_item_id || null,
+        overridePersonId: pinInfo?.override_person_id || null,
+        isOverriddenToPerson: Boolean(row._via_override),
         relatedWorkItems: workItemLinksBySv.get(row.id) || [],
       };
       if (availability === 'available') {
@@ -261,13 +314,25 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
     }
 
     const employmentCompanyObj = resolvePersonCompany(resolvedId);
-    const workItemRows = db.prepare(
-      `SELECT wi.*, pr.name AS project_name, pr.organization_id AS project_org_id
-       FROM work_item wi
-       LEFT JOIN project pr ON pr.id = wi.project_id
-       WHERE wi.person_id = ?
-       ORDER BY wi.updated_at DESC, wi.id ASC`,
-    ).all(resolvedId);
+    const workItemRows = hasPartTable
+      ? db.prepare(
+          `SELECT wi.*, pr.name AS project_name, pr.organization_id AS project_org_id,
+                  CASE WHEN wi.person_id = ? THEN 'primary' ELSE wip.role END AS participant_role
+           FROM work_item wi
+           LEFT JOIN project pr ON pr.id = wi.project_id
+           LEFT JOIN work_item_participant wip
+             ON wip.work_item_id = wi.id AND wip.person_id = ? AND wip.is_removed = 0
+           WHERE wi.person_id = ? OR wip.person_id = ?
+           ORDER BY wi.updated_at DESC, wi.id ASC`,
+        ).all(resolvedId, resolvedId, resolvedId, resolvedId)
+      : db.prepare(
+          `SELECT wi.*, pr.name AS project_name, pr.organization_id AS project_org_id,
+                  'primary' AS participant_role
+           FROM work_item wi
+           LEFT JOIN project pr ON pr.id = wi.project_id
+           WHERE wi.person_id = ?
+           ORDER BY wi.updated_at DESC, wi.id ASC`,
+        ).all(resolvedId);
     const orgCompanyCache = new Map();
     const workItems = workItemRows.map((row) => {
       let wiCompany = employmentCompanyObj;
@@ -277,11 +342,15 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         }
         wiCompany = orgCompanyCache.get(row.project_org_id);
       }
-      return hydrateBriefRow(db, {
-        ...row,
-        company_id: wiCompany?.id || null,
-        company_name: wiCompany?.name || null,
-      });
+      const { participant_role, ...cleanRow } = row;
+      return {
+        ...hydrateBriefRow(db, {
+          ...cleanRow,
+          company_id: wiCompany?.id || null,
+          company_name: wiCompany?.name || null,
+        }),
+        participantRole: participant_role || 'primary',
+      };
     });
 
     const projectMap = new Map();
@@ -291,6 +360,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
           id: row.project_id,
           name: row.project_name,
           organizationId: row.project_org_id || null,
+          source: 'derived',
         });
       }
     }
@@ -300,7 +370,32 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
           id: wi.project_id,
           name: wi.project_name,
           organizationId: wi.project_org_id || null,
+          source: 'derived',
         });
+      }
+    }
+    const hasPersonProjectTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'person_project'").get(),
+    );
+    if (hasPersonProjectTable) {
+      const ppRows = db.prepare(
+        `SELECT pp.project_id, pp.status, pp.role, pr.name AS project_name, pr.organization_id AS project_org_id
+         FROM person_project pp
+         JOIN project pr ON pr.id = pp.project_id
+         WHERE pp.person_id = ?`,
+      ).all(resolvedId);
+      for (const pp of ppRows) {
+        if (pp.status === 'excluded') {
+          projectMap.delete(pp.project_id);
+        } else if (pp.status === 'manual') {
+          projectMap.set(pp.project_id, {
+            id: pp.project_id,
+            name: pp.project_name,
+            organizationId: pp.project_org_id || null,
+            source: 'manual',
+            role: pp.role || '',
+          });
+        }
       }
     }
     const projects = [...projectMap.values()];
@@ -329,8 +424,19 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
            AND p.merged_into IS NULL
            AND p.id != ?`,
       ).all(JSON.stringify(projectIds), resolvedId);
+      const manualPeers = hasPersonProjectTable
+        ? db.prepare(
+            `SELECT DISTINCT p.id, p.display_name, p.priority, pp.project_id
+             FROM person_project pp
+             JOIN person p ON p.id = pp.person_id
+             WHERE pp.project_id IN (SELECT value FROM json_each(?))
+               AND pp.status = 'manual'
+               AND p.merged_into IS NULL
+               AND p.id != ?`,
+          ).all(JSON.stringify(projectIds), resolvedId)
+        : [];
 
-      for (const peer of [...svPeers, ...wiPeers]) {
+      for (const peer of [...svPeers, ...wiPeers, ...manualPeers]) {
         if (!relatedMap.has(peer.id)) {
           relatedMap.set(peer.id, {
             id: peer.id,
@@ -394,12 +500,26 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
 
     const relatedPeople = [...relatedMap.values()];
     const employmentCompany = employmentCompanyObj?.name || null;
-    const affiliations = db.prepare(
-      `SELECT o.name AS company, a.title, a.valid_from AS since, a.valid_to AS until,
-              CASE WHEN a.valid_to IS NULL THEN 1 ELSE 0 END AS current
-       FROM affiliation a JOIN organization o ON o.id = a.organization_id
-       WHERE a.person_id = ? ORDER BY current DESC, a.valid_from DESC, o.name`,
-    ).all(resolvedId);
+    const hasAffExtended = db.prepare(`PRAGMA table_info(affiliation)`).all().some((col) => col.name === 'department');
+    const affiliations = hasAffExtended
+      ? db.prepare(
+          `SELECT a.id, a.organization_id AS organizationId, o.name AS company, a.title,
+                  a.department, a.valid_from AS since, a.valid_to AS until,
+                  a.is_primary AS isPrimary, a.source,
+                  CASE WHEN a.valid_to IS NULL THEN 1 ELSE 0 END AS current
+           FROM affiliation a JOIN organization o ON o.id = a.organization_id
+           WHERE a.person_id = ? ORDER BY current DESC, a.is_primary DESC, a.valid_from DESC, o.name`,
+        ).all(resolvedId).map((row) => ({ ...row, isPrimary: Boolean(row.isPrimary), current: Boolean(row.current) }))
+      : db.prepare(
+          `SELECT a.id, a.organization_id AS organizationId, o.name AS company, a.title,
+                  a.valid_from AS since, a.valid_to AS until,
+                  CASE WHEN a.valid_to IS NULL THEN 1 ELSE 0 END AS current
+           FROM affiliation a JOIN organization o ON o.id = a.organization_id
+           WHERE a.person_id = ? ORDER BY current DESC, a.valid_from DESC, o.name`,
+        ).all(resolvedId);
+
+    // Structured LinkedIn-style relationship card (org chain, intro chain, colleagues & alumni)
+    const relationGraph = buildRelationGraphSafe(db, resolvedId, company, hasRelTable, affiliations);
 
     return {
       person: {
@@ -408,6 +528,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         companyId: company?.id || null,
         employmentCompany,
         affiliations,
+        relationGraph,
         timeline,
         projects,
         workItems,
@@ -418,13 +539,26 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       projects,
       workItems,
       relatedPeople,
+      relationGraph,
       sourceNotices,
     };
   }
 
   async function getWorkItemWithEvidence(workItemId) {
+    const hasPersonTier = db.prepare(`PRAGMA table_info(person)`).all().some((c) => c.name === 'tier');
+    const hasPinTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'work_item_source_pin'").get(),
+    );
+    const hasPartTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'work_item_participant'").get(),
+    );
+    const tierCols = hasPersonTier
+      ? 'p.tier AS person_tier, p.tier_source AS person_tier_source, p.priority AS person_priority,'
+      : "'B' AS person_tier, 'system' AS person_tier_source, p.priority AS person_priority,";
+
     const item = db.prepare(
-      `SELECT wi.*, p.display_name AS person_name, pr.name AS project_name, pr.organization_id AS project_org_id
+      `SELECT wi.*, p.display_name AS person_name, ${tierCols}
+              pr.name AS project_name, pr.organization_id AS project_org_id
        FROM work_item wi
        LEFT JOIN person p ON p.id = wi.person_id
        LEFT JOIN project pr ON pr.id = wi.project_id
@@ -436,13 +570,28 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       `SELECT e.id, e.quote, e.anchor_json,
               sv.id AS source_version_id, sv.connection_id, sv.channel, sv.native_id, sv.version,
               sv.content_hash, sv.file_path, sv.occurred_at, sv.retracted, sv.allowed_scope,
+              sv.sender_identity_id, sv.project_id AS sv_project_id, pr_sv.name AS sv_project_name,
               c.display_name AS connection_name, c.scope_json AS connection_scope_json,
               c.status AS connection_status
        FROM evidence e
        JOIN source_version sv ON sv.id = e.source_version_id
        JOIN connection c ON c.id = sv.connection_id
+       LEFT JOIN project pr_sv ON pr_sv.id = sv.project_id
        WHERE e.work_item_id = ?`,
     ).all(workItemId);
+
+    const pinMap = new Map();
+    if (hasPinTable && evidenceRows.length > 0) {
+      const svIds = [...new Set(evidenceRows.map((r) => r.source_version_id))];
+      const pinRows = db.prepare(
+        `SELECT wisp.source_version_id, wisp.work_item_id, wisp.pin_mode, wisp.override_person_id,
+                wisp.reason, op.display_name AS override_person_name
+         FROM work_item_source_pin wisp
+         LEFT JOIN person op ON op.id = wisp.override_person_id
+         WHERE wisp.source_version_id IN (${svIds.map(() => '?').join(',')})`,
+      ).all(...svIds);
+      for (const pr of pinRows) pinMap.set(pr.source_version_id, pr);
+    }
 
     const hydratedEvidence = await mapWithConcurrency(
       evidenceRows,
@@ -450,6 +599,15 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       async (row) => {
         const sourceLabel = connectionLabel(row);
         const isUnauthorized = isSourceUnauthorized(row);
+        const pin = pinMap.get(row.source_version_id) || null;
+        const pinMeta = {
+          projectId: row.sv_project_id || null,
+          projectName: row.sv_project_name || null,
+          pinMode: pin?.pin_mode || null,
+          pinnedWorkItemId: pin?.work_item_id || null,
+          overridePersonId: pin?.override_person_id || null,
+          overridePersonName: pin?.override_person_name || null,
+        };
         if (isUnauthorized) {
           return {
             id: row.id,
@@ -469,6 +627,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
             originalText: null,
             sender: null,
             metadata: {},
+            ...pinMeta,
           };
         }
 
@@ -497,6 +656,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
             originalText: original.text,
             sender: original.sender,
             metadata: original.metadata || {},
+            ...pinMeta,
           };
         } catch {
           return {
@@ -517,6 +677,7 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
             originalText: null,
             sender: null,
             metadata: {},
+            ...pinMeta,
           };
         }
       },
@@ -526,11 +687,56 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       `SELECT * FROM decision WHERE work_item_id = ? ORDER BY created_at DESC`,
     ).all(workItemId);
 
+    const participants = hasPartTable
+      ? db.prepare(
+          `SELECT wip.person_id, wip.role, wip.origin,
+                  p.display_name, ${hasPersonTier ? 'p.tier, p.tier_source,' : "'B' AS tier, 'system' AS tier_source,"}
+                  p.priority
+           FROM work_item_participant wip
+           JOIN person p ON p.id = wip.person_id
+           WHERE wip.work_item_id = ? AND wip.is_removed = 0 AND p.merged_into IS NULL
+           ORDER BY CASE wip.role
+             WHEN 'primary' THEN 0
+             WHEN 'decision_maker' THEN 1
+             WHEN 'verifier' THEN 2
+             WHEN 'assistant' THEN 3
+             ELSE 4
+           END, p.display_name ASC`,
+        ).all(workItemId).map((row) => ({
+          personId: row.person_id,
+          displayName: row.display_name,
+          tier: resolveEffectiveTier(row),
+          role: row.role,
+          origin: row.origin,
+        }))
+      : [];
+
     const draftInfo = getWorkItemDraft(workItemId);
     const company = resolvePersonCompany(item.person_id, item.project_org_id);
+    const primaryTier = item.person_id ? resolveEffectiveTier({
+      tier: item.person_tier,
+      tier_source: item.person_tier_source,
+      priority: item.person_priority,
+    }) : null;
+    let effectiveTier = primaryTier;
+    for (const part of participants) {
+      if (part?.tier) effectiveTier = effectiveTier ? higherTier(effectiveTier, part.tier) : part.tier;
+    }
+    const {
+      person_tier,
+      person_tier_source,
+      person_priority,
+      ...cleanItem
+    } = item;
 
     return {
-      ...item,
+      ...cleanItem,
+      person_tier: primaryTier,
+      effectiveTier,
+      personLocked: Boolean(item.person_locked),
+      projectLocked: Boolean(item.project_locked),
+      manualPriority: item.manual_priority || null,
+      participants,
       companyName: company?.name || null,
       candidate: JSON.parse(item.candidate_json),
       review: item.review_json ? JSON.parse(item.review_json) : null,
@@ -538,14 +744,19 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
       decisions,
       draft: draftInfo?.draft || null,
       currentSourceVersionsKey: draftInfo?.currentSourceVersionsKey || '',
+      priorityScoreHint: effectiveTier ? (TIER_SCORE[effectiveTier] ?? 10) : 5,
     };
   }
 
-  async function loadSourceVersionsForPersonOrIds({ personId = null, sourceVersionIds = [] }) {
+  async function loadSourceVersionsForPersonOrIds({ personId = null, sourceVersionIds = [], workItemId = null }) {
+    const hasPinTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'work_item_source_pin'").get(),
+    );
     let rows = [];
     if (personId) {
       const resolved = resolvePersonId(personId);
-      rows = db.prepare(
+      const map = new Map();
+      const ownRows = db.prepare(
         `SELECT sv.*, i.display_name AS sender_name, i.native_id AS sender_native_id
          FROM source_version sv
          JOIN identity_link il ON il.identity_id = sv.sender_identity_id AND il.status IN ('auto', 'confirmed')
@@ -553,6 +764,36 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
          WHERE il.person_id = ? AND sv.retracted = 0
          ORDER BY sv.occurred_at ASC`,
       ).all(resolved);
+      for (const r of ownRows) map.set(r.id, r);
+      if (hasPinTable) {
+        const overrideRows = db.prepare(
+          `SELECT sv.*, i.display_name AS sender_name, i.native_id AS sender_native_id
+           FROM work_item_source_pin wisp
+           JOIN source_version sv ON sv.id = wisp.source_version_id
+           LEFT JOIN identity i ON i.id = sv.sender_identity_id
+           WHERE wisp.override_person_id = ? AND sv.retracted = 0
+           ORDER BY sv.occurred_at ASC`,
+        ).all(resolved);
+        for (const r of overrideRows) map.set(r.id, r);
+        if (workItemId) {
+          const pinnedRows = db.prepare(
+            `SELECT sv.*, i.display_name AS sender_name, i.native_id AS sender_native_id
+             FROM work_item_source_pin wisp
+             JOIN source_version sv ON sv.id = wisp.source_version_id
+             LEFT JOIN identity i ON i.id = sv.sender_identity_id
+             WHERE wisp.work_item_id = ? AND wisp.pin_mode = 'pinned' AND sv.retracted = 0
+             ORDER BY sv.occurred_at ASC`,
+          ).all(workItemId);
+          for (const r of pinnedRows) map.set(r.id, r);
+        }
+        const pinRows = db.prepare(`SELECT source_version_id, work_item_id, pin_mode FROM work_item_source_pin`).all();
+        for (const pr of pinRows) {
+          if (pr.pin_mode === 'excluded' || (pr.pin_mode === 'pinned' && pr.work_item_id !== workItemId)) {
+            map.delete(pr.source_version_id);
+          }
+        }
+      }
+      rows = [...map.values()].sort((a, b) => String(a.occurred_at || '').localeCompare(String(b.occurred_at || '')));
     } else if (sourceVersionIds.length) {
       rows = db.prepare(
         `SELECT sv.*, i.display_name AS sender_name, i.native_id AS sender_native_id
@@ -561,6 +802,20 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
          WHERE sv.id IN (${sourceVersionIds.map(() => '?').join(',')}) AND sv.retracted = 0
          ORDER BY sv.occurred_at ASC`,
       ).all(...sourceVersionIds);
+      if (hasPinTable) {
+        const pinRows = db.prepare(
+          `SELECT source_version_id, work_item_id, pin_mode FROM work_item_source_pin
+           WHERE source_version_id IN (${sourceVersionIds.map(() => '?').join(',')})`,
+        ).all(...sourceVersionIds);
+        const blocked = new Set(
+          pinRows
+            .filter((pr) => pr.pin_mode === 'excluded' || (workItemId && pr.pin_mode === 'pinned' && pr.work_item_id !== workItemId))
+            .map((pr) => pr.source_version_id),
+        );
+        if (blocked.size > 0) {
+          rows = rows.filter((r) => !blocked.has(r.id));
+        }
+      }
     }
 
     return mapWithConcurrency(rows, EVIDENCE_READ_CONCURRENCY, async (row) => {

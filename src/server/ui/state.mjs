@@ -26,6 +26,39 @@ export const COVERAGE_META = {
   pending: { label: '待首次同步', tone: 'tone-neutral' },
 };
 
+export const CONTACT_TIER_LIST = ['S', 'A', 'B', 'C'];
+
+export const CONTACT_TIER_META = {
+  S: { label: 'S', title: 'S 级', tone: 'tier-s' },
+  A: { label: 'A', title: 'A 级', tone: 'tier-a' },
+  B: { label: 'B', title: 'B 级', tone: 'tier-b' },
+  C: { label: 'C', title: 'C 级', tone: 'tier-c' },
+};
+
+export const PARTICIPANT_ROLE_LABELS = {
+  primary: '主联系人',
+  decision_maker: '决策人',
+  verifier: '核实对象',
+  assistant: '助理 / 代发',
+  collaborator: '协作人',
+};
+
+export const BALL_IN_COURT_LABELS = {
+  awaiting_me: { label: '待我回复', tone: 'tone-priority' },
+  awaiting_them_stale: { label: '待对方反馈 ≥3天', tone: 'tone-gold' },
+  awaiting_them: { label: '待对方反馈', tone: 'tone-neutral' },
+};
+
+export const RELATION_ACTION_OPTIONS = [
+  { key: 'reports_to:outgoing', relationType: 'reports_to', direction: 'outgoing', label: '向对方汇报（对方是上级）' },
+  { key: 'reports_to:incoming', relationType: 'reports_to', direction: 'incoming', label: '对方是下属（向其汇报）' },
+  { key: 'assistant_of:incoming', relationType: 'assistant_of', direction: 'incoming', label: '对方是助理 / 代发人' },
+  { key: 'assistant_of:outgoing', relationType: 'assistant_of', direction: 'outgoing', label: '协助对方（担任助理）' },
+  { key: 'introduced_by:outgoing', relationType: 'introduced_by', direction: 'outgoing', label: '由对方引荐认识' },
+  { key: 'introduced_by:incoming', relationType: 'introduced_by', direction: 'incoming', label: '引荐认识了对方' },
+  { key: 'partner_with:outgoing', relationType: 'partner_with', direction: 'outgoing', label: '合作伙伴' },
+];
+
 export const DECISION_ACTIONS = [
   { action: 'proceed', label: '继续推进' },
   { action: 'verify', label: '先核实' },
@@ -93,6 +126,8 @@ export const state = {
   brief: {
     groupBy: 'person',
     status: 'pending',
+    sort: 'priority', // priority | recent
+    tierFilter: '', // '' | S | A | B | C
     q: '',
     loading: false,
     error: null,
@@ -104,11 +139,25 @@ export const state = {
   relationships: {
     loaded: false,
     people: [],
+    viewMode: 'directory', // directory (list) | split (detail)
+    openedFromDirectory: false,
+    activeTab: 'activity', // activity | network | profile
+    searchQuery: '',
+    tierFilter: '', // '' | S | A | B | C
+    sort: 'priority', // priority | recent
     selectedPersonId: null,
+    selectedProjectId: '',
+    selectedProjectPersonId: null,
     recordPersonId: null,
     selectedDetail: null,
     mobileDetailOpen: false,
     loading: false,
+  },
+
+  catalog: {
+    loaded: false,
+    projects: [],
+    organizations: [],
   },
 
   evidence: {
@@ -116,6 +165,7 @@ export const state = {
     item: null,
     activeCitationIdx: 0,
     activePane: 'summary', // summary | sources
+    curationOpen: false,
     decisionNotes: new Map(),
     loading: false,
     draftOpen: false,

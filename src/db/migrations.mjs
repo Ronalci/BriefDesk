@@ -5,7 +5,17 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createEncryptedBackup } from './backup.mjs';
-import { ensureCoreSchema, initSchema, SCHEMA_VERSION } from './schema.mjs';
+import {
+  CONTACT_MGMT_COLUMNS,
+  CONTACT_MGMT_TABLES,
+  ensureContactManagementSchema,
+  ensureCoreSchema,
+  ensureProjectCurationSchema,
+  initSchema,
+  PROJECT_CURATION_COLUMNS,
+  PROJECT_CURATION_TABLES,
+  SCHEMA_VERSION,
+} from './schema.mjs';
 import { ensureBriefIndexes } from './brief-query.mjs';
 import {
   CORE_QUERY_INDEX_NAMES,
@@ -84,9 +94,23 @@ function createQueryIndexes(db) {
   db.prepare("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'").run();
 }
 
+function hasColumn(db, table, column) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column);
+}
+
 function createExtendedQueryIndexes(db) {
   ensureExtendedQueryIndexes(db);
   db.prepare("UPDATE schema_meta SET value = '6' WHERE key = 'schema_version'").run();
+}
+
+function createContactManagementSchema(db) {
+  ensureContactManagementSchema(db);
+  db.prepare("UPDATE schema_meta SET value = '7' WHERE key = 'schema_version'").run();
+}
+
+function createProjectCurationSchema(db) {
+  ensureProjectCurationSchema(db);
+  db.prepare("UPDATE schema_meta SET value = '8' WHERE key = 'schema_version'").run();
 }
 
 // Keep historical migration names stable: existing installations use them to
@@ -147,6 +171,28 @@ export const MIGRATIONS = Object.freeze([
     rollback: '可删除本迁移新增的扩展查询索引；升级前加密备份仍可用于完整恢复。',
     up: createExtendedQueryIndexes,
     present: (db) => EXTENDED_QUERY_INDEX_NAMES.every((index) => hasIndex(db, index)),
+  }),
+  Object.freeze({
+    version: 7,
+    name: 'contact-tiers-relations-curation',
+    irreversible: true,
+    rollback: RESTORE_ROLLBACK,
+    up: createContactManagementSchema,
+    present: (db) => (
+      CONTACT_MGMT_TABLES.every((table) => hasTable(db, table)) &&
+      CONTACT_MGMT_COLUMNS.every(([table, column]) => hasColumn(db, table, column))
+    ),
+  }),
+  Object.freeze({
+    version: 8,
+    name: 'project-curation-and-locks',
+    irreversible: true,
+    rollback: RESTORE_ROLLBACK,
+    up: createProjectCurationSchema,
+    present: (db) => (
+      PROJECT_CURATION_TABLES.every((table) => hasTable(db, table)) &&
+      PROJECT_CURATION_COLUMNS.every(([table, column]) => hasColumn(db, table, column))
+    ),
   }),
 ]);
 

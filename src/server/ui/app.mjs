@@ -21,6 +21,7 @@ import {
   renderContactRecord,
   renderEmptyPersonDetail,
   renderPersonDetail as renderPersonDetailModule,
+  sortContactsList,
 } from './relationships.mjs';
 import {
   renderAuditTrailView,
@@ -47,9 +48,11 @@ import {
   updateMailFormFields,
 } from './sources.mjs';
 import {
+  BALL_IN_COURT_LABELS,
   BRIEF_DELIVERY_LABELS,
   BRIEF_DELIVERY_REASONS,
   CHANNEL_LABELS,
+  CONTACT_TIER_META,
   COVERAGE_META,
   DECISION_ACTIONS,
   DEVICE_STORAGE_KEY,
@@ -401,28 +404,28 @@ function updateNavigationChrome() {
     topbarIcon.className = 'topbar-icon assistant-icon';
     clearNode(topbarIcon);
     topbarIcon.appendChild(svgIcon('i-brief-assistant', 18, 18));
-    topbarTitle.textContent = '我的简报';
+    topbarTitle.textContent = '简报';
   } else if (screen === 'relationships') {
     backBtn.hidden = true;
     topbarIcon.className = 'topbar-icon contact-icon';
     clearNode(topbarIcon);
     topbarIcon.appendChild(svgIcon('i-contact-followup', 18, 18));
-    topbarTitle.textContent = '客户跟进';
+    topbarTitle.textContent = '联系人';
   } else if (screen === 'contact-record') {
     backBtn.hidden = false;
-    $('evidence-back-label').textContent = '客户跟进';
-    backBtn.setAttribute('aria-label', '返回客户跟进');
+    $('evidence-back-label').textContent = '联系人';
+    backBtn.setAttribute('aria-label', '返回联系人');
     topbarIcon.className = 'topbar-icon contact-icon';
     clearNode(topbarIcon);
     topbarIcon.appendChild(svgIcon('i-contact-followup', 18, 18));
     topbarTitle.textContent = '联系人资料';
   } else if (screen === 'governance') {
     backBtn.hidden = false;
-    const returnLabel = state.governance.returnTo === 'relationships' ? '客户跟进' : '我的简报';
+    const returnLabel = state.governance.returnTo === 'relationships' ? '联系人' : '简报';
     $('evidence-back-label').textContent = returnLabel;
     backBtn.setAttribute(
       'aria-label',
-      state.governance.returnTo === 'relationships' ? '返回客户跟进' : '返回我的简报',
+      state.governance.returnTo === 'relationships' ? '返回联系人' : '返回简报',
     );
     topbarIcon.className = 'topbar-icon evidence-icon';
     clearNode(topbarIcon);
@@ -452,11 +455,11 @@ function updateNavigationChrome() {
               : '来源与同步';
   } else {
     backBtn.hidden = false;
-    const returnLabel = state.evidenceReturnTo === 'relationships' ? '客户跟进' : '我的简报';
+    const returnLabel = state.evidenceReturnTo === 'relationships' ? '联系人' : '简报';
     $('evidence-back-label').textContent = returnLabel;
     backBtn.setAttribute(
       'aria-label',
-      state.evidenceReturnTo === 'relationships' ? '返回客户跟进' : '返回我的简报',
+      state.evidenceReturnTo === 'relationships' ? '返回联系人' : '返回简报',
     );
     topbarIcon.className = 'topbar-icon evidence-icon';
     clearNode(topbarIcon);
@@ -567,8 +570,10 @@ async function loadBrief({ restoreFocusId = null, preloadedData = null } = {}) {
       const params = new URLSearchParams({
         groupBy: state.brief.groupBy,
         status: state.brief.status,
+        sort: state.brief.sort || 'priority',
         q: state.brief.q,
       });
+      if (state.brief.tierFilter) params.set('tier', state.brief.tierFilter);
       res = await apiFetch(`/api/v1/brief?${params.toString()}`);
     }
     if (reqSeq !== briefRequestSeq) return;
@@ -651,7 +656,16 @@ function renderBriefCard(item) {
           el(
             'div',
             { class: 'item-identity-text' },
-            el('span', { class: 'contact-name', text: primaryHeading }),
+            el('span', { class: 'contact-name-line' },
+              el('span', { class: 'contact-name', text: primaryHeading }),
+              item.effectiveTier
+                ? el('span', {
+                    class: `tier-badge is-compact ${(CONTACT_TIER_META[item.effectiveTier] || CONTACT_TIER_META.B).tone}`,
+                    title: `综合优先级等级 ${item.effectiveTier} 级${Number.isFinite(item.priorityScore) ? ` · 评分 ${item.priorityScore}` : ''}`,
+                    text: item.effectiveTier,
+                  })
+                : null,
+            ),
             subMeta ? el('span', { class: 'item-company', text: subMeta }) : null,
           ),
         ),
@@ -696,6 +710,15 @@ function renderBriefCard(item) {
           'div',
           { class: 'item-sources-meta' },
           el('span', { class: 'item-source-text', text: channelText }),
+          !done && item.ballInCourt === 'awaiting_me'
+            ? el('span', { class: 'item-inline-state is-ball-me', text: BALL_IN_COURT_LABELS.awaiting_me.label })
+            : null,
+          !done && item.manualPriority === 'boost'
+            ? el('span', { class: 'item-inline-state is-boost', text: '人工置顶' })
+            : null,
+          item.personLocked
+            ? el('span', { class: 'item-inline-state', text: '已锁归属' })
+            : null,
           item.hasDraft ? el('span', { class: 'item-inline-state', text: '已有草稿' }) : null,
         ),
         el(
@@ -712,6 +735,16 @@ function renderBriefCard(item) {
 function syncBriefControlsUi() {
   document.querySelectorAll('.brief-group-switch button').forEach((btn) => {
     const active = btn.dataset.group === state.brief.groupBy;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('.brief-sort-switch button').forEach((btn) => {
+    const active = btn.dataset.sort === (state.brief.sort || 'priority');
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('[data-brief-tier]').forEach((btn) => {
+    const active = btn.dataset.briefTier === (state.brief.tierFilter || '');
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
@@ -969,23 +1002,9 @@ function renderBrief({ restoreFocusId = null } = {}) {
     return;
   }
 
-  const sourceItems = groups && groups.length > 0
+  const orderedItems = groups && groups.length > 0 && state.brief.sort !== 'priority' && state.brief.sort !== 'recent'
     ? groups.flatMap((group) => group.items || [])
     : items;
-  const statusRank = {
-    pending_verification: 0,
-    stale: 0,
-    published: 1,
-    completed: 2,
-    muted: 3,
-  };
-  const orderedItems = sourceItems
-    .map((item, index) => ({ item, index }))
-    .sort((left, right) => {
-      const rankDelta = (statusRank[left.item.status] ?? 1) - (statusRank[right.item.status] ?? 1);
-      return rankDelta || left.index - right.index;
-    })
-    .map(({ item }) => item);
   const listFrag = document.createDocumentFragment();
   for (const item of orderedItems) {
     listFrag.appendChild(renderBriefCard(item));
@@ -1002,11 +1021,30 @@ function renderBrief({ restoreFocusId = null } = {}) {
   }
 }
 
+async function loadCatalog({ force = false } = {}) {
+  if (state.catalog.loaded && !force) return state.catalog;
+  try {
+    const [projRes, orgRes] = await Promise.all([
+      apiFetch('/api/v1/projects').catch(() => ({ projects: [] })),
+      apiFetch('/api/v1/organizations').catch(() => ({ organizations: [] })),
+    ]);
+    state.catalog.projects = projRes.projects || [];
+    state.catalog.organizations = orgRes.organizations || [];
+    state.catalog.loaded = true;
+  } catch {
+    // Non-blocking catalog refresh
+  }
+  return state.catalog;
+}
+
 // ── Screen 2: Relationships View ──────────────────────────────────────────────
 async function loadPeople({ preserveSelected = true } = {}) {
   state.relationships.loading = true;
   try {
-    const res = await apiFetch('/api/v1/people');
+    const [res] = await Promise.all([
+      apiFetch('/api/v1/people'),
+      loadCatalog({ force: true }),
+    ]);
     const people = res.people || [];
     state.relationships.people = people;
     state.relationships.loaded = true;
@@ -1014,7 +1052,8 @@ async function loadPeople({ preserveSelected = true } = {}) {
     $('contact-list-count').textContent = String(people.length);
 
     if (!preserveSelected || !people.some((p) => p.id === state.relationships.selectedPersonId)) {
-      state.relationships.selectedPersonId = people[0]?.id || null;
+      const sorted = sortContactsList(people, state.relationships.sort);
+      state.relationships.selectedPersonId = sorted[0]?.id || null;
     }
 
     renderContactList();
@@ -1035,7 +1074,11 @@ async function loadPeople({ preserveSelected = true } = {}) {
 }
 
 function renderContactList() {
-  return renderContactListModule({ onSelectPerson: loadPersonDetail });
+  return renderContactListModule({
+    apiFetch,
+    onSelectPerson: loadPersonDetail,
+    onRefresh: () => Promise.all([loadPeople({ preserveSelected: true }), loadBrief()]),
+  });
 }
 
 let personDetailRequestSeq = 0;
@@ -1069,7 +1112,12 @@ async function openContactRecord(personId, { pushHistory = true, data = null } =
     const result = data || await apiFetch(`/api/v1/people/${encodeURIComponent(personId)}`);
     if (request !== contactRecordRequest || state.activeScreen !== 'contact-record') return;
     state.relationships.selectedPersonId = result.person.id;
-    renderContactRecord(result);
+    renderContactRecord(result, {
+      apiFetch,
+      onReloadRecord: (id) => openContactRecord(id, { pushHistory: false }),
+      onSelectPerson: (peerId) => openContactRecord(peerId, { pushHistory: true }),
+      onRefreshWorkspace: () => Promise.all([loadPeople({ preserveSelected: true }), loadBrief()]),
+    });
   } catch (error) {
     if (error.status === 401 || request !== contactRecordRequest || state.activeScreen !== 'contact-record') return;
     clearNode(body);
@@ -1082,9 +1130,12 @@ async function openContactRecord(personId, { pushHistory = true, data = null } =
 
 function renderPersonDetail(data) {
   return renderPersonDetailModule(data, {
+    apiFetch,
     openContactRecord,
     switchScreen,
     loadBrief,
+    loadPeople,
+    loadCatalog,
     renderContactListFn: renderContactList,
     loadPersonDetail,
     openWorkItemEvidence,
@@ -1112,7 +1163,14 @@ async function openWorkItemEvidence(workItemId, returnTo = 'brief', { pushHistor
   $('trace-conclusion').appendChild(el('p', { class: 'gov-meta', text: '正在加载判断依据与授权原文...' }));
 
   try {
-    const res = await apiFetch(`/api/v1/work-items/${encodeURIComponent(workItemId)}`);
+    const [res] = await Promise.all([
+      apiFetch(`/api/v1/work-items/${encodeURIComponent(workItemId)}`),
+      loadCatalog({ force: true }),
+      state.relationships.loaded ? Promise.resolve() : apiFetch('/api/v1/people').then((peopleRes) => {
+        state.relationships.people = peopleRes.people || [];
+        state.relationships.loaded = true;
+      }).catch(() => {}),
+    ]);
     if (reqSeq !== evidenceRequestSeq || state.activeScreen !== 'evidence') return;
     state.evidence.item = res.item;
     updateNavigationChrome();
@@ -1132,7 +1190,7 @@ async function openWorkItemEvidence(workItemId, returnTo = 'brief', { pushHistor
         el('button', {
           type: 'button',
           class: 'btn-primary btn-sm',
-          text: '返回我的简报',
+          text: '返回简报',
           onClick: () => {
             switchScreen('brief', { pushHistory: false });
             updateBrowserUrl(true);
@@ -1177,7 +1235,7 @@ async function openWorkItemEvidence(workItemId, returnTo = 'brief', { pushHistor
 }
 
 function renderEvidenceView() {
-  return renderEvidenceViewModule({ apiFetch, openWorkItemEvidence, loadBrief, openDraftDrawer });
+  return renderEvidenceViewModule({ apiFetch, openWorkItemEvidence, loadBrief, loadCatalog, openDraftDrawer });
 }
 
 // ── Draft Drawer ──────────────────────────────────────────────────────────────
@@ -2485,9 +2543,14 @@ async function initApp() {
   }
 
   try {
-    const initialBrief = await apiFetch(
-      `/api/v1/brief?groupBy=${encodeURIComponent(state.brief.groupBy)}&status=${encodeURIComponent(state.brief.status)}&q=${encodeURIComponent(state.brief.q)}`,
-    );
+    const briefParams = new URLSearchParams({
+      groupBy: state.brief.groupBy,
+      status: state.brief.status,
+      sort: state.brief.sort || 'priority',
+      q: state.brief.q,
+    });
+    if (state.brief.tierFilter) briefParams.set('tier', state.brief.tierFilter);
+    const initialBrief = await apiFetch(`/api/v1/brief?${briefParams.toString()}`);
     state.authenticated = true;
     await loadAuthenticatedWorkspace(initialBrief);
   } catch (err) {
@@ -2517,7 +2580,13 @@ function bindEvents() {
       }
       switchScreen(target);
       if (target === 'brief') loadBrief();
-      if (target === 'relationships') loadPeople();
+      if (target === 'relationships') {
+        state.relationships.viewMode = 'directory';
+        state.relationships.openedFromDirectory = false;
+        state.relationships.mobileDetailOpen = false;
+        $('contact-layout')?.classList.remove('is-detail-open');
+        loadPeople();
+      }
     });
   });
 
@@ -2563,13 +2632,78 @@ function bindEvents() {
     }
   });
 
-  // Brief Group & Status
+  // Brief Group, Sort, Tier Filter & Status
   document.querySelectorAll('.brief-group-switch button').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.brief.groupBy = btn.dataset.group;
       loadBrief();
     });
   });
+
+  document.querySelectorAll('.brief-sort-switch button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.brief.sort = btn.dataset.sort || 'priority';
+      loadBrief();
+    });
+  });
+
+  document.querySelectorAll('[data-brief-tier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.brief.tierFilter = btn.dataset.briefTier || '';
+      loadBrief();
+    });
+  });
+
+  const contactTierSelect = $('contact-tier-select');
+  if (contactTierSelect) {
+    contactTierSelect.addEventListener('change', () => {
+      state.relationships.tierFilter = contactTierSelect.value || '';
+      renderContactList();
+    });
+  }
+
+  const contactSortSelect = $('contact-sort-select');
+  if (contactSortSelect) {
+    contactSortSelect.addEventListener('change', () => {
+      state.relationships.sort = contactSortSelect.value === 'recent' ? 'recent' : 'priority';
+      renderContactList();
+    });
+  }
+
+  document.querySelectorAll('[data-contact-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.relationships.openedFromDirectory = false;
+      state.relationships.viewMode = btn.dataset.contactView === 'directory' ? 'directory' : 'split';
+      renderContactList();
+    });
+  });
+
+  $('contact-directory-back-btn')?.addEventListener('click', () => {
+    state.relationships.openedFromDirectory = false;
+    state.relationships.viewMode = 'directory';
+    state.relationships.mobileDetailOpen = false;
+    $('contact-layout')?.classList.remove('is-detail-open');
+    renderContactList();
+  });
+
+  const contactSearchInput = $('contact-search-input');
+  const contactSearchClear = $('contact-search-clear');
+  if (contactSearchInput) {
+    contactSearchInput.addEventListener('input', () => {
+      state.relationships.searchQuery = contactSearchInput.value;
+      if (contactSearchClear) contactSearchClear.hidden = !contactSearchInput.value;
+      renderContactList();
+    });
+  }
+  if (contactSearchClear) {
+    contactSearchClear.addEventListener('click', () => {
+      if (contactSearchInput) contactSearchInput.value = '';
+      contactSearchClear.hidden = true;
+      state.relationships.searchQuery = '';
+      renderContactList();
+      contactSearchInput?.focus();
+    });
+  }
 
   document.querySelectorAll('.brief-status-tabs button').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2615,7 +2749,10 @@ function bindEvents() {
   // Mobile contact step back
   $('contact-mobile-back').addEventListener('click', () => {
     state.relationships.mobileDetailOpen = false;
+    state.relationships.openedFromDirectory = false;
+    state.relationships.viewMode = 'directory';
     $('contact-layout').classList.remove('is-detail-open');
+    renderContactList();
   });
 
   // Evidence mobile segmented tabs (in-place toggle, zero DOM rebuild)

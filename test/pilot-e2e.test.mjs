@@ -1399,7 +1399,7 @@ test('Five-workday pilot E2E acceptance: pairing, encrypted sync, P1 merge, 3-st
       const uiHtml = await restoredApp.inject({ method: 'GET', url: '/' });
       assert.equal(uiHtml.statusCode, 200);
       assert.match(uiHtml.headers['content-type'], /text\/html/);
-      for (const marker of ['BriefDesk', '我的简报', '客户跟进', '判断依据', '回复草稿']) {
+      for (const marker of ['BriefDesk', '简报', '联系人', '判断依据', '回复草稿']) {
         assert.ok(uiHtml.body.includes(marker));
       }
       assert.equal(uiHtml.body.includes('Hi Colin'), false);

@@ -1240,7 +1240,7 @@ export function renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceD
           method: 'POST',
           body: '{}',
         });
-        showToast(`测试消息已推送并入队（${res.insertedCount || 1} 条），稍后可在「我的简报」查看`);
+        showToast(`测试消息已推送并入队（${res.insertedCount || 1} 条），稍后可在「简报」查看`);
         await refreshGovernanceData();
       } catch (err) {
         if (err.status !== 401) showToast(`测试推送失败：${err.message}`, { error: true });

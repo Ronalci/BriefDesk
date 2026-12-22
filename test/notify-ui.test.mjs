@@ -483,10 +483,10 @@ test('Web client UI console: static assets, responsive workspace, account menu, 
       for (const expectedText of [
         'BriefDesk',
         'brand-mark-monogram',
-        '我的简报',
-        '客户跟进',
+        '简报',
+        '联系人',
         '判断依据',
-        '返回我的简报',
+        '返回简报',
         '联系人',
         '事件',
         '项目',
@@ -549,8 +549,8 @@ test('Web client UI console: static assets, responsive workspace, account menu, 
       assert.match(jsRes.headers['content-type'], /javascript/);
       assert.ok(jsRes.body.includes('/api/v1/work-items/'));
       assert.ok(jsRes.body.includes('/api/v1/identity-suggestions'));
-      assert.ok(jsRes.body.includes('返回我的简报'));
-      assert.ok(jsRes.body.includes('返回客户跟进'));
+      assert.ok(jsRes.body.includes('返回简报'));
+      assert.ok(jsRes.body.includes('返回联系人'));
       assert.ok(jsRes.body.includes('已复制'));
       assert.ok(jsRes.body.includes('workspaceMode'));
       assert.ok(jsRes.body.includes('isFirstRun'));

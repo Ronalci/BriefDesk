@@ -904,16 +904,31 @@ export async function seedDemoWorkspace(store, { now = new Date() } = {}) {
   const jeanPersonId = store.resolvePersonId(jeanIngest.sources[0].personId);
   const mayaPersonId = store.resolvePersonId(mayaIngest.sources[0].personId);
 
-  store.db.prepare(`UPDATE person SET priority = 'high' WHERE id IN (?, ?)`).run(colinPersonId, colettePersonId);
+  store.db.prepare(`UPDATE person SET priority = 'high', tier = 'S', tier_source = 'user' WHERE id = ?`).run(colinPersonId);
+  store.db.prepare(`UPDATE person SET priority = 'high', tier = 'A', tier_source = 'user' WHERE id IN (?, ?)`).run(colettePersonId, mayaPersonId);
+  store.db.prepare(`UPDATE person SET priority = 'normal', tier = 'B', tier_source = 'user' WHERE id = ?`).run(jeanPersonId);
 
   const upsertAffiliation = store.db.prepare(
-    `INSERT OR IGNORE INTO affiliation (id, person_id, organization_id, title, valid_from)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO affiliation (id, person_id, organization_id, title, department, valid_from, valid_to, is_primary, source)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'system')`,
   );
-  upsertAffiliation.run('aff_demo_colin', colinPersonId, 'org_demo_cobalt', 'Managing Director', '2024-01-01');
-  upsertAffiliation.run('aff_demo_colette', colettePersonId, 'org_demo_neverdia', 'VP Finance', '2024-01-01');
-  upsertAffiliation.run('aff_demo_jean', jeanPersonId, 'org_demo_chengwan', 'Investment Director', '2024-01-01');
-  upsertAffiliation.run('aff_demo_maya', mayaPersonId, 'org_demo_neverdia', 'Head of Investor Relations', '2024-01-01');
+  upsertAffiliation.run('aff_demo_colin', colinPersonId, 'org_demo_cobalt', 'Managing Director', 'Structured Finance', '2024-01-01', null, 1);
+  // Historical stint so Colin & Maya/Colette automatically light up as Alumni (前同事)
+  upsertAffiliation.run('aff_demo_colin_prev', colinPersonId, 'org_demo_neverdia', 'VP Corporate Development', 'Strategy', '2021-01-01', '2023-12-31', 0);
+  upsertAffiliation.run('aff_demo_colette', colettePersonId, 'org_demo_neverdia', 'VP Finance', 'Finance', '2024-01-01', null, 1);
+  upsertAffiliation.run('aff_demo_jean', jeanPersonId, 'org_demo_chengwan', 'Investment Director', 'Healthcare & Tech', '2024-01-01', null, 1);
+  upsertAffiliation.run('aff_demo_maya', mayaPersonId, 'org_demo_neverdia', 'Head of Investor Relations', 'Investor Relations', '2024-01-01', null, 1);
+
+  const upsertRelation = store.db.prepare(
+    `INSERT OR IGNORE INTO person_relation (id, from_person_id, to_person_id, relation_type, status, source, note, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'confirmed', 'user', ?, ?, ?)`,
+  );
+  const relTs = new Date(seedTimeMs).toISOString();
+  // Org reporting chain: Colette -> Maya
+  upsertRelation.run('prel_demo_colette_maya', colettePersonId, mayaPersonId, 'reports_to', '重大财务与 IR 口径协同汇报', relTs, relTs);
+  // Two-hop intro chain: Maya -> Colin -> Jean
+  upsertRelation.run('prel_demo_colin_maya', colinPersonId, mayaPersonId, 'introduced_by', '2025 年度投资者峰会引荐', relTs, relTs);
+  upsertRelation.run('prel_demo_jean_colin', jeanPersonId, colinPersonId, 'introduced_by', 'Beacon / Cobalt 联合评估引荐', relTs, relTs);
 
   // 8. Enrich pending scenario jobs with full cross-channel payloads & run real 3-stage processNextJob
   const scenarioPayloads = buildScenarioPayloads({ seedDate });

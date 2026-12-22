@@ -8,6 +8,7 @@ import { classifyInitialKind, createIdentityModule, normalizeNativeId } from './
 import { createIngestionModule } from './store/ingestion.mjs';
 import { createJudgmentModule } from './store/judgment.mjs';
 import { createNotificationsModule } from './store/notifications.mjs';
+import { createRelationsModule } from './store/relations.mjs';
 import { createSessionsModule } from './store/sessions.mjs';
 import { createTimelineModule } from './store/timeline.mjs';
 
@@ -31,6 +32,7 @@ export function createStore({
   const connections = createConnectionsModule({ db, dbPath, masterKey, keyFilePath, keyVersion });
   const sessions = createSessionsModule({ db });
   const notifications = createNotificationsModule({ db });
+  const relations = createRelationsModule({ db, identity });
 
   function getStats() {
     const journalMode = db.prepare('PRAGMA journal_mode').get()?.journal_mode;
@@ -90,6 +92,21 @@ export function createStore({
     getPersonTimeline: timeline.getPersonTimeline,
     listPeople: identity.listPeople,
     setPersonSelf: identity.setPersonSelf,
+    setPersonTier: identity.setPersonTier,
+    updatePersonProfile: relations.updatePersonProfile,
+    listPersonAffiliations: relations.listPersonAffiliations,
+    addAffiliation: relations.addAffiliation,
+    updateAffiliation: relations.updateAffiliation,
+    deleteAffiliation: relations.deleteAffiliation,
+    getPersonRelations: relations.getPersonRelations,
+    upsertPersonRelation: relations.upsertPersonRelation,
+    updatePersonRelationStatus: relations.updatePersonRelationStatus,
+    deletePersonRelation: relations.deletePersonRelation,
+    listOrganizations: relations.listOrganizations,
+    listProjects: relations.listProjects,
+    createProject: relations.createProject,
+    linkPersonProject: relations.linkPersonProject,
+    unlinkPersonProject: relations.unlinkPersonProject,
     suggestIdentityLink: identity.suggestIdentityLink,
     listIdentitySuggestions: identity.listIdentitySuggestions,
     mergePeople: identity.mergePeople,
@@ -100,6 +117,11 @@ export function createStore({
     upsertWorkItemTx: briefs.upsertWorkItemTx,
     listBriefItems: briefs.listBriefItems,
     queryBrief: briefs.queryBrief,
+    updateWorkItemPeople: briefs.updateWorkItemPeople,
+    updateWorkItemProject: briefs.updateWorkItemProject,
+    updateSourceProject: briefs.updateSourceProject,
+    splitSourceFromWorkItem: briefs.splitSourceFromWorkItem,
+    moveSourceBetweenWorkItems: briefs.moveSourceBetweenWorkItems,
     getWorkItemWithEvidence: timeline.getWorkItemWithEvidence,
     getWorkItemDraft: drafts.getWorkItemDraft,
     saveWorkItemDraft: drafts.saveWorkItemDraft,

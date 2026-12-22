@@ -12,9 +12,10 @@ export function registerIdentityRoutes(app, { store, provider }) {
     const q = request.query || {};
     const limit = q.limit ? Number(q.limit) : 100;
     const includeMerged = q.includeMerged === 'true' || q.includeMerged === '1';
+    const tier = q.tier || null;
     return {
       ok: true,
-      people: store.listPeople({ limit, includeMerged }),
+      people: store.listPeople({ limit, includeMerged, tier }),
     };
   });
 
@@ -28,6 +29,7 @@ export function registerIdentityRoutes(app, { store, provider }) {
       projects: details.projects,
       workItems: details.workItems,
       relatedPeople: details.relatedPeople,
+      relationGraph: details.relationGraph,
       sourceNotices: details.sourceNotices,
     };
   });
@@ -44,8 +46,285 @@ export function registerIdentityRoutes(app, { store, provider }) {
       projects: details.projects,
       workItems: details.workItems,
       relatedPeople: details.relatedPeople,
+      relationGraph: details.relationGraph,
       sourceNotices: details.sourceNotices,
     };
+  });
+
+  const handleSetTier = async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : (body.decidedBy || 'user');
+    try {
+      const res = store.setPersonTier({
+        personId: request.params.id,
+        tier: body.tier,
+        decidedBy: actor,
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'person_tier_updated',
+        severity: 'info',
+        actor,
+        targetType: 'person',
+        targetId: res.personId,
+        summary: `已将联系人「${res.displayName}」分级由 ${res.fromTier} 调整为 ${res.tier}`,
+        details: { fromTier: res.fromTier, toTier: res.tier },
+      });
+      return reply.code(200).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg === 'person_not_found' ? 404 : 400).send({ ok: false, error: msg });
+    }
+  };
+  app.patch('/api/v1/people/:id/tier', handleSetTier);
+  app.post('/api/v1/people/:id/tier', handleSetTier);
+
+  app.put('/api/v1/people/:id/profile', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const res = store.updatePersonProfile({
+        personId: request.params.id,
+        profile: body.profile && typeof body.profile === 'object' ? body.profile : body,
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'person_profile_updated',
+        severity: 'info',
+        actor,
+        targetType: 'person',
+        targetId: res.personId,
+        summary: `已更新联系人资料（${res.personId}）`,
+      });
+      return reply.code(200).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg === 'person_not_found' ? 404 : 400).send({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/v1/people/:id/affiliations', async (request, reply) => {
+    const body = request.body || {};
+    try {
+      const res = store.addAffiliation({
+        personId: request.params.id,
+        companyName: body.companyName ?? body.company ?? '',
+        organizationId: body.organizationId || null,
+        title: body.title ?? null,
+        department: body.department ?? null,
+        validFrom: body.validFrom ?? body.since ?? null,
+        validTo: body.validTo ?? body.until ?? null,
+        isPrimary: Boolean(body.isPrimary),
+        source: 'user',
+      });
+      return reply.code(201).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const status = msg === 'person_not_found' || msg === 'organization_not_found' ? 404 : 400;
+      return reply.code(status).send({ ok: false, error: msg });
+    }
+  });
+
+  app.patch('/api/v1/people/:id/affiliations/:affId', async (request, reply) => {
+    const body = request.body || {};
+    try {
+      const params = {
+        personId: request.params.id,
+        affiliationId: request.params.affId,
+      };
+      if (Object.hasOwn(body, 'companyName') || Object.hasOwn(body, 'company')) {
+        params.companyName = body.companyName ?? body.company;
+      }
+      if (Object.hasOwn(body, 'organizationId')) params.organizationId = body.organizationId;
+      if (Object.hasOwn(body, 'title')) params.title = body.title;
+      if (Object.hasOwn(body, 'department')) params.department = body.department;
+      if (Object.hasOwn(body, 'validFrom') || Object.hasOwn(body, 'since')) {
+        params.validFrom = body.validFrom ?? body.since;
+      }
+      if (Object.hasOwn(body, 'validTo') || Object.hasOwn(body, 'until')) {
+        params.validTo = body.validTo ?? body.until;
+      }
+      if (Object.hasOwn(body, 'isPrimary')) params.isPrimary = Boolean(body.isPrimary);
+      const res = store.updateAffiliation(params);
+      return reply.code(200).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const status = msg.endsWith('_not_found') ? 404 : 400;
+      return reply.code(status).send({ ok: false, error: msg });
+    }
+  });
+
+  app.delete('/api/v1/people/:id/affiliations/:affId', async (request, reply) => {
+    try {
+      const res = store.deleteAffiliation({
+        personId: request.params.id,
+        affiliationId: request.params.affId,
+      });
+      return reply.code(200).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg.endsWith('_not_found') ? 404 : 400).send({ ok: false, error: msg });
+    }
+  });
+
+  app.get('/api/v1/people/:id/relations', async (request, reply) => {
+    const relationGraph = store.getPersonRelations(request.params.id);
+    if (!relationGraph) return reply.code(404).send({ ok: false, error: 'person_not_found' });
+    return { ok: true, relationGraph };
+  });
+
+  app.post('/api/v1/people/:id/relations', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const fromPersonId = body.direction === 'incoming'
+        ? (body.targetPersonId || body.otherPersonId || body.fromPersonId)
+        : (body.fromPersonId || request.params.id);
+      const toPersonId = body.direction === 'incoming'
+        ? (body.toPersonId || request.params.id)
+        : (body.targetPersonId || body.otherPersonId || body.toPersonId);
+      const res = store.upsertPersonRelation({
+        fromPersonId,
+        toPersonId,
+        relationType: body.relationType,
+        status: body.status || 'confirmed',
+        source: 'user',
+        evidenceSourceVersionId: body.evidenceSourceVersionId || null,
+        note: body.note || '',
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'person_relation_saved',
+        severity: 'info',
+        actor,
+        targetType: 'person',
+        targetId: request.params.id,
+        summary: `已更新联系人关系（${res.relation.relationType}: ${res.relation.fromPersonId} → ${res.relation.toPersonId}）`,
+        details: res.relation,
+      });
+      const graph = store.getPersonRelations(request.params.id);
+      return reply.code(200).send({ ...res, relationGraph: graph });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg === 'person_not_found' ? 404 : 400).send({ ok: false, error: msg });
+    }
+  });
+
+  app.patch('/api/v1/people/:id/relations/:relId', async (request, reply) => {
+    const body = request.body || {};
+    try {
+      const res = store.updatePersonRelationStatus({
+        relationId: request.params.relId,
+        status: body.status,
+        note: body.note,
+      });
+      const graph = store.getPersonRelations(request.params.id);
+      return reply.code(200).send({ ...res, relationGraph: graph });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg === 'relation_not_found' ? 404 : 400).send({ ok: false, error: msg });
+    }
+  });
+
+  app.delete('/api/v1/people/:id/relations/:relId', async (request, reply) => {
+    try {
+      const res = store.deletePersonRelation({
+        personId: request.params.id,
+        relationId: request.params.relId,
+      });
+      const graph = store.getPersonRelations(request.params.id);
+      return reply.code(200).send({ ...res, relationGraph: graph });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg === 'relation_not_found' ? 404 : 400).send({ ok: false, error: msg });
+    }
+  });
+
+  app.get('/api/v1/organizations', async () => {
+    return { ok: true, organizations: store.listOrganizations() };
+  });
+
+  app.get('/api/v1/projects', async () => {
+    return { ok: true, projects: store.listProjects() };
+  });
+
+  app.post('/api/v1/projects', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const res = store.createProject({
+        name: body.name,
+        organizationId: body.organizationId || null,
+        organizationName: body.organizationName || '',
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'project_created',
+        severity: 'info',
+        actor,
+        targetType: 'project',
+        targetId: res.project.id,
+        summary: `已${res.created ? '新建' : '匹配已有'}项目「${res.project.name}」`,
+        details: res.project,
+      });
+      return reply.code(res.created ? 201 : 200).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg.endsWith('_not_found') ? 404 : 400).send({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/v1/people/:id/projects', async (request, reply) => {
+    const body = request.body || {};
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const res = store.linkPersonProject({
+        personId: request.params.id,
+        projectId: body.projectId || null,
+        projectName: body.projectName || '',
+        role: body.role || '',
+        decidedBy: actor,
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'person_project_linked',
+        severity: 'info',
+        actor,
+        targetType: 'person',
+        targetId: request.params.id,
+        summary: `已手工将联系人关联到项目「${res.project.name}」`,
+        details: res,
+      });
+      return reply.code(200).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg.endsWith('_not_found') ? 404 : 400).send({ ok: false, error: msg });
+    }
+  });
+
+  app.delete('/api/v1/people/:id/projects/:projectId', async (request, reply) => {
+    const actor = request.auth?.type === 'session' ? request.auth.session.deviceName : 'user';
+    try {
+      const res = store.unlinkPersonProject({
+        personId: request.params.id,
+        projectId: request.params.projectId,
+        decidedBy: actor,
+      });
+      store.recordAuditEvent?.({
+        category: 'config',
+        action: 'person_project_unlinked',
+        severity: 'info',
+        actor,
+        targetType: 'person',
+        targetId: request.params.id,
+        summary: `已移除联系人与项目 ${request.params.projectId} 的关联（${res.mode}）`,
+        details: res,
+      });
+      return reply.code(200).send(res);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return reply.code(msg.endsWith('_not_found') ? 404 : 400).send({ ok: false, error: msg });
+    }
   });
 
   app.post('/api/v1/people/:id/self', async (request, reply) => {

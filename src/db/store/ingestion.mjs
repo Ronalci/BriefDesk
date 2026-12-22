@@ -238,6 +238,26 @@ export function createIngestionModule({ db, vaultDir, identity }) {
           upsertSourceIdentityContextTx(db, sourceVersionId, src.metadata || {}, src.mailClue || null);
         }
 
+        // Auto-suggest assistant_of relation when R4 delegate header is present
+        if (delegateRes?.personId && senderIdRes?.personId && delegateRes.personId !== senderIdRes.personId) {
+          try {
+            db.prepare(
+              `INSERT OR IGNORE INTO person_relation
+               (id, from_person_id, to_person_id, relation_type, status, source, evidence_source_version_id, note, created_at, updated_at)
+               VALUES (?, ?, ?, 'assistant_of', 'suggested', 'rule', ?, '检测到邮件代发关系（R4）', ?, ?)`,
+            ).run(
+              `prel_${randomUUID().slice(0, 12)}`,
+              delegateRes.personId,
+              senderIdRes.personId,
+              sourceVersionId,
+              timestamp,
+              timestamp,
+            );
+          } catch {
+            // ignore if person_relation table absent in legacy fixture
+          }
+        }
+
         ingestedSources.push({
           id: sourceVersionId,
           nativeId: src.nativeId,

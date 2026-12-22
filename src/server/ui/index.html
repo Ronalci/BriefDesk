@@ -59,16 +59,16 @@
       </a>
 
       <nav class="desk-nav-list" aria-label="工作台视图">
-        <button type="button" class="desk-nav icon-label active" id="nav-brief" data-nav="brief" aria-current="page" title="我的简报">
+        <button type="button" class="desk-nav icon-label active" id="nav-brief" data-nav="brief" aria-current="page" title="简报">
           <svg aria-hidden="true"><use href="#i-brief-assistant"/></svg>
-          <span class="nav-full">我的简报</span>
+          <span class="nav-full">简报</span>
           <span class="nav-short" aria-hidden="true">简报</span>
           <b id="nav-brief-count">0</b>
         </button>
-        <button type="button" class="desk-nav icon-label" id="nav-relationships" data-nav="relationships" title="客户跟进">
+        <button type="button" class="desk-nav icon-label" id="nav-relationships" data-nav="relationships" title="联系人">
           <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
-          <span class="nav-full">客户跟进</span>
-          <span class="nav-short" aria-hidden="true">跟进</span>
+          <span class="nav-full">联系人</span>
+          <span class="nav-short" aria-hidden="true">联系人</span>
           <b id="nav-people-count">0</b>
         </button>
       </nav>
@@ -145,15 +145,15 @@
       <!-- Topbar -->
       <header class="product-topbar">
         <div class="topbar-left">
-          <button type="button" class="topbar-back icon-label" id="evidence-back-btn" aria-label="返回我的简报" hidden>
+          <button type="button" class="topbar-back icon-label" id="evidence-back-btn" aria-label="返回简报" hidden>
             <svg aria-hidden="true"><use href="#i-chevron-left"/></svg>
-            <span id="evidence-back-label">我的简报</span>
+            <span id="evidence-back-label">简报</span>
           </button>
           <div class="topbar-context" id="topbar-context">
             <span class="topbar-icon assistant-icon" id="topbar-icon" aria-hidden="true">
               <svg><use href="#i-brief-assistant"/></svg>
             </span>
-            <h1 class="topbar-section" id="topbar-title" tabindex="-1">我的简报</h1>
+            <h1 class="topbar-section" id="topbar-title" tabindex="-1">简报</h1>
           </div>
         </div>
 
@@ -221,7 +221,7 @@
         <!-- Runtime Status Guidance Banners (Worker offline / Mock model notice) -->
         <div class="workspace-status-banners" id="workspace-status-banners" hidden></div>
 
-        <!-- Screen 1: 我的简报 -->
+        <!-- Screen 1: 简报 -->
         <section class="screen-panel" id="screen-brief" aria-labelledby="topbar-title">
           <section class="workspace-onboarding" id="workspace-onboarding" aria-labelledby="workspace-onboarding-title" hidden>
             <h2 id="workspace-onboarding-title">先连接你的信息来源</h2>
@@ -239,7 +239,7 @@
           <button type="button" class="brief-run-link" id="brief-run-link" hidden>
             <span class="brief-run-main">
               <span class="brief-run-eyebrow">今日决策简报</span>
-              <strong id="brief-run-title">我的简报</strong>
+              <strong id="brief-run-title">简报</strong>
               <span class="brief-run-context" id="brief-run-label"></span>
             </span>
             <span class="brief-run-action icon-label">
@@ -253,6 +253,19 @@
               <button type="button" data-group="event" aria-pressed="false">事件</button>
               <button type="button" data-group="project" aria-pressed="false">项目</button>
               <button type="button" data-group="company" aria-pressed="false">公司</button>
+            </div>
+            <div class="brief-sort-tier-wrap">
+              <div class="brief-sort-switch" role="group" aria-label="排序方式">
+                <button type="button" data-sort="priority" aria-pressed="true" class="active">综合优先</button>
+                <button type="button" data-sort="recent" aria-pressed="false">最新更新</button>
+              </div>
+              <div class="tier-filter-pills" role="group" aria-label="联系人等级筛选">
+                <button type="button" data-brief-tier="" aria-pressed="true" class="active">全部</button>
+                <button type="button" data-brief-tier="S" aria-pressed="false">S</button>
+                <button type="button" data-brief-tier="A" aria-pressed="false">A</button>
+                <button type="button" data-brief-tier="B" aria-pressed="false">B</button>
+                <button type="button" data-brief-tier="C" aria-pressed="false">C</button>
+              </div>
             </div>
             <div class="brief-status-tabs" role="group" aria-label="事项状态">
               <button type="button" data-status="pending" aria-pressed="true" class="active">
@@ -278,26 +291,58 @@
           </section>
         </section>
 
-        <!-- Screen 2: 客户跟进 -->
-        <section class="screen-panel" id="screen-relationships" aria-label="客户跟进" hidden>
-          <div class="contact-layout" id="contact-layout">
-            <aside class="contact-list" id="contact-list" aria-label="联系人列表">
-              <div class="contact-list-label">
-                <span>联系人</span>
-                <b id="contact-list-count">0</b>
+        <!-- Screen 2: 联系人 -->
+        <section class="screen-panel contacts-screen" id="screen-relationships" aria-label="联系人" hidden>
+          <div class="contacts-toolbar">
+            <div class="contacts-toolbar-left">
+              <div class="contacts-search-box" role="search">
+                <svg class="search-lead-icon" aria-hidden="true"><use href="#i-search"/></svg>
+                <input type="search" id="contact-search-input" placeholder="搜索姓名、公司、职位或邮箱…" autocomplete="off" aria-label="搜索联系人">
+                <button type="button" class="search-clear" id="contact-search-clear" aria-label="清空联系人搜索" hidden>
+                  <svg aria-hidden="true"><use href="#i-close"/></svg>
+                </button>
               </div>
+              <label class="contacts-filter-select">
+                <span>优先级</span>
+                <select id="contact-tier-select" aria-label="按联系人优先级筛选">
+                  <option value="">全部 (0)</option>
+                  <option value="S">S 级 (0)</option>
+                  <option value="A">A 级 (0)</option>
+                  <option value="B">B 级 (0)</option>
+                  <option value="C">C 级 (0)</option>
+                </select>
+              </label>
+              <label class="contacts-filter-select">
+                <span>排序</span>
+                <select id="contact-sort-select" aria-label="联系人排序方式">
+                  <option value="priority">优先级优先（A–Z）</option>
+                  <option value="recent">最近联系优先</option>
+                </select>
+              </label>
+              <span class="contacts-total-meta" aria-live="polite">共 <b id="contact-list-count">0</b> 人</span>
+            </div>
+          </div>
+
+          <div class="contacts-directory-wrap" id="contact-directory-view"></div>
+
+          <div class="contact-layout" id="contact-layout" hidden>
+            <aside class="contact-list" id="contact-list" aria-label="联系人列表">
               <div id="contact-rows"></div>
             </aside>
 
             <div class="contact-detail-wrap" id="contact-detail-wrap">
               <div class="contact-detail" id="contact-detail">
-                <button type="button" class="mobile-step-back icon-label" id="contact-mobile-back" hidden>
+                <button type="button" class="desktop-dir-back icon-label" id="contact-directory-back-btn" hidden>
                   <svg aria-hidden="true"><use href="#i-chevron-left"/></svg>
-                  <span>返回联系人列表</span>
+                  <span>返回列表</span>
+                </button>
+                <button type="button" class="mobile-step-back icon-label" id="contact-mobile-back">
+                  <svg aria-hidden="true"><use href="#i-chevron-left"/></svg>
+                  <span id="contact-mobile-back-label">返回列表</span>
                 </button>
                 <div id="contact-detail-body"></div>
               </div>
-              <aside class="followup-brief" id="contact-followup" aria-label="下一步建议"></aside>
+              <aside class="followup-brief" id="contact-followup" aria-label="下一步建议" hidden></aside>
             </div>
           </div>
         </section>
@@ -566,11 +611,11 @@
   <nav class="mobile-bottom-nav" aria-label="移动端主导航">
     <button type="button" class="mobile-nav-btn active" id="mobile-nav-brief" data-nav="brief" aria-current="page">
       <svg aria-hidden="true"><use href="#i-brief-assistant"/></svg>
-      <span>我的简报</span>
+      <span>简报</span>
     </button>
     <button type="button" class="mobile-nav-btn" id="mobile-nav-relationships" data-nav="relationships">
       <svg aria-hidden="true"><use href="#i-contact-followup"/></svg>
-      <span>客户跟进</span>
+      <span>联系人</span>
     </button>
     <button type="button" class="mobile-nav-btn" id="mobile-nav-sources" data-nav="sources">
       <svg aria-hidden="true"><use href="#i-refresh"/></svg>
