@@ -38,6 +38,7 @@ import {
   renderWebhookConnectionCard,
   setSourceFormOpen,
   setSourceFormTab,
+  submitDingtalkConnection,
   submitFeishuConnection,
   submitMailConnection,
   submitWebhookConnection,
@@ -120,14 +121,14 @@ function showAuthGate(errorText = '') {
     if (titleEl) titleEl.textContent = '当前为本机免登模式';
     if (subtitleEl) {
       subtitleEl.textContent =
-        '当前实例运行在本机免登模式，无需配对码即可直接访问。如后续开启公网/局域网鉴权，可在此输入配对码或会话 Token 接入。';
+        '本机免登模式，无需配对即可访问。开启登录保护后，可在此输入配对码或 Token。';
     }
   } else {
-    $('topbar-title').textContent = '实例鉴权';
-    if (titleEl) titleEl.textContent = '连接已受鉴权保护的私有实例';
+    $('topbar-title').textContent = '登录验证';
+    if (titleEl) titleEl.textContent = '登录 BriefDesk';
     if (subtitleEl) {
       subtitleEl.textContent =
-        '当前实例启用了设备会话鉴权。请输入一次性配对码换取设备会话，或填入已有设备会话 Token。';
+        '输入一次性配对码或会话 Token 登录。';
     }
     $('menu-auth-state').textContent = '待配对';
   }
@@ -271,10 +272,10 @@ function renderWorkspaceStatusBanners() {
     host.appendChild(
       el('div', { class: 'status-banner tone-warn', role: 'status', id: 'worker-offline-banner' },
         el('div', { class: 'status-banner-copy' },
-          el('strong', { text: '后台同步进程未运行：' }),
-          '定时获取与 AI 简报分析暂不会自动执行。请另开终端运行 ',
+          el('strong', { text: '后台同步未启动：' }),
+          '请运行 ',
           el('code', { text: 'npm run start:worker' }),
-          '，或改用 ',
+          '，或用 ',
           el('code', { text: 'npm run start:all' }),
           ' 一键启动。',
         ),
@@ -294,15 +295,15 @@ function renderWorkspaceStatusBanners() {
     host.appendChild(
       el('div', { class: 'status-banner tone-info', role: 'status', id: 'mock-model-banner' },
         el('div', { class: 'status-banner-copy' },
-          el('strong', { text: '当前为离线模拟模型：' }),
-          '尚未配置真实 AI 模型（不会消耗 Token，也不会做真实语义分析）。建议先填入 DeepSeek / OpenAI / 本机 Ollama。',
+          el('strong', { text: '未配置真实 AI 模型：' }),
+          '当前为离线模拟，仅用于体验流程。',
         ),
         el('div', { class: 'status-banner-actions' },
           el('button', {
             type: 'button',
             class: 'btn-primary btn-sm',
             id: 'banner-config-model-btn',
-            text: '去配置 AI 模型',
+            text: '配置模型',
             onClick: () => openGovernancePage('model'),
           }),
           el('button', {
@@ -428,11 +429,11 @@ function updateNavigationChrome() {
       : govTab === 'notifications'
         ? '简报与提醒'
         : govTab === 'model'
-          ? '模型与推理'
+          ? 'AI 模型'
           : govTab === 'mcp'
-            ? 'MCP 外部接入'
+            ? 'MCP 接入'
             : govTab === 'audit'
-              ? '安全与审计'
+              ? '安全记录'
               : '来源与同步';
   } else {
     backBtn.hidden = false;
@@ -1688,22 +1689,22 @@ function renderGovernanceBody() {
             el('div', { class: 'source-guided-step' },
               el('span', { class: 'source-guided-num', text: '1' }),
               el('div', {},
-                el('strong', { text: '选择渠道并完成接入' }),
-                el('p', { text: '先填入链接凭证，凭证只保存在本机。' }),
+                el('strong', { text: '连接来源' }),
+                el('p', { text: '选一个渠道，填好凭证（仅存本机）。' }),
               ),
             ),
             el('div', { class: 'source-guided-step' },
               el('span', { class: 'source-guided-num', text: '2' }),
               el('div', {},
-                el('strong', { text: '首次只读同步并核对内容' }),
-                el('p', { text: '接入后回到此页点「立即同步」，确认邮件与群聊能正常读取。' }),
+                el('strong', { text: '首次同步' }),
+                el('p', { text: '点「立即同步」确认消息能正常读取。' }),
               ),
             ),
             el('div', { class: 'source-guided-step' },
               el('span', { class: 'source-guided-num', text: '3' }),
               el('div', {},
-                el('strong', { text: '按单渠道设置自动获取时间' }),
-                el('p', { text: '接入成功后会展开该渠道的同步频率与暂停控制，按需单独配置。' }),
+                el('strong', { text: '设置频率' }),
+                el('p', { text: '按需调整同步频率或暂停。' }),
               ),
             ),
           ),
@@ -1715,7 +1716,7 @@ function renderGovernanceBody() {
             el('span', { class: 'source-catalog-badge tone-blue', 'aria-hidden': 'true', text: 'MAIL' }),
             el('span', { class: 'gateway-copy' },
               el('strong', { text: '工作邮箱' }),
-              el('small', { text: '腾讯企业邮 · M365 · Gmail · IMAP，只读同步不改未读状态' }),
+              el('small', { text: '腾讯企业邮 · M365 · Gmail · IMAP，只读不改未读' }),
             ),
             el('span', { class: 'gateway-action' }, el('span', { text: '添加邮箱' }), svgIcon('i-chevron', 14, 14)),
             ),
@@ -1725,10 +1726,21 @@ function renderGovernanceBody() {
             },
             el('span', { class: 'source-catalog-badge tone-green', 'aria-hidden': 'true', text: '飞书' }),
             el('span', { class: 'gateway-copy' },
-              el('strong', { text: '飞书项目群' }),
-              el('small', { text: '企业自建应用，自动回溯群消息与云文档引用' }),
+              el('strong', { text: '飞书群聊' }),
+              el('small', { text: '支持长连接实时接收，免公网域名' }),
             ),
             el('span', { class: 'gateway-action' }, el('span', { text: '连接飞书' }), svgIcon('i-chevron', 14, 14)),
+            ),
+            el('button', {
+              type: 'button', class: 'gateway-row', id: 'dingtalk-add-btn',
+              onClick: () => setMailForm(true, 'dingtalk'),
+            },
+            el('span', { class: 'source-catalog-badge tone-blue', 'aria-hidden': 'true', text: '钉钉' }),
+            el('span', { class: 'gateway-copy' },
+              el('strong', { text: '钉钉群聊' }),
+              el('small', { text: 'Stream 长连接内网直连，免公网域名' }),
+            ),
+            el('span', { class: 'gateway-action' }, el('span', { text: '连接钉钉' }), svgIcon('i-chevron', 14, 14)),
             ),
             el('button', {
               type: 'button', class: 'gateway-row', id: 'wecom-add-btn',
@@ -1737,7 +1749,7 @@ function renderGovernanceBody() {
             el('span', { class: 'source-catalog-badge tone-gold', 'aria-hidden': 'true', text: '企微' }),
             el('span', { class: 'gateway-copy' },
               el('strong', { text: '企业微信' }),
-              el('small', { text: '会话内容存档服务，同步外部客户群与备注' }),
+              el('small', { text: '通过本地会话存档同步外部群' }),
             ),
             el('span', { class: 'gateway-action' }, el('span', { text: '连接企业微信' }), svgIcon('i-chevron', 14, 14)),
             ),
@@ -1747,10 +1759,10 @@ function renderGovernanceBody() {
             },
             el('span', { class: 'source-catalog-badge tone-neutral', 'aria-hidden': 'true', text: 'HOOK' }),
             el('span', { class: 'gateway-copy' },
-              el('strong', { text: 'Agent / Webhook 推送' }),
-              el('small', { text: '接收外部 Agent 汇报、监控告警或个人数据推送，统一进入人工审核' }),
+              el('strong', { text: 'Webhook 推送' }),
+              el('small', { text: '接收外部脚本、告警或 Agent 推送' }),
             ),
-            el('span', { class: 'gateway-action' }, el('span', { text: '创建 Webhook' }), svgIcon('i-chevron', 14, 14)),
+            el('span', { class: 'gateway-action' }, el('span', { text: '添加 Webhook' }), svgIcon('i-chevron', 14, 14)),
             ),
           ),
         ),
@@ -1761,13 +1773,14 @@ function renderGovernanceBody() {
     body.appendChild(el('div', { class: 'source-section-head' },
       el('div', {},
         el('h3', { text: `已接入来源（${conns.length}）` }),
-        el('p', { text: '可对每个来源单独设置自动获取或暂停同步，修改后立即生效' }),
+        el('p', { text: '可单独调整同步频率、编辑或停用' }),
       ),
       el('div', { class: 'source-section-actions' },
         el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true, 'mail') }),
         el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'feishu-add-btn', text: '连接飞书', onClick: () => setMailForm(true, 'feishu') }),
-        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企业微信', onClick: () => setMailForm(true, 'wecom') }),
-        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'webhook-add-btn', text: '创建 Webhook', onClick: () => setMailForm(true, 'webhook') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'dingtalk-add-btn', text: '连接钉钉', onClick: () => setMailForm(true, 'dingtalk') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企微', onClick: () => setMailForm(true, 'wecom') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'webhook-add-btn', text: '添加 Webhook', onClick: () => setMailForm(true, 'webhook') }),
       ),
     ));
 
@@ -1795,14 +1808,27 @@ function renderGovernanceBody() {
       const scopes = conn.cursors || [];
       const configuredScopeCount = Array.isArray(conn.scope?.chatIds)
         ? conn.scope.chatIds.length
-        : Array.isArray(conn.scope?.approvedRooms)
-          ? conn.scope.approvedRooms.length
-          : 0;
+        : Array.isArray(conn.scope?.conversationIds)
+          ? conn.scope.conversationIds.length
+          : Array.isArray(conn.scope?.approvedRooms)
+            ? conn.scope.approvedRooms.length
+            : 0;
+      const realtimeLabel = conn.realtime?.supported
+        ? conn.realtime.state === 'connected'
+          ? '长连接实时监听中'
+          : conn.realtime.state === 'reconnecting'
+            ? '长连接重连中'
+            : conn.realtime.state === 'error'
+              ? '长连接异常'
+              : conn.realtime.enabled
+                ? '长连接模式'
+                : '仅定时拉取'
+        : null;
       const scopeSummaryText = scopes.length > 0
-        ? `${channelLabel} · ${scopes.length} 个同步范围`
+        ? `${channelLabel}${realtimeLabel ? ` · ${realtimeLabel}` : ''} · ${scopes.length} 个同步范围`
         : configuredScopeCount > 0
-          ? `${channelLabel} · 已配置 ${configuredScopeCount} 个群（待首次同步）`
-          : `${channelLabel} · 待首次同步`;
+          ? `${channelLabel}${realtimeLabel ? ` · ${realtimeLabel}` : ''} · 已配置 ${configuredScopeCount} 个会话`
+          : `${channelLabel}${realtimeLabel ? ` · ${realtimeLabel}` : ''} · 待首次同步`;
       const incompleteScopes = scopes.filter((scope) => scope.coverageStatus !== 'complete');
       otherGrid.appendChild(
         el('article', { class: `source-card source-card-compact${isRevoked || ['gap', 'partial'].includes(conn.coverageStatus) ? ' has-attention' : ''}` },
@@ -1881,12 +1907,12 @@ function renderGovernanceBody() {
         el('button', {
           type: 'button',
           class: 'btn-secondary btn-sm',
-          text: '重新计算身份归并建议',
+          text: '刷新合并建议',
           onClick: async () => {
             try {
               await apiFetch('/api/v1/identity-suggestions/recompute', { method: 'POST', body: JSON.stringify({}) });
               await refreshGovernanceData();
-              showToast('已更新跨渠道身份建议');
+              showToast('已刷新联系人合并建议');
             } catch (err) {
               showToast(`重算失败: ${err.message}`, { error: true });
             }
@@ -1897,7 +1923,7 @@ function renderGovernanceBody() {
 
     const suggestions = state.governance.suggestions;
     if (suggestions.length === 0) {
-      body.appendChild(el('p', { class: 'gov-meta', text: '当前没有待确认的跨渠道身份建议。' }));
+      body.appendChild(el('p', { class: 'gov-meta', text: '暂无待确认的联系人合并。' }));
       return;
     }
 
@@ -2044,17 +2070,17 @@ function renderGovernanceBody() {
       },
     },
     el('div', { class: 'gov-card-head' },
-      el('h3', { text: '每日定时简报设置' }),
+      el('h3', { text: '每日简报时间' }),
       el('span', {
         class: `status-badge ${existingRule ? (existingRule.enabled ? 'tone-green' : 'tone-neutral') : 'tone-neutral'}`,
-        text: existingRule ? (existingRule.enabled ? `已开启 · ${existingRule.dailyBriefTime || '09:00'}` : '已关闭') : '尚未配置',
+        text: existingRule ? (existingRule.enabled ? `已开启 · ${existingRule.dailyBriefTime || '09:00'}` : '已关闭') : '未开启',
       }),
     ),
     el('p', {
       class: 'gov-meta',
       text: state.sampleData
-        ? '当前为样例模式，切回真实工作区后可自定义每日定时简报时间与免打扰时段。'
-        : '后台同步进程（npm run start:all 或 start:worker）会按此处时间自动汇总每日简报；如需同步发到飞书私信，可填入飞书 Open ID。',
+        ? '样例模式仅演示，切回真实工作区后可自定义时间。'
+        : '按设定时间自动生成简报；填飞书 Open ID 可同步私信推送。',
     }),
     el('div', { class: 'brief-rule-grid' },
       el('label', { class: 'sync-toggle-label' }, enabledInput, el('span', { text: '开启每日定时简报' })),
@@ -2540,6 +2566,9 @@ function bindEvents() {
   $('feishu-discover-chats-btn')?.addEventListener('click', () => {
     void discoverFeishuChats({ apiFetch });
   });
+  $('dingtalk-connection-form')?.addEventListener('submit', (event) =>
+    submitDingtalkConnection(event, { apiFetch, refreshGovernanceData }),
+  );
   $('wecom-connection-form')?.addEventListener('submit', (event) =>
     submitWecomConnection(event, { apiFetch, refreshGovernanceData }),
   );
@@ -2551,6 +2580,9 @@ function bindEvents() {
   });
   $('feishu-test-btn')?.addEventListener('click', () => {
     void testDraftSourceConnection('feishu', { apiFetch });
+  });
+  $('dingtalk-test-btn')?.addEventListener('click', () => {
+    void testDraftSourceConnection('dingtalk', { apiFetch });
   });
   $('wecom-test-btn')?.addEventListener('click', () => {
     void testDraftSourceConnection('wecom', { apiFetch });

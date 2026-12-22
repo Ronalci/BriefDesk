@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rmdir, stat, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 export function sha256(input) {
@@ -98,4 +98,103 @@ export async function readEvidenceFile(vaultDir, relativePath, expectedHash = nu
     throw new Error(`文件库完整性校验失败: ${relativePath}`);
   }
   return JSON.parse(data.toString('utf8'));
+}
+
+function sanitizePathSegment(value, fallback = 'default', maxLen = 48) {
+  const cleaned = String(value || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, maxLen);
+  return cleaned || fallback;
+}
+
+/**
+ * Persist an email/IM attachment locally under `vault/media/{channel}_{scopeId}/`
+ * with content-addressed deduplication and atomic 0600 file writes.
+ */
+export async function writeMediaAttachment(
+  vaultDir,
+  { channel = 'misc', scopeId = 'default', filename = 'attachment.bin', content } = {},
+) {
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(content || '');
+  const contentHash = sha256(buf);
+  const safeChannel = sanitizePathSegment(channel, 'misc', 24);
+  const safeScope = sanitizePathSegment(scopeId, 'default', 48);
+  const safeFile = sanitizePathSegment(filename, 'attachment.bin', 64);
+  const relativePath = join('media', `${safeChannel}_${safeScope}`, `${contentHash.slice(0, 12)}_${safeFile}`);
+  return writeContentAddressedFile(vaultDir, relativePath, buf, contentHash);
+}
+
+/**
+ * Remove expired local attachment files under `vault/media/` older than `retentionDays`.
+ * `retentionDays <= 0` disables automatic pruning (matches MEDIA_RETENTION_DAYS=0).
+ */
+export async function pruneExpiredMedia(
+  vaultDir,
+  { retentionDays = 30, nowMs = Date.now() } = {},
+) {
+  const days = Number(retentionDays);
+  if (!Number.isFinite(days) || days <= 0) {
+    return { disabled: true, retentionDays: 0, deletedFiles: 0, deletedBytes: 0, removedDirs: 0 };
+  }
+
+  const mediaRoot = resolve(vaultDir, 'media');
+  const cutoffMs = nowMs - days * 24 * 60 * 60 * 1000;
+  let deletedFiles = 0;
+  let deletedBytes = 0;
+  let removedDirs = 0;
+
+  let sessionDirs;
+  try {
+    sessionDirs = await readdir(mediaRoot, { withFileTypes: true });
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      return { disabled: false, retentionDays: days, deletedFiles: 0, deletedBytes: 0, removedDirs: 0 };
+    }
+    throw err;
+  }
+
+  for (const entry of sessionDirs) {
+    if (!entry.isDirectory()) continue;
+    const sessionPath = join(mediaRoot, entry.name);
+    let files;
+    try {
+      files = await readdir(sessionPath, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    let remaining = 0;
+    for (const fileEntry of files) {
+      if (!fileEntry.isFile()) {
+        remaining += 1;
+        continue;
+      }
+      const filePath = join(sessionPath, fileEntry.name);
+      try {
+        const info = await stat(filePath);
+        if (info.mtimeMs < cutoffMs) {
+          await unlink(filePath);
+          deletedFiles += 1;
+          deletedBytes += info.size;
+        } else {
+          remaining += 1;
+        }
+      } catch {
+        remaining += 1;
+      }
+    }
+
+    if (remaining === 0) {
+      try {
+        await rmdir(sessionPath);
+        removedDirs += 1;
+      } catch {
+        // ignore if concurrently populated
+      }
+    }
+  }
+
+  return { disabled: false, retentionDays: days, deletedFiles, deletedBytes, removedDirs };
 }

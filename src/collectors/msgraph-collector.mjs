@@ -1,5 +1,10 @@
 import { normalizeNativeId } from '../db/store.mjs';
 import { writeRawBlob } from '../db/vault.mjs';
+import {
+  DEFAULT_MAX_ATTACHMENT_TEXT_BYTES,
+  extractAttachmentText,
+  truncateHeadTail,
+} from '../lib/attachment-parser.mjs';
 import { syncMsGraphCalendar } from './msgraph-calendar.mjs';
 import {
   buildEmailIdentityObj,
@@ -197,10 +202,8 @@ function normalizeGraphAttachments(rawList, parsedMime) {
       const sizeBytes = Number(att.size ?? rawBytes?.length ?? 0);
 
       const isSimpleText = TEXT_ATTACHMENT_TYPES.has(contentType) && sizeBytes <= 128 * 1024;
-      if (isSimpleText && (rawBytes || att.text != null)) {
-        const decodedText = (att.text != null ? String(att.text) : rawBytes.toString('utf8'))
-          .replace(/\r\n/g, '\n')
-          .trim();
+      if (att.text != null && isSimpleText) {
+        const truncated = truncateHeadTail(String(att.text), DEFAULT_MAX_ATTACHMENT_TEXT_BYTES);
         attachments.push({
           id: att.id || null,
           filename,
@@ -209,9 +212,46 @@ function normalizeGraphAttachments(rawList, parsedMime) {
           isInline: Boolean(att.isInline),
           parsed: true,
           status: 'parsed',
+          truncated: truncated.truncated,
         });
-        if (decodedText) {
-          parsedTextParts.push(`[文本附件: ${filename}]\n${decodedText}`);
+        if (truncated.text) {
+          parsedTextParts.push(`[附件原文: ${filename}]\n${truncated.text}`);
+        }
+      } else if (rawBytes) {
+        const extracted = extractAttachmentText({
+          buffer: rawBytes,
+          filename,
+          contentType,
+          maxTextBytes: DEFAULT_MAX_ATTACHMENT_TEXT_BYTES,
+        });
+        if (extracted.ok) {
+          attachments.push({
+            id: att.id || null,
+            filename,
+            contentType,
+            format: extracted.format,
+            sizeBytes,
+            isInline: Boolean(att.isInline),
+            parsed: true,
+            status: 'parsed',
+            truncated: extracted.truncated,
+            originalTextBytes: extracted.originalBytes,
+          });
+          if (extracted.text) {
+            const label = extracted.truncated ? `附件原文(${extracted.format}·保留头尾)` : `附件原文(${extracted.format})`;
+            parsedTextParts.push(`[${label}: ${filename}]\n${extracted.text}`);
+          }
+        } else {
+          attachments.push({
+            id: att.id || null,
+            filename,
+            contentType,
+            sizeBytes,
+            isInline: Boolean(att.isInline),
+            parsed: false,
+            status: 'unparsed',
+            reason: extracted.reason || 'complex_or_binary_attachment_not_auto_parsed',
+          });
         }
       } else if (isSimpleText && !rawBytes && att.text == null) {
         attachments.push({

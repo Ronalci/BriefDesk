@@ -5,6 +5,11 @@ import libmime from 'libmime';
 import libqp from 'libqp';
 import { writeRawBlob } from '../db/vault.mjs';
 import { normalizeNativeId } from '../db/store.mjs';
+import {
+  DEFAULT_MAX_ATTACHMENT_TEXT_BYTES,
+  extractAttachmentText,
+  isCandidateParseableAttachment,
+} from '../lib/attachment-parser.mjs';
 
 export const PUBLIC_EMAIL_DOMAINS = new Set([
   'gmail.com',
@@ -281,11 +286,10 @@ export function parseRawEmail(rawSource, envelopeFallback = null) {
       disposition !== 'attachment' &&
       !filename;
 
-    // Avoid decoding multi-MB binary attachments only to measure byte length and discard
-    const isLargeBinary =
-      !isInlineText &&
-      !TEXT_ATTACHMENT_TYPES.has(mimeType) &&
-      entBodyBuf.length > 512 * 1024;
+    // Avoid decoding multi-MB non-parseable binary attachments only to measure byte length and discard
+    const candidateParseable = isCandidateParseableAttachment(filename, mimeType);
+    const maxDecodeBytes = candidateParseable ? 5 * 1024 * 1024 : 512 * 1024;
+    const isLargeBinary = !isInlineText && entBodyBuf.length > maxDecodeBytes;
     if (isLargeBinary) {
       const normalizedCte = String(cte || '').trim().toLowerCase();
       const approxBytes =
@@ -322,37 +326,45 @@ export function parseRawEmail(rawSource, envelopeFallback = null) {
       return;
     }
 
-    // Check if it's a lightweight text attachment we can safely parse
-    const isSimpleTextAttachment =
-      TEXT_ATTACHMENT_TYPES.has(mimeType) && decodedBuf.length <= 128 * 1024;
-    if (isSimpleTextAttachment) {
-      const decodedText = decodeTextBuffer(decodedBuf, ct.params?.charset).replace(/\r\n/g, '\n').trim();
-      const attName = filename || `attachment-${partId}.txt`;
+    // Unified attachment text extraction (TXT/MD/CSV/HTML/JSON/PDF + sniffed plain text) with head/tail truncation
+    const attName = filename || `attachment-${partId}`;
+    const extracted = extractAttachmentText({
+      buffer: decodedBuf,
+      filename: attName,
+      contentType: mimeType,
+      decodeText: (buf) => decodeTextBuffer(buf, ct.params?.charset),
+      maxTextBytes: DEFAULT_MAX_ATTACHMENT_TEXT_BYTES,
+    });
+    if (extracted.ok) {
       attachments.push({
         filename: attName,
         contentType: mimeType,
+        format: extracted.format,
         sizeBytes: decodedBuf.length,
         disposition: disposition || 'attachment',
         partId,
         parsed: true,
         status: 'parsed',
+        truncated: extracted.truncated,
+        originalTextBytes: extracted.originalBytes,
       });
-      if (decodedText) {
-        parsedTextAttachments.push(`[文本附件: ${attName}]\n${decodedText}`);
+      if (extracted.text) {
+        const label = extracted.truncated ? `附件原文(${extracted.format}·保留头尾)` : `附件原文(${extracted.format})`;
+        parsedTextAttachments.push(`[${label}: ${attName}]\n${extracted.text}`);
       }
       return;
     }
 
-    // Complex or binary attachment (PDF, Excel, Word, ZIP, images, etc.) -> explicitly mark unparsed
+    // Complex, scanned/encrypted PDF, or binary attachment -> explicitly mark unparsed
     attachments.push({
-      filename: filename || `attachment-${partId}`,
+      filename: attName,
       contentType: mimeType,
       sizeBytes: decodedBuf.length,
       disposition: disposition || 'attachment',
       partId,
       parsed: false,
       status: 'unparsed',
-      reason: 'complex_or_binary_attachment_not_auto_parsed',
+      reason: extracted.reason || 'complex_or_binary_attachment_not_auto_parsed',
     });
   }
 

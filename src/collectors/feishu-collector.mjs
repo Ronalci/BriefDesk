@@ -1,7 +1,13 @@
 import { Domain, EventDispatcher, LoggerLevel, WSClient } from '@larksuiteoapi/node-sdk';
 import { normalizeConversationMode, normalizeConversationName } from '../connection-display.mjs';
+import { writeMediaAttachment } from '../db/vault.mjs';
 import { createFeishuDocumentTitleResolver } from '../feishu-documents.mjs';
 import { feishuClient } from '../feishu.mjs';
+import {
+  DEFAULT_MAX_ATTACHMENT_TEXT_BYTES,
+  extractAttachmentText,
+  isCandidateParseableAttachment,
+} from '../lib/attachment-parser.mjs';
 
 function parseJsonSafe(raw) {
   if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : null;
@@ -225,21 +231,28 @@ export function createFeishuCollector({
   client = null,
   appId = null,
   appSecret = null,
+  baseUrl = null,
   chats,
   overlapMs = 5 * 60_000,
   resolveUserProfile = null,
   autoFetchUserInfo = false,
+  downloadAttachment = null,
+  parseAttachments = false,
   now = () => Date.now(),
   wsClientFactory = null,
 } = {}) {
   if (!store) throw new Error('store is required');
-  const feishu = client || feishuClient({ appId, appSecret });
+  const feishu = client || feishuClient({ appId, appSecret, ...(baseUrl ? { baseUrl } : {}) });
   const chatConfigs = normalizeChatsConfig(chats);
   const profileCache = new Map();
   const chatMetadataCache = new Map();
   const documentTitles = createFeishuDocumentTitleResolver({ vaultDir: store.vaultDir, now });
   const activeRealtimeIds = new Set();
   let wsClient = null;
+  let realtimeState = 'idle'; // idle | connecting | connected | stopped | error
+  let realtimeStartedAt = null;
+  let realtimeLastEventAt = null;
+  let realtimeLastError = null;
 
   function buildConnectionObj(chat) {
     return {
@@ -370,6 +383,71 @@ export function createFeishuCollector({
       });
     }
 
+    const parsedAttachmentTexts = [];
+    const shouldTryAttachments =
+      !msg.deleted &&
+      extracted.attachments.length > 0 &&
+      (typeof downloadAttachment === 'function' ||
+        (parseAttachments && typeof feishu.downloadMessageResource === 'function'));
+
+    if (shouldTryAttachments) {
+      for (const att of extracted.attachments) {
+        if (att.parsed || !att.fileKey) continue;
+        if (att.contentType !== 'file' && !isCandidateParseableAttachment(att.filename, att.contentType)) {
+          continue;
+        }
+        try {
+          const downloaded =
+            typeof downloadAttachment === 'function'
+              ? await downloadAttachment({ messageId, chatId: msg.chat_id || chat.chatId, attachment: att })
+              : await feishu.downloadMessageResource(messageId, att.fileKey, 'file');
+          const buf = Buffer.isBuffer(downloaded)
+            ? downloaded
+            : Buffer.isBuffer(downloaded?.buffer)
+              ? downloaded.buffer
+              : null;
+          if (!buf || buf.length === 0) continue;
+
+          if (store.vaultDir) {
+            const stored = await writeMediaAttachment(store.vaultDir, {
+              channel: 'feishu',
+              scopeId: msg.chat_id || chat.chatId,
+              filename: att.filename || `${att.fileKey}.bin`,
+              content: buf,
+            });
+            att.mediaPath = stored.relativePath;
+            att.sizeBytes = stored.bytes;
+          }
+
+          const parsed = extractAttachmentText({
+            buffer: buf,
+            filename: att.filename,
+            contentType: downloaded?.contentType || '',
+            maxTextBytes: DEFAULT_MAX_ATTACHMENT_TEXT_BYTES,
+          });
+          if (parsed.ok) {
+            att.parsed = true;
+            att.status = 'parsed';
+            att.format = parsed.format;
+            att.truncated = parsed.truncated;
+            att.originalTextBytes = parsed.originalBytes;
+            delete att.reason;
+            const label = parsed.truncated ? `附件原文(${parsed.format}·保留头尾)` : `附件原文(${parsed.format})`;
+            parsedAttachmentTexts.push(`[${label}: ${att.filename || att.fileKey}]\n${parsed.text}`);
+          } else {
+            att.reason = parsed.reason || att.reason;
+          }
+        } catch {
+          // Keep attachment honestly marked unparsed on download error
+        }
+      }
+    }
+
+    const combinedText = [extracted.text || `[飞书 ${extracted.msgType} 消息]`, ...parsedAttachmentTexts]
+      .filter(Boolean)
+      .join('\n\n');
+    const unparsedAttachments = extracted.attachments.filter((att) => !att.parsed);
+
     return {
       nativeId: messageId,
       channel: 'feishu',
@@ -377,7 +455,7 @@ export function createFeishuCollector({
       allowedScope: chat.allowedScope,
       retracted: Boolean(msg.deleted),
       sender,
-      text: extracted.text || `[飞书 ${extracted.msgType} 消息]`,
+      text: combinedText,
       metadata: {
         chatId: msg.chat_id || chat.chatId,
         ...(chat.chatName ? { chatName: chat.chatName } : {}),
@@ -391,7 +469,8 @@ export function createFeishuCollector({
         updated: isUpdated,
         deleted: Boolean(msg.deleted),
         attachments: extracted.attachments,
-        hasUnparsedAttachments: extracted.attachments.length > 0,
+        unparsedAttachments,
+        hasUnparsedAttachments: unparsedAttachments.length > 0,
       },
     };
   }
@@ -634,28 +713,81 @@ export function createFeishuCollector({
     EventDispatcherClass = EventDispatcher,
     backfillOnStart = true,
   } = {}) {
+    if (wsClient && realtimeState === 'connected') {
+      return { wsClient, eventDispatcher: null, backfillResults: [] };
+    }
+    realtimeState = 'connecting';
+    realtimeLastError = null;
+
     const eventDispatcher = new EventDispatcherClass({}).register({
-      'im.message.receive_v1': (data) => handleRealtimeEvent(data),
-      'im.message.recalled_v1': (data) => handleRecallEvent(data),
+      'im.message.receive_v1': (data) => {
+        realtimeLastEventAt = new Date(now()).toISOString();
+        return handleRealtimeEvent(data);
+      },
+      'im.message.recalled_v1': (data) => {
+        realtimeLastEventAt = new Date(now()).toISOString();
+        return handleRecallEvent(data);
+      },
     });
 
-    if (typeof wsClientFactory === 'function') {
-      wsClient = await wsClientFactory({ eventDispatcher });
-    } else {
-      if (!appId || !appSecret) {
-        throw new Error('启动飞书长连接需要 appId 和 appSecret');
+    try {
+      if (typeof wsClientFactory === 'function') {
+        wsClient = await wsClientFactory({ eventDispatcher });
+      } else {
+        if (!appId || !appSecret) {
+          throw new Error('启动飞书长连接需要 appId 和 appSecret');
+        }
+        const resolvedDomain =
+          typeof baseUrl === 'string' && /larksuite\.com/i.test(baseUrl)
+            ? Domain.Lark
+            : Domain.Feishu;
+        wsClient = new WSClientClass({
+          appId,
+          appSecret,
+          domain: resolvedDomain,
+          loggerLevel: LoggerLevel.warn,
+        });
       }
-      wsClient = new WSClientClass({
-        appId,
-        appSecret,
-        domain: Domain.Feishu,
-        loggerLevel: LoggerLevel.warn,
-      });
-    }
 
-    await wsClient.start({ eventDispatcher });
-    const backfillResults = backfillOnStart ? await syncAll() : [];
-    return { wsClient, eventDispatcher, backfillResults };
+      await wsClient.start({ eventDispatcher });
+      realtimeState = 'connected';
+      realtimeStartedAt = new Date(now()).toISOString();
+      const backfillResults = backfillOnStart ? await syncAll() : [];
+      return { wsClient, eventDispatcher, backfillResults };
+    } catch (error) {
+      realtimeState = 'error';
+      realtimeLastError = error instanceof Error ? error.message : String(error);
+      wsClient = null;
+      throw error;
+    }
+  }
+
+  async function stopRealtime() {
+    const active = wsClient;
+    wsClient = null;
+    realtimeState = 'stopped';
+    if (active) {
+      try {
+        if (typeof active.close === 'function') {
+          await active.close({ force: true });
+        } else if (typeof active.stop === 'function') {
+          await active.stop();
+        }
+      } catch {
+        // ignore close errors on shutdown
+      }
+    }
+    return getRealtimeStatus();
+  }
+
+  function getRealtimeStatus() {
+    return {
+      active: realtimeState === 'connected' || realtimeState === 'connecting',
+      state: realtimeState,
+      startedAt: realtimeStartedAt,
+      lastEventAt: realtimeLastEventAt,
+      lastError: realtimeLastError,
+    };
   }
 
   return {
@@ -664,6 +796,8 @@ export function createFeishuCollector({
     handleRealtimeEvent,
     handleRecallEvent,
     startRealtime,
+    stopRealtime,
+    getRealtimeStatus,
     getWsClient: () => wsClient,
     getApprovedChats: () => [...chatConfigs.values()],
   };

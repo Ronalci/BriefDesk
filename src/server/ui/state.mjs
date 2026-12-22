@@ -4,6 +4,7 @@ export const DEVICE_STORAGE_KEY = 'briefdesk_device_name';
 export const CHANNEL_LABELS = {
   email: '邮件',
   feishu: '飞书',
+  dingtalk: '钉钉',
   wecom: '企微',
   msgraph: 'M365',
   public: '公开信源',

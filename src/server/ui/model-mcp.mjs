@@ -1,12 +1,16 @@
 import { clearNode, el, formatLocalTime, showToast, svgIcon } from './dom.mjs';
 
 const DEFAULT_MODEL_PRESETS = [
-  { id: 'deepseek', label: 'DeepSeek（OpenAI 兼容）', provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat', requiresApiKey: true, hint: '填入 DeepSeek API Key 即可用于真实简报与草稿生成。' },
-  { id: 'openai', label: 'OpenAI', provider: 'openai', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: true, hint: '填入 OpenAI API Key，或修改端点接入企业代理。' },
-  { id: 'anthropic', label: 'Anthropic Claude', provider: 'anthropic', baseUrl: 'https://api.anthropic.com', defaultModel: 'claude-sonnet-4-5', requiresApiKey: true, hint: '使用 Anthropic Messages 接口（支持 Claude / DeepSeek Anthropic 端点）。' },
-  { id: 'ollama', label: 'Ollama 本地模型（免 Key）', provider: 'ollama', baseUrl: 'http://127.0.0.1:11434', defaultModel: 'qwen3:14b', requiresApiKey: false, hint: '推理完全留在本机或内网，无需 API Key。' },
-  { id: 'custom_openai', label: '自定义 OpenAI 兼容端点', provider: 'openai', baseUrl: '', defaultModel: '', requiresApiKey: true, hint: '适用于 vLLM、OneAPI、SiliconFlow、通义千问、Moonshot 等兼容端点。' },
-  { id: 'mock', label: '离线 Mock（仅演示/测试）', provider: 'mock', baseUrl: '', defaultModel: 'mock-deterministic-v1', requiresApiKey: false, hint: '离线模拟模型，不发起网络请求。' },
+  { id: 'deepseek', label: 'DeepSeek', provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat', requiresApiKey: true, hint: '填入 DeepSeek API Key 即可使用。' },
+  { id: 'aliyun', label: '通义千问（阿里云）', provider: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModel: 'qwen-plus', requiresApiKey: true, hint: '推荐 qwen-plus 主用，qwen-turbo 辅助提取。' },
+  { id: 'volcengine', label: '豆包（火山引擎）', provider: 'openai', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultModel: 'doubao-1-5-pro-32k-250115', requiresApiKey: true, hint: '填入火山方舟 API Key 与模型或接入点 ID。' },
+  { id: 'zhipu', label: '智谱 GLM', provider: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultModel: 'glm-4-plus', requiresApiKey: true, hint: '填入智谱 API Key 即可使用。' },
+  { id: 'moonshot', label: 'Kimi（Moonshot）', provider: 'openai', baseUrl: 'https://api.moonshot.cn/v1', defaultModel: 'moonshot-v1-8k', requiresApiKey: true, hint: '填入 Moonshot API Key 即可使用。' },
+  { id: 'openai', label: 'OpenAI', provider: 'openai', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: true, hint: '填入 OpenAI API Key，或改成企业代理地址。' },
+  { id: 'anthropic', label: 'Claude（Anthropic）', provider: 'anthropic', baseUrl: 'https://api.anthropic.com', defaultModel: 'claude-sonnet-4-5', requiresApiKey: true, hint: '支持 Claude 与 DeepSeek Anthropic 接口。' },
+  { id: 'ollama', label: 'Ollama 本地模型（免 Key）', provider: 'ollama', baseUrl: 'http://127.0.0.1:11434', defaultModel: 'qwen3:14b', requiresApiKey: false, hint: '全本地运行，免 Key；需先启动 ollama serve。' },
+  { id: 'custom_openai', label: '自定义接口（OpenAI 兼容）', provider: 'openai', baseUrl: '', defaultModel: '', requiresApiKey: true, hint: '适用于 vLLM、OneAPI、SiliconFlow 等兼容服务。' },
+  { id: 'mock', label: '离线模拟（仅演示）', provider: 'mock', baseUrl: '', defaultModel: 'mock-deterministic-v1', requiresApiKey: false, hint: '仅离线模拟，不发请求。' },
 ];
 
 async function copyText(text, okMsg = '已复制到剪贴板') {
@@ -42,6 +46,15 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     : DEFAULT_MODEL_PRESETS;
   const primary = settings.primary || { preset: 'mock', provider: 'mock', baseUrl: '', model: 'mock-deterministic-v1', hasApiKey: false };
   const review = settings.review || { enabled: false, preset: primary.preset, provider: primary.provider, baseUrl: primary.baseUrl, model: primary.model, hasApiKey: false };
+  const utility = settings.utility || { enabled: false, preset: primary.preset, provider: primary.provider, baseUrl: primary.baseUrl, model: primary.model, hasApiKey: false };
+  const failover = settings.failover || { enabled: false, providers: [] };
+  const primaryFailover = failover.providers?.[0] || {
+    preset: 'aliyun',
+    provider: 'openai',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
+    hasApiKey: false,
+  };
   const latest = data.latestPreflight || null;
   const isDemo = Boolean(state.sampleData);
 
@@ -53,10 +66,10 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
   const providerSelect = el(
     'select',
     { id: 'model-provider-select', name: 'provider' },
-    el('option', { value: 'openai', text: 'OpenAI 兼容 (/chat/completions)', selected: primary.provider === 'openai' }),
-    el('option', { value: 'anthropic', text: 'Anthropic Messages (/v1/messages)', selected: primary.provider === 'anthropic' }),
-    el('option', { value: 'ollama', text: 'Ollama 本地 (/api/chat)', selected: primary.provider === 'ollama' }),
-    el('option', { value: 'mock', text: '离线 Mock', selected: primary.provider === 'mock' }),
+    el('option', { value: 'openai', text: 'OpenAI 兼容', selected: primary.provider === 'openai' }),
+    el('option', { value: 'anthropic', text: 'Anthropic', selected: primary.provider === 'anthropic' }),
+    el('option', { value: 'ollama', text: 'Ollama 本地', selected: primary.provider === 'ollama' }),
+    el('option', { value: 'mock', text: '离线模拟', selected: primary.provider === 'mock' }),
   );
   const baseUrlInput = el('input', {
     id: 'model-base-url-input',
@@ -78,13 +91,13 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'password',
     autocomplete: 'new-password',
     placeholder: primary.hasApiKey
-      ? `已加密保存（${primary.apiKeyHint || '••••'}），留空保持不变`
-      : '填入 API Key（仅加密保存在本机）',
+      ? `已保存（${primary.apiKeyHint || '••••'}），留空不变`
+      : '填入 API Key（仅存本机）',
   });
   const presetHint = el('p', { class: 'gov-meta mail-form-wide', id: 'model-preset-hint', text: '' });
 
-  const baseUrlLabel = el('label', {}, '接口地址 (Base URL)', baseUrlInput);
-  const apiKeyLabel = el('label', { class: 'mail-form-wide' }, 'API Key（本地加密存储）', apiKeyInput);
+  const baseUrlLabel = el('label', {}, '接口地址', baseUrlInput);
+  const apiKeyLabel = el('label', { class: 'mail-form-wide' }, 'API Key', apiKeyInput);
 
   function syncFieldVisibility(fromPresetChange = false) {
     const selectedPreset = presets.find((p) => p.id === presetSelect.value);
@@ -98,7 +111,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     const needsKey = prov === 'openai' || prov === 'anthropic';
     baseUrlLabel.hidden = isMock;
     apiKeyLabel.hidden = !needsKey;
-    presetHint.textContent = selectedPreset?.hint || '保存后 API 与后台 Worker 立即生效，无需重启服务。';
+    presetHint.textContent = selectedPreset?.hint || '保存后立即生效，无需重启。';
   }
 
   presetSelect.addEventListener('change', () => syncFieldVisibility(true));
@@ -115,40 +128,162 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     'select',
     { id: 'review-provider-select', name: 'reviewProvider' },
     el('option', { value: 'openai', text: 'OpenAI 兼容', selected: review.provider === 'openai' }),
-    el('option', { value: 'anthropic', text: 'Anthropic Messages', selected: review.provider === 'anthropic' }),
+    el('option', { value: 'anthropic', text: 'Anthropic', selected: review.provider === 'anthropic' }),
     el('option', { value: 'ollama', text: 'Ollama 本地', selected: review.provider === 'ollama' }),
-    el('option', { value: 'mock', text: '离线 Mock', selected: review.provider === 'mock' }),
+    el('option', { value: 'mock', text: '离线模拟', selected: review.provider === 'mock' }),
   );
   const reviewBaseUrlInput = el('input', {
     id: 'review-base-url-input',
     type: 'url',
     value: review.baseUrl || '',
-    placeholder: '留空或填写独立复核端点',
+    placeholder: '留空同主模型',
   });
   const reviewModelInput = el('input', {
     id: 'review-model-name-input',
     type: 'text',
     value: review.model || '',
-    placeholder: '例如 deepseek-reasoner 或 claude-sonnet-4-5',
+    placeholder: '例如 deepseek-reasoner / claude-sonnet-4-5',
   });
   const reviewApiKeyInput = el('input', {
     id: 'review-api-key-input',
     type: 'password',
     autocomplete: 'new-password',
     placeholder: review.hasApiKey
-      ? `已加密保存（${review.apiKeyHint || '••••'}），留空保持不变`
-      : '可选：留空则同端点复用主模型 Key',
+      ? `已保存（${review.apiKeyHint || '••••'}），留空不变`
+      : '可选，同地址留空复用主 Key',
   });
   const reviewGrid = el(
     'div',
     { class: 'mail-form-grid', hidden: !review.enabled },
-    el('label', {}, '复核协议', reviewProviderSelect),
-    el('label', {}, '复核模型名称', reviewModelInput),
-    el('label', {}, '复核接口地址', reviewBaseUrlInput),
-    el('label', {}, '复核 API Key（可选）', reviewApiKeyInput),
+    el('label', {}, '协议', reviewProviderSelect),
+    el('label', {}, '复核模型', reviewModelInput),
+    el('label', {}, '接口地址', reviewBaseUrlInput),
+    el('label', {}, 'API Key（可选）', reviewApiKeyInput),
   );
   reviewToggle.addEventListener('change', () => {
+    if (reviewToggle.checked && reviewProviderSelect.value === 'mock' && providerSelect.value !== 'mock') {
+      reviewProviderSelect.value = providerSelect.value;
+      if (!reviewBaseUrlInput.value.trim() && baseUrlInput.value.trim()) {
+        reviewBaseUrlInput.value = baseUrlInput.value.trim();
+      }
+      if (!reviewModelInput.value.trim() || /^mock/i.test(reviewModelInput.value.trim())) {
+        reviewModelInput.value = modelNameInput.value.trim();
+      }
+    }
     reviewGrid.hidden = !reviewToggle.checked;
+  });
+
+  // Optional utility model (cheap/fast model for Stage 1 per-source extraction)
+  const utilityToggle = el('input', {
+    type: 'checkbox',
+    id: 'utility-model-enabled',
+    checked: Boolean(utility.enabled),
+  });
+  const utilityProviderSelect = el(
+    'select',
+    { id: 'utility-provider-select', name: 'utilityProvider' },
+    el('option', { value: 'openai', text: 'OpenAI 兼容', selected: utility.provider === 'openai' }),
+    el('option', { value: 'anthropic', text: 'Anthropic', selected: utility.provider === 'anthropic' }),
+    el('option', { value: 'ollama', text: 'Ollama 本地', selected: utility.provider === 'ollama' }),
+    el('option', { value: 'mock', text: '离线模拟', selected: utility.provider === 'mock' }),
+  );
+  const utilityBaseUrlInput = el('input', {
+    id: 'utility-base-url-input',
+    name: 'utilityBaseUrl',
+    type: 'url',
+    value: utility.baseUrl || '',
+    placeholder: '留空同主模型',
+  });
+  const utilityModelInput = el('input', {
+    id: 'utility-model-name-input',
+    name: 'utilityModel',
+    type: 'text',
+    value: utility.model || '',
+    placeholder: '例如 qwen-turbo / glm-4-flash',
+  });
+  const utilityApiKeyInput = el('input', {
+    id: 'utility-api-key-input',
+    name: 'utilityApiKey',
+    type: 'password',
+    autocomplete: 'new-password',
+    placeholder: utility.hasApiKey
+      ? `已保存（${utility.apiKeyHint || '••••'}），留空不变`
+      : '可选，同地址留空复用主 Key',
+  });
+  const utilityGrid = el(
+    'div',
+    { class: 'mail-form-grid', hidden: !utility.enabled },
+    el('label', {}, '协议', utilityProviderSelect),
+    el('label', {}, '快模型', utilityModelInput),
+    el('label', {}, '接口地址', utilityBaseUrlInput),
+    el('label', {}, 'API Key（可选）', utilityApiKeyInput),
+  );
+  utilityToggle.addEventListener('change', () => {
+    if (utilityToggle.checked && utilityProviderSelect.value === 'mock' && providerSelect.value !== 'mock') {
+      utilityProviderSelect.value = providerSelect.value;
+      if (!utilityBaseUrlInput.value.trim() && baseUrlInput.value.trim()) {
+        utilityBaseUrlInput.value = baseUrlInput.value.trim();
+      }
+      if (!utilityModelInput.value.trim() || /^mock/i.test(utilityModelInput.value.trim())) {
+        utilityModelInput.value = modelNameInput.value.trim();
+      }
+    }
+    utilityGrid.hidden = !utilityToggle.checked;
+  });
+
+  // Optional provider failover backup (fast-fail on 401/403/429/5xx)
+  const failoverToggle = el('input', {
+    type: 'checkbox',
+    id: 'failover-model-enabled',
+    checked: Boolean(failover.enabled),
+  });
+  const failoverPresetSelect = el(
+    'select',
+    { id: 'failover-preset-select', name: 'failoverPreset' },
+    ...presets
+      .filter((p) => p.provider !== 'mock' && p.provider !== 'ollama')
+      .map((p) => el('option', { value: p.id, text: p.label, selected: p.id === primaryFailover.preset })),
+  );
+  const failoverBaseUrlInput = el('input', {
+    id: 'failover-base-url-input',
+    name: 'failoverBaseUrl',
+    type: 'url',
+    value: primaryFailover.baseUrl || '',
+    placeholder: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  });
+  const failoverModelInput = el('input', {
+    id: 'failover-model-name-input',
+    name: 'failoverModel',
+    type: 'text',
+    value: primaryFailover.model || '',
+    placeholder: '例如 qwen-plus / glm-4-plus',
+  });
+  const failoverApiKeyInput = el('input', {
+    id: 'failover-api-key-input',
+    name: 'failoverApiKey',
+    type: 'password',
+    autocomplete: 'new-password',
+    placeholder: primaryFailover.hasApiKey
+      ? `已保存（${primaryFailover.apiKeyHint || '••••'}），留空不变`
+      : '填入备用 API Key',
+  });
+  failoverPresetSelect.addEventListener('change', () => {
+    const picked = presets.find((p) => p.id === failoverPresetSelect.value);
+    if (picked) {
+      if (picked.baseUrl !== undefined) failoverBaseUrlInput.value = picked.baseUrl;
+      if (picked.defaultModel !== undefined) failoverModelInput.value = picked.defaultModel;
+    }
+  });
+  const failoverGrid = el(
+    'div',
+    { class: 'mail-form-grid', hidden: !failover.enabled },
+    el('label', {}, '备用服务商', failoverPresetSelect),
+    el('label', {}, '备用模型', failoverModelInput),
+    el('label', {}, '接口地址', failoverBaseUrlInput),
+    el('label', {}, 'API Key', failoverApiKeyInput),
+  );
+  failoverToggle.addEventListener('change', () => {
+    failoverGrid.hidden = !failoverToggle.checked;
   });
 
   const testResultBox = el('div', { class: 'model-test-result', id: 'model-test-result', hidden: !latest });
@@ -164,13 +299,13 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     testResultBox.appendChild(
       el('strong', {
         text: ok
-          ? `连通性测试通过 · ${pf.model || pf.provider}（${pf.latencyMs ?? 0} ms）`
-          : `测试未通过：${errMsg || pf?.error || '请检查地址、模型名与 API Key'}`,
+          ? `连接正常 · ${pf.model || pf.provider}（${pf.latencyMs ?? 0} ms）`
+          : `连接失败：${errMsg || pf?.error || '请检查地址、模型和 Key'}`,
       }),
     );
     const metaParts = [];
     if (pf?.checkedAt) metaParts.push(`检查于 ${formatLocalTime(pf.checkedAt)}`);
-    if (schemaValid === true) metaParts.push('结构化 JSON Schema 校验通过');
+    if (schemaValid === true) metaParts.push('输出格式正常');
     if (pf?.inputTokens || pf?.outputTokens) metaParts.push(`Tokens ${pf.inputTokens}/${pf.outputTokens}`);
     if (metaParts.length) {
       testResultBox.appendChild(el('span', { class: 'gov-meta', text: metaParts.join(' · ') }));
@@ -246,12 +381,35 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
                   ...(reviewApiKeyInput.value.trim() ? { apiKey: reviewApiKeyInput.value.trim() } : {}),
                 }
               : { enabled: false },
+            utility: utilityToggle.checked
+              ? {
+                  enabled: true,
+                  provider: utilityProviderSelect.value,
+                  baseUrl: utilityBaseUrlInput.value.trim(),
+                  model: utilityModelInput.value.trim(),
+                  ...(utilityApiKeyInput.value.trim() ? { apiKey: utilityApiKeyInput.value.trim() } : {}),
+                }
+              : { enabled: false },
+            failover: failoverToggle.checked
+              ? {
+                  enabled: true,
+                  providers: [
+                    {
+                      preset: failoverPresetSelect.value,
+                      provider: (presets.find((p) => p.id === failoverPresetSelect.value)?.provider) || 'openai',
+                      baseUrl: failoverBaseUrlInput.value.trim(),
+                      model: failoverModelInput.value.trim(),
+                      ...(failoverApiKeyInput.value.trim() ? { apiKey: failoverApiKeyInput.value.trim() } : {}),
+                    },
+                  ],
+                }
+              : { enabled: false, providers: [] },
           };
           await apiFetch('/api/v1/model/settings', {
             method: 'PUT',
             body: JSON.stringify(payload),
           });
-          showToast('模型配置已加密保存，API 与后台 Worker 已立即生效');
+          showToast('模型已保存，立即生效');
           await refreshModelSettings();
         } catch (err) {
           if (err.status !== 401) {
@@ -264,31 +422,47 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     },
     el('div', { class: 'source-section-head' },
       el('div', {},
-        el('h3', { text: '模型与推理端点' }),
+        el('h3', { text: 'AI 模型' }),
         el('p', {
           text: isDemo
-            ? '当前处于样例模式，仅在内存沙箱演示；切回真实工作区后配置会加密持久化。'
-            : '支持云端模型或本机 Ollama，API Key 仅加密保存在本机，保存后无需重启。',
+            ? '样例模式仅演示，切回真实工作区后保存生效。'
+            : '支持云端模型或本机 Ollama，密钥仅存本机，保存即生效。',
         }),
       ),
       el('span', {
         class: `status-badge ${primary.provider === 'mock' ? 'tone-neutral' : 'tone-green'}`,
-        text: settings.source === 'saved' ? `已配置 · ${primary.model || primary.provider}` : `环境默认 · ${primary.provider}`,
+        text: settings.source === 'saved' ? `已启用 · ${primary.model || primary.provider}` : `默认 · ${primary.provider}`,
       }),
     ),
     el('div', { class: 'mail-form-grid' },
-      el('label', {}, '快捷预设', presetSelect),
-      el('label', {}, '接口协议', providerSelect),
+      el('label', {}, '服务商', presetSelect),
+      el('label', {}, '协议', providerSelect),
       baseUrlLabel,
-      el('label', {}, '模型名称', modelNameInput),
+      el('label', {}, '模型', modelNameInput),
       apiKeyLabel,
       presetHint,
     ),
+    el('details', { class: 'model-review-details', open: Boolean(utility.enabled) },
+      el('summary', { text: '省钱分流（可选）' }),
+      el('label', { class: 'sync-toggle-label' },
+        utilityToggle,
+        el('span', { text: '提取原文时用便宜快模型，汇总与复核仍用主模型' }),
+      ),
+      utilityGrid,
+    ),
+    el('details', { class: 'model-review-details', open: Boolean(failover.enabled) },
+      el('summary', { text: '故障备用模型（可选）' }),
+      el('label', { class: 'sync-toggle-label' },
+        failoverToggle,
+        el('span', { text: '主模型限流或报错时自动切换备用模型（本机 Ollama 除外）' }),
+      ),
+      failoverGrid,
+    ),
     el('details', { class: 'model-review-details', open: Boolean(review.enabled) },
-      el('summary', { text: '高级：分层复核模型（可选）' }),
+      el('summary', { text: '独立复核模型（可选）' }),
       el('label', { class: 'sync-toggle-label' },
         reviewToggle,
-        el('span', { text: '高风险事项启用独立复核模型（例如小模型提取 + 强模型复核）' }),
+        el('span', { text: '重要事项改用更强模型单独复核' }),
       ),
       reviewGrid,
     ),
@@ -314,8 +488,8 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
     el('section', { class: 'mcp-setup-card' },
       el('div', { class: 'source-section-head' },
         el('div', {},
-          el('h3', { text: '只读 MCP 安全上下文网关' }),
-          el('p', { text: '让 Claude Desktop、Cursor 或其他外部 Agent 安全读取你的跨渠道已核实简报，无需交出邮箱和飞书密码。' }),
+          el('h3', { text: 'MCP 只读接入' }),
+          el('p', { text: '让 Claude Desktop、Cursor 只读查看你的简报，不暴露邮箱和群聊密码。' }),
         ),
         el('span', { class: 'status-badge tone-green', text: '只读 · 可撤权' }),
       ),
@@ -334,7 +508,7 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
       type: 'button',
       class: 'btn-secondary btn-sm',
       id: 'mcp-generate-scoped-btn',
-      text: '按勾选来源生成受限配置',
+      text: '生成受限配置',
       onClick: async () => {
         const selected = [...connChecks.entries()].filter(([, box]) => box.checked).map(([id]) => id);
         const allSelected = selected.length === availableConns.length;
@@ -350,8 +524,8 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
           currentConfigText = res.configJson || currentConfigText;
           codeBlock.textContent = currentConfigText;
           scopeStatus.textContent = allSelected
-            ? '已更新为全量授权范围配置'
-            : `已收敛为 ${res.scopedConnectionCount} 个来源（${res.scopedSourceCount} 条可见原文）`;
+            ? '已恢复全部来源'
+            : `已限制为 ${res.scopedConnectionCount} 个来源（${res.scopedSourceCount} 条原文）`;
           showToast(allSelected ? '已生成全量授权只读 MCP 配置' : `已生成受限 MCP 配置（限定 ${res.scopedConnectionCount} 个来源）`);
         } catch (err) {
           if (err.status !== 401) showToast(`生成受限配置失败: ${err.message}`, { error: true });
@@ -380,8 +554,8 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
       el('section', { class: 'mcp-setup-card' },
         el('div', { class: 'source-section-head' },
           el('div', {},
-            el('h3', { text: '按来源收敛外部 Agent 权限' }),
-            el('p', { text: '只勾选允许外部 Agent 读取的渠道（例如仅开放项目群，不开放高管邮箱），一键生成受限配置。' }),
+            el('h3', { text: '限制可读来源' }),
+            el('p', { text: '只勾选允许外部读取的渠道，生成受限配置。' }),
           ),
           genBtn,
         ),
@@ -389,7 +563,7 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
         el('div', { class: 'mcp-scope-footer' },
           el('label', { class: 'sync-toggle-label' },
             auditCheckbox,
-            el('span', { text: '启用只读访问审计日志（写入本地 mcp-audit.jsonl，可在「安全与审计」查看）' }),
+            el('span', { text: '记录只读访问日志（可在「安全记录」查看）' }),
           ),
           scopeStatus,
         ),
@@ -401,14 +575,14 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
     el('section', { class: 'mcp-setup-card' },
       el('div', { class: 'source-section-head' },
         el('div', {},
-          el('h3', { text: '一键配置 JSON（Claude Desktop / Cursor / 通用 MCP）' }),
-          el('p', { text: '复制到客户端的 MCP 配置文件即可直接使用，默认以操作系统级只读方式打开本地数据库。' }),
+          el('h3', { text: '客户端配置' }),
+          el('p', { text: '复制到 Claude Desktop 或 Cursor 的 MCP 配置即可，全程只读。' }),
         ),
         el('button', {
           type: 'button',
           class: 'btn-primary btn-sm icon-label',
           id: 'mcp-copy-config-btn',
-          onClick: () => copyText(currentConfigText, '已复制 MCP 配置 JSON'),
+          onClick: () => copyText(currentConfigText, '已复制 MCP 配置'),
         }, svgIcon('i-copy', 14, 14), el('span', { text: '复制配置' })),
       ),
       codeBlock,
@@ -419,8 +593,8 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
     el('section', { class: 'mcp-setup-card' },
       el('div', { class: 'source-section-head' },
         el('div', {},
-          el('h3', { text: '开放给外部 Agent 的 4 个只读工具' }),
-          el('p', { text: '所有工具均标记 readOnlyHint=true，绝不提供发邮件、发消息或修改本地数据的写接口。' }),
+          el('h3', { text: '4 个只读工具' }),
+          el('p', { text: '仅开放查询，不能代发消息或改数据。' }),
         ),
       ),
       el('div', { class: 'mcp-tools-grid' },
@@ -437,10 +611,10 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
 
 const AUDIT_CATEGORY_LABELS = {
   all: '全部',
-  guardrail: '判断护栏',
-  access: '权限与会话',
+  guardrail: '内容拦截',
+  access: '权限与设备',
   mcp: 'MCP 访问',
-  config: '系统变更',
+  config: '配置变更',
 };
 
 const AUDIT_SEVERITY_META = {
@@ -450,43 +624,43 @@ const AUDIT_SEVERITY_META = {
 };
 
 const AUDIT_ACTOR_LABELS = {
-  pipeline: '判断流水线',
-  mcp: '外部 MCP Agent',
-  user: '当前用户',
+  pipeline: '简报审核',
+  mcp: '外部 MCP',
+  user: '用户',
   admin: '管理员',
-  system: '系统护栏',
+  system: '系统',
 };
 
 export function renderAuditTrailView(body, { state, refreshAuditEvents }) {
   const data = state.governance.auditData;
   const activeCat = state.governance.auditCategory || 'all';
   if (!data) {
-    body.appendChild(el('p', { class: 'gov-meta', text: '正在加载安全护栏与审计记录…' }));
+    body.appendChild(el('p', { class: 'gov-meta', text: '正在加载安全记录…' }));
     return;
   }
 
   const s = data.summary || {};
   body.appendChild(
-    el('section', { class: 'audit-kpi-grid', 'aria-label': '安全护栏指标' },
+    el('section', { class: 'audit-kpi-grid', 'aria-label': '安全记录概览' },
       el('article', { class: 'audit-kpi-card' },
-        el('span', { class: 'audit-kpi-label', text: '程序校验拦截' }),
+        el('span', { class: 'audit-kpi-label', text: '规则拦截' }),
         el('strong', { class: 'audit-kpi-value', text: String(s.guardrailBlocks ?? 0) }),
-        el('small', { text: `累计 ${s.judgmentRuns ?? 0} 次判断运行` }),
+        el('small', { text: `共 ${s.judgmentRuns ?? 0} 次分析` }),
       ),
       el('article', { class: 'audit-kpi-card' },
-        el('span', { class: 'audit-kpi-label', text: '复核修正 / 待核实' }),
+        el('span', { class: 'audit-kpi-label', text: '复核拦截' }),
         el('strong', { class: 'audit-kpi-value', text: `${s.reviewerRevisions ?? 0} / ${s.pendingVerifications ?? 0}` }),
-        el('small', { text: '高风险隔离复核自动降级' }),
+        el('small', { text: '复核修正 / 标待核实' }),
       ),
       el('article', { class: 'audit-kpi-card' },
-        el('span', { class: 'audit-kpi-label', text: '撤权与撤回隔离' }),
+        el('span', { class: 'audit-kpi-label', text: '已撤权 / 已撤回' }),
         el('strong', { class: 'audit-kpi-value', text: `${s.revokedConnections ?? 0} / ${s.retractedSources ?? 0}` }),
-        el('small', { text: '连接撤权 / 消息撤回条数' }),
+        el('small', { text: '来源撤权 / 消息撤回' }),
       ),
       el('article', { class: 'audit-kpi-card' },
-        el('span', { class: 'audit-kpi-label', text: 'MCP 只读访问' }),
+        el('span', { class: 'audit-kpi-label', text: 'MCP 读取' }),
         el('strong', { class: 'audit-kpi-value', text: String(s.mcpCallsTotal ?? 0) }),
-        el('small', { text: s.mcpCallsDenied ? `已拦截 ${s.mcpCallsDenied} 次越权` : `活跃设备会话 ${s.activeSessions ?? 0}` }),
+        el('small', { text: s.mcpCallsDenied ? `拦截 ${s.mcpCallsDenied} 次越权` : `已配对 ${s.activeSessions ?? 0} 台设备` }),
       ),
     ),
   );
@@ -518,7 +692,7 @@ export function renderAuditTrailView(body, { state, refreshAuditEvents }) {
   if (events.length === 0) {
     body.appendChild(
       el('div', { class: 'source-empty-inline' },
-        el('span', { text: '当前分类下暂无安全或审计记录。当发生判断护栏拦截、来源撤权、模型变更或外部 MCP 访问时会自动记录在此。' }),
+        el('span', { text: '暂无安全记录。内容拦截、来源撤权、改配置或 MCP 访问都会记录在这里。' }),
       ),
     );
     return;

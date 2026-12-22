@@ -1,11 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import '../../collectors/builtin-channels.mjs';
+import { defaultChannelRegistry } from '../../collectors/channel-registry.mjs';
 import { resolveCollectorType } from '../../collectors/runner.mjs';
 import { describeMailConnection, mailDriver, normalizeMailRegistration } from '../../collectors/mail-connections.mjs';
-import {
-  normalizeFeishuRegistration,
-  normalizeWebhookRegistration,
-  normalizeWecomRegistration,
-} from '../../collectors/source-connections.mjs';
 import { hasSensitiveData, redactSecrets } from '../../db/credentials.mjs';
 import { normalizeSyncIntervalMs, resolveConnectionSyncSchedule } from '../../db/sync-settings.mjs';
 import { feishuClient } from '../../feishu.mjs';
@@ -67,6 +64,11 @@ const INLINE_CREDENTIAL_FIELDS = [
   'oauth',
   'imap',
   'feishu',
+  'dingtalk',
+  'robotCode',
+  'robot_code',
+  'apiOrigin',
+  'api_origin',
   'msgraph',
   'gmail',
   'wecom',
@@ -148,7 +150,9 @@ export function registerConnectionRoutes(app, {
     try {
       const primary = body.primary && typeof body.primary === 'object' ? body.primary : body;
       const review = body.review !== undefined ? body.review : null;
-      const settings = store.saveModelSettings({ primary, review });
+      const utility = body.utility !== undefined ? body.utility : null;
+      const failover = body.failover !== undefined ? body.failover : null;
+      const settings = store.saveModelSettings({ primary, review, utility, failover });
       store.recordAuditEvent?.({
         category: 'config',
         action: 'model_settings_updated',
@@ -156,11 +160,14 @@ export function registerConnectionRoutes(app, {
         actor: request.auth?.type === 'session' ? request.auth.session.deviceName : 'user',
         targetType: 'model',
         targetId: settings.primary?.model || settings.primary?.provider || 'model',
-        summary: `模型配置已更新：主模型 ${settings.primary?.provider}/${settings.primary?.model}${settings.review?.enabled ? `，独立复核 ${settings.review?.provider}/${settings.review?.model}` : ''}`,
+        summary: `模型配置已更新：主模型 ${settings.primary?.provider}/${settings.primary?.model}${settings.utility?.enabled ? `，辅助提取 ${settings.utility?.provider}/${settings.utility?.model}` : ''}${settings.review?.enabled ? `，独立复核 ${settings.review?.provider}/${settings.review?.model}` : ''}${settings.failover?.enabled ? `，已配置 ${settings.failover.providers.length} 个降级备选` : ''}`,
         details: {
           primaryProvider: settings.primary?.provider,
           primaryModel: settings.primary?.model,
+          utilityEnabled: Boolean(settings.utility?.enabled),
           reviewEnabled: Boolean(settings.review?.enabled),
+          failoverEnabled: Boolean(settings.failover?.enabled),
+          failoverCount: settings.failover?.providers?.length || 0,
         },
       });
       return reply.code(200).send({
@@ -308,17 +315,46 @@ export function registerConnectionRoutes(app, {
   function presentConnection(conn, syncSettings = null) {
     if (!conn) return null;
     const settings = syncSettings || store.getSyncSettings();
-    const driver = mailDriver(resolveCollectorType(conn, null, { kind: conn.credentialKind }));
+    const collectorType = resolveCollectorType(conn, null, { kind: conn.credentialKind });
+    const driver = mailDriver(collectorType);
     const mail = describeMailConnection(store, conn, driver);
     const syncSchedule = resolveConnectionSyncSchedule(conn, settings);
     const webhookPath = conn.channel === 'webhook' ? `/api/v1/webhooks/${encodeURIComponent(conn.id)}/ingest` : null;
+    const descriptor = defaultChannelRegistry.get(collectorType) || defaultChannelRegistry.get(conn.channel);
+    const liveRealtime = resolvedRunner?.getRealtimeStatus?.(conn.id) || null;
+    const realtime = descriptor?.supportsRealtime
+      ? {
+          supported: true,
+          enabled: conn.scope?.realtime !== false && conn.status === 'active',
+          active: Boolean(liveRealtime?.active),
+          state: liveRealtime?.state || (conn.status === 'active' ? 'ready' : conn.status),
+          startedAt: liveRealtime?.startedAt || null,
+          lastEventAt: liveRealtime?.lastEventAt || null,
+          lastError: liveRealtime?.lastError || null,
+          missing: Array.isArray(liveRealtime?.missing) ? liveRealtime.missing : [],
+        }
+      : null;
     return redactSecrets({
       ...conn,
       ...(mail ? { mail } : {}),
       ...(webhookPath ? { webhookPath } : {}),
+      ...(realtime ? { realtime } : {}),
       syncSchedule,
     });
   }
+
+  app.get('/api/v1/channels', async () => {
+    const realtimeStatuses = resolvedRunner?.getRealtimeStatuses?.() || {};
+    return redactSecrets({
+      ok: true,
+      channels: defaultChannelRegistry.describeChannels(),
+      notify: defaultChannelRegistry.diagnoseNotifyEnv(process.env),
+      connections: defaultChannelRegistry.diagnoseConnections({
+        store,
+        realtimeStatuses,
+      }),
+    });
+  });
 
   app.get('/api/v1/sync/settings', async () => {
     return {
@@ -384,14 +420,11 @@ export function registerConnectionRoutes(app, {
   app.post('/api/v1/source-connections', async (request, reply) => {
     const body = request.body || {};
     const kind = typeof body.kind === 'string' ? body.kind.trim().toLowerCase() : typeof body.channel === 'string' ? body.channel.trim().toLowerCase() : '';
+    const descriptor = defaultChannelRegistry.get(kind);
     let entry;
     try {
-      if (kind === 'feishu') {
-        entry = normalizeFeishuRegistration(body);
-      } else if (kind === 'wecom') {
-        entry = normalizeWecomRegistration(body);
-      } else if (kind === 'webhook') {
-        entry = normalizeWebhookRegistration(body);
+      if (descriptor && typeof descriptor.normalizeRegistration === 'function') {
+        entry = descriptor.normalizeRegistration(body);
       } else {
         return reply.code(400).send({ ok: false, error: 'invalid_source_kind' });
       }
@@ -399,9 +432,9 @@ export function registerConnectionRoutes(app, {
       return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
     }
     const { generatedSecret, ...connEntry } = entry;
-    const connId = `conn_${kind}_${randomUUID().slice(0, 10)}`;
+    const connId = `conn_${descriptor.id}_${randomUUID().slice(0, 10)}`;
     const conn = store.upsertConnectionConfig({ id: connId, ...connEntry });
-    if (kind === 'webhook') {
+    if (descriptor.id === 'webhook') {
       store.recordAuditEvent?.({
         category: 'config',
         action: 'webhook_source_created',
@@ -684,10 +717,12 @@ export function registerConnectionRoutes(app, {
       'folders',
       'labelIds',
       'chatIds',
+      'conversationIds',
       'approvedRooms',
       'organizationName',
       'defaultProjectName',
       'lookbackDays',
+      'realtime',
     ]) {
       if (body[field] !== undefined) {
         scopePatch[field] = body[field];
@@ -713,7 +748,7 @@ export function registerConnectionRoutes(app, {
       scopePatch.lookbackDays = days;
     }
 
-    const credential = extractCredentialFromRequestBody(body, existing.channel);
+    const credential = extractCredentialFromRequestBody(body, existing.credentialKind || existing.channel);
     if (
       existing.channel === 'webhook' &&
       credential?.secret !== undefined &&
@@ -828,6 +863,8 @@ export function registerConnectionRoutes(app, {
       'chats',
       'chatIds',
       'chatId',
+      'conversationIds',
+      'realtime',
       'rooms',
       'approvedRooms',
       'chatlist',

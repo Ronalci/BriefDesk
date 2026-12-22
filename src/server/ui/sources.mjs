@@ -89,6 +89,10 @@ const SOURCE_FORM_ERRORS = {
   invalid_feishu_credentials: '请填写有效的飞书 App ID 和 App Secret。',
   invalid_feishu_chats: '群 Chat ID 格式无效或超出数量上限（最多 50 个）。',
   invalid_feishu_base_url: '请填写合法的 http(s) 飞书 API 地址。',
+  invalid_dingtalk_name: '请填写钉钉连接名称。',
+  invalid_dingtalk_credentials: '请填写有效的钉钉 Client ID (AppKey) 和 Client Secret。',
+  invalid_dingtalk_conversations: '会话 ID 格式无效或超出数量上限（最多 100 个）。',
+  invalid_dingtalk_api_origin: '请填写合法的 http(s) 钉钉 API 地址。',
   invalid_lookback_days: '首次回溯天数需在 1 到 90 天之间。',
   invalid_wecom_name: '请填写企业微信连接名称。',
   invalid_wecom_credentials: '请填写有效的企业 Corp ID 和存档服务访问令牌。',
@@ -117,16 +121,18 @@ export function setSourceFormOpen(open, tab = null) {
     state.governance.sourceFormTab = tab;
   }
   if (!open) {
-    for (const formId of ['mail-connection-form', 'feishu-connection-form', 'wecom-connection-form', 'webhook-connection-form']) {
+    for (const formId of ['mail-connection-form', 'feishu-connection-form', 'dingtalk-connection-form', 'wecom-connection-form', 'webhook-connection-form']) {
       $(formId)?.reset();
     }
     for (const errId of [
       'mail-form-error',
       'feishu-form-error',
+      'dingtalk-form-error',
       'wecom-form-error',
       'webhook-form-error',
       'mail-test-status',
       'feishu-test-status',
+      'dingtalk-test-status',
       'wecom-test-status',
     ]) {
       const node = $(errId);
@@ -157,7 +163,7 @@ export function setSourceFormOpen(open, tab = null) {
 }
 
 export function setSourceFormTab(tab = 'mail') {
-  const activeTab = ['mail', 'feishu', 'wecom', 'webhook'].includes(tab) ? tab : 'mail';
+  const activeTab = ['mail', 'feishu', 'dingtalk', 'wecom', 'webhook'].includes(tab) ? tab : 'mail';
   state.governance.sourceFormTab = activeTab;
 
   document.querySelectorAll('[data-source-form-tab]').forEach((btn) => {
@@ -169,6 +175,7 @@ export function setSourceFormTab(tab = 'mail') {
   const forms = {
     mail: $('mail-connection-form'),
     feishu: $('feishu-connection-form'),
+    dingtalk: $('dingtalk-connection-form'),
     wecom: $('wecom-connection-form'),
     webhook: $('webhook-connection-form'),
   };
@@ -180,12 +187,14 @@ export function setSourceFormTab(tab = 'mail') {
   if (heading) {
     heading.textContent =
       activeTab === 'feishu'
-        ? '连接飞书来源'
-        : activeTab === 'wecom'
-          ? '连接企业微信（会话存档）'
-          : activeTab === 'webhook'
-            ? '创建 Agent / Webhook 推送端点'
-            : '添加邮箱';
+        ? '连接飞书'
+        : activeTab === 'dingtalk'
+          ? '连接钉钉'
+          : activeTab === 'wecom'
+            ? '连接企业微信'
+            : activeTab === 'webhook'
+              ? '添加 Webhook'
+              : '添加邮箱';
   }
 
   if (activeTab === 'mail') {
@@ -193,6 +202,8 @@ export function setSourceFormTab(tab = 'mail') {
     $('mail-driver')?.focus();
   } else if (activeTab === 'feishu') {
     $('feishu-display-name')?.focus();
+  } else if (activeTab === 'dingtalk') {
+    $('dingtalk-display-name')?.focus();
   } else if (activeTab === 'wecom') {
     $('wecom-display-name')?.focus();
   } else {
@@ -461,6 +472,41 @@ export async function submitFeishuConnection(event, { apiFetch, refreshGovernanc
   }
 }
 
+export async function submitDingtalkConnection(event, { apiFetch, refreshGovernanceData }) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const button = $('dingtalk-form-submit');
+  const errorBox = $('dingtalk-form-error');
+  button.disabled = true;
+  errorBox.hidden = true;
+  try {
+    await apiFetch('/api/v1/source-connections', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'dingtalk',
+        displayName: String(data.get('displayName') || '').trim(),
+        organizationName: String(data.get('organizationName') || '').trim(),
+        conversationIds: String(data.get('conversationIds') || ''),
+        realtime: true,
+        credential: {
+          clientId: String(data.get('clientId') || '').trim(),
+          clientSecret: String(data.get('clientSecret') || '').trim(),
+        },
+      }),
+    });
+    setSourceFormOpen(false);
+    showToast('已保存钉钉，后台将自动建立长连接');
+    await refreshGovernanceData({ full: true });
+  } catch (error) {
+    if (error.status === 401) return;
+    errorBox.textContent = SOURCE_FORM_ERRORS[error.payload?.error] || '无法保存钉钉连接，请核对 Client ID 与 Client Secret 后重试。';
+    errorBox.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 export async function submitWecomConnection(event, { apiFetch, refreshGovernanceData }) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -531,7 +577,7 @@ export async function submitWebhookConnection(event, { apiFetch, refreshGovernan
 
     if (createdBox) {
       clearNode(createdBox);
-      createdBox.appendChild(el('strong', { text: 'Webhook 端点已创建（密钥仅本次展示，请妥善保存）' }));
+      createdBox.appendChild(el('strong', { text: 'Webhook 已创建（密钥仅展示这一次，请保存）' }));
       createdBox.appendChild(el('pre', { class: 'mcp-code-block', text: curlExample }));
       createdBox.appendChild(
         el('div', { class: 'gov-actions' },
@@ -558,11 +604,11 @@ export async function submitWebhookConnection(event, { apiFetch, refreshGovernan
       );
       createdBox.hidden = false;
     }
-    showToast('已创建 Webhook 接收端点，请复制保存密钥');
+    showToast('已创建 Webhook，请复制保存密钥');
     await refreshGovernanceData({ full: true });
   } catch (error) {
     if (error.status === 401) return;
-    errorBox.textContent = SOURCE_FORM_ERRORS[error.payload?.error] || '无法创建 Webhook 端点，请核对名称与密钥后重试。';
+    errorBox.textContent = SOURCE_FORM_ERRORS[error.payload?.error] || '创建失败，请检查名称和密钥。';
     errorBox.hidden = false;
   } finally {
     button.disabled = false;
@@ -660,7 +706,7 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
           text: statusLabel,
         }),
       ),
-      el('span', { class: 'sync-schedule-note', text: '仅作为新接入或未单独设置的渠道默认值；已接入渠道可在各自卡片内单独调整时间。' }),
+      el('span', { class: 'sync-schedule-note', text: '未单独设置的来源默认按此频率同步。' }),
     ),
     el('div', { class: 'sync-schedule-controls' },
       el('label', { class: 'sync-toggle-label' },
@@ -793,6 +839,7 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
     const mailDriver = conn.mail?.driver || conn.scope?.provider || 'imap';
     const isImap = isMail && mailDriver === 'imap';
     const isFeishu = conn.channel === 'feishu';
+    const isDingtalk = conn.channel === 'dingtalk';
     const isWecom = conn.channel === 'wecom';
     const isWebhook = conn.channel === 'webhook';
 
@@ -815,6 +862,13 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
         rows: '2',
         value: Array.isArray(conn.scope?.chatIds) ? conn.scope.chatIds.join(', ') : '',
         placeholder: 'oc_xxxxxxxx',
+      });
+    } else if (isDingtalk) {
+      scopeLabelText = '允许同步的会话 ID（逗号或换行分隔，留空接收全部授权会话）';
+      scopeInput = el('textarea', {
+        rows: '2',
+        value: Array.isArray(conn.scope?.conversationIds) ? conn.scope.conversationIds.join(', ') : '',
+        placeholder: 'cidxxxxxxxx',
       });
     } else if (isWecom) {
       scopeLabelText = '同步群 Room ID（逗号分隔）';
@@ -842,9 +896,11 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
           ? '留空保持原授权码；填入新授权码可更新并重新启用'
           : isFeishu
             ? '留空保持原 App Secret；填入新 Secret 可更新并重新启用'
-            : isWecom
-              ? '留空保持原访问令牌'
-              : '留空保持原令牌；填入新访问令牌可更新',
+            : isDingtalk
+              ? '留空保持原 Client Secret；填入新 Secret 可更新并重新启用'
+              : isWecom
+                ? '留空保持原访问令牌'
+                : '留空保持原令牌；填入新访问令牌可更新',
     });
     const secretLabel = isWebhook
       ? '轮换 Webhook 密钥（可选）'
@@ -852,9 +908,11 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
         ? '更新授权码 / 专用密码（可选）'
         : isFeishu
           ? '更新 App Secret（可选）'
-          : isWecom
-            ? '更新存档服务访问令牌（可选）'
-            : '更新访问令牌（可选）';
+          : isDingtalk
+            ? '更新 Client Secret（可选）'
+            : isWecom
+              ? '更新存档服务访问令牌（可选）'
+              : '更新访问令牌（可选）';
 
     const feishuPickerBox = el('div', { class: 'feishu-chat-picker', hidden: true });
     const feishuDiscoverBtn = isFeishu
@@ -933,6 +991,8 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
               }
             } else if (isFeishu) {
               payload.chatIds = rawVal ? rawVal.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean) : [];
+            } else if (isDingtalk) {
+              payload.conversationIds = rawVal ? rawVal.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean) : [];
             } else if (isWecom) {
               payload.approvedRooms = rawVal ? rawVal.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean) : [];
             } else if (isWebhook) {
@@ -943,6 +1003,7 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
           if (newSecret) {
             if (isImap) payload.pass = newSecret;
             else if (isFeishu) payload.appSecret = newSecret;
+            else if (isDingtalk) payload.clientSecret = newSecret;
             else if (isWecom) payload.sidecarToken = newSecret;
             else if (isWebhook) payload.secret = newSecret;
             else payload.accessToken = newSecret;
@@ -1044,9 +1105,11 @@ export async function testDraftSourceConnection(kind, { apiFetch }) {
   const formId =
     kind === 'feishu'
       ? 'feishu-connection-form'
-      : kind === 'wecom'
-        ? 'wecom-connection-form'
-        : 'mail-connection-form';
+      : kind === 'dingtalk'
+        ? 'dingtalk-connection-form'
+        : kind === 'wecom'
+          ? 'wecom-connection-form'
+          : 'mail-connection-form';
   const statusId = `${kind}-test-status`;
   const btnId = `${kind}-test-btn`;
   const form = $(formId);
@@ -1137,8 +1200,8 @@ export function renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceD
           el('h4', { text: displayName }),
           el('p', {
             text: conn.scope?.defaultProjectName
-              ? `Webhook 推送 · 默认项目：${conn.scope.defaultProjectName}`
-              : 'Webhook 被动接收外部 Agent / 脚本推送',
+              ? `Webhook · 默认项目：${conn.scope.defaultProjectName}`
+              : '接收外部脚本或 Agent 推送',
           }),
         ),
       ),

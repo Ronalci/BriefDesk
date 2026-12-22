@@ -343,6 +343,7 @@ export function buildApp({
       store,
       provider: active.provider,
       reviewProvider: active.reviewProvider,
+      utilityProvider: active.utilityProvider || active.provider,
       workerId: body.workerId || 'api-inline-worker',
       leaseMs: body.leaseMs || 30_000,
     });

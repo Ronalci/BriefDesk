@@ -1,11 +1,8 @@
 import { mapWithConcurrency } from '../db/store/shared.mjs';
 import { resolveConnectionSyncSchedule } from '../db/sync-settings.mjs';
-import { createFeishuCollector } from './feishu-collector.mjs';
-import { createGmailCollector } from './gmail-collector.mjs';
-import { createImapCollector } from './imap-collector.mjs';
-import { createMsGraphCollector } from './msgraph-collector.mjs';
+import './builtin-channels.mjs';
+import { defaultChannelRegistry, formatMissingConfigLog } from './channel-registry.mjs';
 import { claimMailSync, mailDriver } from './mail-connections.mjs';
-import { createWecomCollector } from './wecom-collector.mjs';
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,67 +34,6 @@ function normalizeConnectionsInput(connections) {
   return map;
 }
 
-function normalizeFeishuChats(spec) {
-  const rawChats = spec.chats || spec.scope?.chats || null;
-  const knownNames =
-    (spec.scope?.chatNames && typeof spec.scope.chatNames === 'object' && spec.scope.chatNames) ||
-    (spec.chatNames && typeof spec.chatNames === 'object' && spec.chatNames) ||
-    {};
-  const knownModes =
-    (spec.scope?.chatModes && typeof spec.scope.chatModes === 'object' && spec.scope.chatModes) ||
-    (spec.chatModes && typeof spec.chatModes === 'object' && spec.chatModes) ||
-    {};
-  if (rawChats) {
-    if (Array.isArray(rawChats)) {
-      return rawChats.map((chat) => {
-        const chatId = chat?.chatId || chat?.id;
-        return chat && typeof chat === 'object'
-          ? {
-              ...chat,
-              displayName: chat.displayName || chat.name || knownNames[chatId] || null,
-              chatMode: chat.chatMode || chat.chat_mode || chat.mode || knownModes[chatId] || null,
-            }
-          : chat;
-      });
-    }
-    if (typeof rawChats === 'object') {
-      return Object.fromEntries(Object.entries(rawChats).map(([chatId, chat]) => [
-        chatId,
-        chat && typeof chat === 'object'
-          ? {
-              ...chat,
-              displayName: chat.displayName || chat.name || knownNames[chatId] || null,
-              chatMode: chat.chatMode || chat.chat_mode || chat.mode || knownModes[chatId] || null,
-            }
-          : chat,
-      ]));
-    }
-    return rawChats;
-  }
-
-  const chatIds =
-    spec.chatIds ||
-    spec.scope?.chatIds ||
-    (spec.chatId ? [spec.chatId] : spec.scope?.chatId ? [spec.scope.chatId] : []);
-
-  const map = {};
-  for (const chatId of chatIds) {
-    if (!chatId) continue;
-    map[chatId] = {
-      connectionId: spec.id,
-      tenantKey: spec.tenantKey || '',
-      displayName: knownNames[chatId] || null,
-      chatMode: knownModes[chatId] || null,
-      projectId: spec.projectId || spec.scope?.projectId || null,
-      projectName: spec.projectName || spec.scope?.projectName || null,
-      sinceMs: spec.sinceMs ?? spec.scope?.sinceMs ?? 0,
-      lookbackDays: spec.lookbackDays ?? spec.scope?.lookbackDays ?? 7,
-      allowedScope: spec.allowedScope || spec.scope?.allowedScope || 'default',
-    };
-  }
-  return map;
-}
-
 function classifyUnexpectedError(error) {
   if (!error) return { revoked: false, message: 'unknown_error' };
   const status = Number(error.status ?? error.statusCode ?? 0);
@@ -115,45 +51,14 @@ function classifyUnexpectedError(error) {
   return { revoked, message: msg };
 }
 
-const GMAIL_PROVIDER_TOKENS = new Set([
-  'gmail',
-  'google',
-  'google_workspace',
-  'gmail_oauth',
-  'google_oauth',
-]);
-
-const MSGRAPH_PROVIDER_TOKENS = new Set([
-  'msgraph',
-  'graph',
-  'microsoft',
-  'microsoft_graph',
-  'microsoft365',
-  'm365',
-  'office365',
-  'outlook',
-  'azure',
-  'azure_ad',
-  'entra',
-  'msgraph_oauth',
-  'graph_oauth',
-  'microsoft_oauth',
-]);
-
-const IMAP_PROVIDER_TOKENS = new Set(['imap', 'email_imap', 'imap_password']);
-const FEISHU_PROVIDER_TOKENS = new Set(['feishu', 'lark', 'feishu_app', 'feishu_oauth']);
-const WECOM_PROVIDER_TOKENS = new Set(['wecom', 'wxwork', 'wecom_app', 'wecom_sidecar']);
 const NEUTRAL_PROVIDER_TOKENS = new Set(['', 'default', 'email', 'oauth', 'oauth2']);
 
-function classifyProviderHint(raw) {
+function classifyProviderHint(raw, registry = defaultChannelRegistry) {
   if (raw === null || raw === undefined) return null;
   const value = String(raw).trim().toLowerCase();
   if (NEUTRAL_PROVIDER_TOKENS.has(value)) return null;
-  if (GMAIL_PROVIDER_TOKENS.has(value)) return 'gmail';
-  if (MSGRAPH_PROVIDER_TOKENS.has(value)) return 'msgraph';
-  if (IMAP_PROVIDER_TOKENS.has(value)) return 'email';
-  if (FEISHU_PROVIDER_TOKENS.has(value)) return 'feishu';
-  if (WECOM_PROVIDER_TOKENS.has(value)) return 'wecom';
+  const resolved = registry?.resolveToken?.(value);
+  if (resolved) return resolved;
   return 'unsupported';
 }
 
@@ -186,7 +91,12 @@ function classifyTokenUrlProvider(rawUrl) {
   return 'unsupported';
 }
 
-export function resolveCollectorType(spec, credData = null, credMeta = null) {
+export function resolveCollectorType(
+  spec,
+  credData = null,
+  credMeta = null,
+  channelRegistry = defaultChannelRegistry,
+) {
   const channel = String(spec?.channel || '').trim().toLowerCase();
   const explicitHints = [
     spec?.collectorType,
@@ -209,12 +119,15 @@ export function resolveCollectorType(spec, credData = null, credMeta = null) {
   const detected = new Set();
   let hasUnsupportedHint = false;
 
-  if (channel === 'feishu' || channel === 'wecom' || channel === 'gmail' || channel === 'msgraph') {
-    detected.add(channel);
+  if (channel && channel !== 'email') {
+    const channelResolved = channelRegistry?.resolveToken?.(channel);
+    if (channelResolved) {
+      detected.add(channelResolved);
+    }
   }
 
   for (const raw of explicitHints) {
-    const cls = classifyProviderHint(raw);
+    const cls = classifyProviderHint(raw, channelRegistry);
     if (cls === 'unsupported') hasUnsupportedHint = true;
     else if (cls) detected.add(cls);
   }
@@ -346,6 +259,8 @@ export function createCollectorRunner({
   connections = [],
   collectors = {},
   collectorFactories = {},
+  channelRegistry = defaultChannelRegistry,
+  logger = null,
   fetchRequest = fetch,
   sleep = defaultSleep,
   now = () => Date.now(),
@@ -358,6 +273,11 @@ export function createCollectorRunner({
   const preBuiltCollectors = new Map(Object.entries(collectors || {}));
   const cachedCollectors = new Map();
   const inFlightConnections = new Set();
+  const activeRealtimeStreams = new Map(); // connectionId -> { fingerprint, channel, collector, startedAt }
+  const realtimeDiagnostics = new Map(); // connectionId -> { connectionId, channel, active, state, ... }
+  const loggedMissingKeys = new Map(); // connectionId -> fingerprint
+  let realtimeReconcilePromise = null;
+  let realtimeStopPromise = null;
 
   let timer = null;
   let syncAllPromise = null;
@@ -472,7 +392,7 @@ export function createCollectorRunner({
       },
     };
 
-    const collectorType = resolveCollectorType(merged, credData, credMeta);
+    const collectorType = resolveCollectorType(merged, credData, credMeta, channelRegistry);
     return {
       spec: merged,
       dbMeta,
@@ -502,97 +422,6 @@ export function createCollectorRunner({
       });
     }
 
-    if (collectorType === 'feishu') {
-      const chats = normalizeFeishuChats(spec);
-      return createFeishuCollector({
-        store,
-        client: spec.client || null,
-        appId: credData?.appId || spec.appId || null,
-        appSecret: credData?.appSecret || spec.appSecret || null,
-        chats,
-        overlapMs: spec.overlapMs,
-        resolveUserProfile: spec.resolveUserProfile || null,
-        autoFetchUserInfo: spec.autoFetchUserInfo ?? false,
-        now,
-      });
-    }
-
-    if (collectorType === 'email') {
-      const imapCfg =
-        credData?.imap ||
-        (credData?.host ? credData : null) ||
-        spec.imap ||
-        spec.scope?.imap ||
-        {};
-      const folders = spec.folders || spec.scope?.folders || ['INBOX'];
-      return createImapCollector({
-        store,
-        connectionConfig: {
-          ...spec,
-          folders,
-          imap: imapCfg,
-        },
-        clientFactory: spec.clientFactory || null,
-        now,
-      });
-    }
-
-    if (collectorType === 'msgraph') {
-      const folders = spec.folders || spec.scope?.folders || ['Inbox'];
-      const auth = credData || spec.auth || spec.oauth || {};
-      return createMsGraphCollector({
-        store,
-        connectionConfig: {
-          ...spec,
-          folders,
-          auth,
-        },
-        fetchRequest: spec.fetchRequest || fetchRequest,
-        sleep: spec.sleep || sleep,
-        now,
-        fetchMime: spec.fetchMime ?? true,
-        fetchAttachments: spec.fetchAttachments ?? true,
-      });
-    }
-
-    if (collectorType === 'gmail') {
-      const labelIds = spec.labelIds || spec.scope?.labelIds || ['INBOX'];
-      const auth = credData || spec.auth || spec.oauth || {};
-      return createGmailCollector({
-        store,
-        connectionConfig: {
-          ...spec,
-          labelIds,
-          auth,
-        },
-        fetchRequest: spec.fetchRequest || fetchRequest,
-        sleep: spec.sleep || sleep,
-        now,
-        ...(spec.maxRetries !== undefined ? { maxRetries: spec.maxRetries } : {}),
-        ...(spec.baseRetryMs !== undefined ? { baseRetryMs: spec.baseRetryMs } : {}),
-        ...(spec.maxRetryMs !== undefined ? { maxRetryMs: spec.maxRetryMs } : {}),
-        ...(spec.requestTimeoutMs !== undefined ? { requestTimeoutMs: spec.requestTimeoutMs } : {}),
-        ...(spec.tokenRefreshSkewMs !== undefined ? { tokenRefreshSkewMs: spec.tokenRefreshSkewMs } : {}),
-      });
-    }
-
-    if (collectorType === 'wecom') {
-      return createWecomCollector({
-        store,
-        connectionConfig: {
-          ...spec,
-          auth: credData || spec.auth || spec.wecom || {},
-        },
-        client: spec.client || null,
-        fetchSeqMessages: spec.fetchSeqMessages || null,
-        getExternalContact: spec.getExternalContact || null,
-        getInternalUser: spec.getInternalUser || null,
-        fetchRequest: spec.fetchRequest || fetchRequest,
-        sleep: spec.sleep || sleep,
-        now,
-      });
-    }
-
     if (collectorType === 'unsupported_oauth_provider') {
       throw Object.assign(
         new Error(`unsupported_oauth_provider: 连接 ${spec.id} 的 OAuth 提供商不受支持或与渠道配置不匹配`),
@@ -600,7 +429,249 @@ export function createCollectorRunner({
       );
     }
 
+    const descriptor = channelRegistry?.get?.(collectorType) || channelRegistry?.get?.(spec.channel);
+    if (descriptor && typeof descriptor.buildCollector === 'function') {
+      return descriptor.buildCollector({
+        store,
+        spec,
+        credData,
+        fetchRequest,
+        sleep,
+        now,
+      });
+    }
+
     throw new Error(`不支持的采集渠道类型: ${collectorType}`);
+  }
+
+  async function stopRealtimeStream(connectionId) {
+    const active = activeRealtimeStreams.get(connectionId);
+    activeRealtimeStreams.delete(connectionId);
+    if (!active) return;
+    try {
+      if (typeof active.collector?.stopRealtime === 'function') {
+        await active.collector.stopRealtime();
+      }
+    } catch {
+      // ignore stream stop errors during reconcile/shutdown
+    }
+    realtimeDiagnostics.set(connectionId, {
+      connectionId,
+      channel: active.channel,
+      active: false,
+      state: 'stopped',
+      startedAt: active.startedAt,
+      lastEventAt: active.collector?.getRealtimeStatus?.()?.lastEventAt || null,
+      lastError: null,
+      missing: [],
+    });
+  }
+
+  async function stopRealtimeStreams() {
+    if (realtimeStopPromise) return realtimeStopPromise;
+    realtimeStopPromise = (async () => {
+      const ids = [...activeRealtimeStreams.keys()];
+      await Promise.allSettled(ids.map((id) => stopRealtimeStream(id)));
+    })().finally(() => {
+      realtimeStopPromise = null;
+    });
+    return realtimeStopPromise;
+  }
+
+  async function reconcileRealtimeStreams({ nowMs = now(), backfillOnStart = false } = {}) {
+    if (realtimeReconcilePromise) return realtimeReconcilePromise;
+    realtimeReconcilePromise = (async () => {
+      const targetIds = listTargetConnectionIds();
+      const targetSet = new Set(targetIds);
+
+      // Stop streams for deleted/removed connections
+      for (const connId of [...activeRealtimeStreams.keys()]) {
+        if (!targetSet.has(connId)) {
+          await stopRealtimeStream(connId);
+          realtimeDiagnostics.delete(connId);
+          loggedMissingKeys.delete(connId);
+        }
+      }
+
+      const summary = {
+        started: [],
+        kept: [],
+        stopped: [],
+        disabled: [],
+        failed: [],
+      };
+
+      for (const connId of targetIds) {
+        const resolved = resolveConnectionSpec(connId, nowMs);
+        if (!resolved) continue;
+
+        const descriptor =
+          channelRegistry?.get?.(resolved.collectorType) || channelRegistry?.get?.(resolved.spec.channel);
+        const supportsRealtime = Boolean(
+          descriptor?.supportsRealtime || typeof resolved.preBuilt?.startRealtime === 'function',
+        );
+        if (!supportsRealtime) continue;
+
+        const channelId = descriptor?.id || resolved.spec.channel;
+        const status = resolved.dbMeta?.status || 'active';
+        const realtimeOptOut = resolved.spec.scope?.realtime === false || resolved.spec.realtime === false;
+
+        if (status === 'paused' || status === 'revoked' || realtimeOptOut) {
+          if (activeRealtimeStreams.has(connId)) {
+            await stopRealtimeStream(connId);
+            summary.stopped.push(connId);
+          }
+          realtimeDiagnostics.set(connId, {
+            connectionId: connId,
+            channel: channelId,
+            active: false,
+            state: realtimeOptOut ? 'disabled' : status,
+            startedAt: null,
+            lastEventAt: null,
+            lastError: null,
+            missing: [],
+          });
+          continue;
+        }
+
+        const missing =
+          !resolved.preBuilt && typeof descriptor?.missingRealtimeConfig === 'function'
+            ? (descriptor.missingRealtimeConfig(resolved.spec, resolved.credData) || []).filter(Boolean)
+            : [];
+
+        if (missing.length > 0 || (resolved.credLoadError && !resolved.preBuilt)) {
+          if (activeRealtimeStreams.has(connId)) {
+            await stopRealtimeStream(connId);
+            summary.stopped.push(connId);
+          }
+          const missingKey = `${channelId}:${missing.join(',')}:${resolved.credLoadError?.code || ''}`;
+          if (loggedMissingKeys.get(connId) !== missingKey) {
+            loggedMissingKeys.set(connId, missingKey);
+            logger?.info?.(
+              formatMissingConfigLog({
+                scope: 'realtime',
+                channel: channelId,
+                connectionId: connId,
+                missing: missing.length ? missing : [resolved.credLoadError?.code || 'credential_invalid'],
+              }),
+            );
+          }
+          realtimeDiagnostics.set(connId, {
+            connectionId: connId,
+            channel: channelId,
+            active: false,
+            state: 'disabled_missing_config',
+            startedAt: null,
+            lastEventAt: null,
+            lastError: resolved.credLoadError ? resolved.credLoadError.message : null,
+            missing,
+          });
+          summary.disabled.push({ connectionId: connId, channel: channelId, missing });
+          continue;
+        }
+
+        const fingerprint = collectorCacheKey(resolved);
+        const existing = activeRealtimeStreams.get(connId);
+        if (existing && existing.fingerprint === fingerprint) {
+          const live = existing.collector?.getRealtimeStatus?.();
+          if (!live || live.active) {
+            summary.kept.push(connId);
+            continue;
+          }
+        }
+
+        if (existing) {
+          await stopRealtimeStream(connId);
+          summary.stopped.push(connId);
+        }
+
+        try {
+          const collector = getOrBuildCollector(connId, resolved);
+          if (typeof collector?.startRealtime !== 'function') continue;
+          await collector.startRealtime({ backfillOnStart });
+          const startedAt = new Date(nowMs).toISOString();
+          activeRealtimeStreams.set(connId, {
+            fingerprint,
+            channel: channelId,
+            collector,
+            startedAt,
+          });
+          loggedMissingKeys.delete(connId);
+          realtimeDiagnostics.set(connId, {
+            connectionId: connId,
+            channel: channelId,
+            active: true,
+            state: collector.getRealtimeStatus?.()?.state || 'connected',
+            startedAt,
+            lastEventAt: collector.getRealtimeStatus?.()?.lastEventAt || null,
+            lastError: null,
+            missing: [],
+          });
+          logger?.info?.(`[realtime] stream connected channel=${channelId} connection=${connId}`);
+          summary.started.push(connId);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          realtimeDiagnostics.set(connId, {
+            connectionId: connId,
+            channel: channelId,
+            active: false,
+            state: 'error',
+            startedAt: null,
+            lastEventAt: null,
+            lastError: msg,
+            missing: [],
+          });
+          logger?.warn?.(`[realtime] stream start failed channel=${channelId} connection=${connId}: ${msg}`);
+          summary.failed.push({ connectionId: connId, channel: channelId, error: msg });
+        }
+      }
+
+      return summary;
+    })().finally(() => {
+      realtimeReconcilePromise = null;
+    });
+    return realtimeReconcilePromise;
+  }
+
+  function getRealtimeStatus(connectionId) {
+    const active = activeRealtimeStreams.get(connectionId);
+    if (active) {
+      const live = active.collector?.getRealtimeStatus?.() || {};
+      return {
+        connectionId,
+        channel: active.channel,
+        active: live.active ?? true,
+        state: live.state || 'connected',
+        startedAt: live.startedAt || active.startedAt,
+        lastEventAt: live.lastEventAt || null,
+        lastPingAt: live.lastPingAt || null,
+        lastError: live.lastError || null,
+        missing: [],
+      };
+    }
+    return realtimeDiagnostics.get(connectionId) || null;
+  }
+
+  function getRealtimeStatuses() {
+    const ids = new Set([...activeRealtimeStreams.keys(), ...realtimeDiagnostics.keys()]);
+    const out = {};
+    for (const id of ids) {
+      const st = getRealtimeStatus(id);
+      if (st) out[id] = st;
+    }
+    return out;
+  }
+
+  function diagnoseChannels(env = process.env) {
+    return {
+      registered: channelRegistry.describeChannels(),
+      notify: channelRegistry.diagnoseNotifyEnv(env),
+      connections: channelRegistry.diagnoseConnections({
+        store,
+        nowMs: now(),
+        realtimeStatuses: getRealtimeStatuses(),
+      }),
+    };
   }
 
   async function syncConnection(connectionId, options = {}) {
@@ -621,6 +692,18 @@ export function createCollectorRunner({
         found: true,
         skipped: true,
         reason: 'connection_paused',
+        connectionId,
+        channel: resolved.spec.channel,
+      };
+    }
+
+    const descriptor = channelRegistry?.get?.(resolved.collectorType) || channelRegistry?.get?.(resolved.spec.channel);
+    if (!resolved.preBuilt && descriptor && descriptor.supportsPolling === false) {
+      return {
+        ok: true,
+        found: true,
+        skipped: true,
+        reason: 'push_only_channel',
         connectionId,
         channel: resolved.spec.channel,
       };
@@ -856,6 +939,7 @@ export function createCollectorRunner({
     intervalMs = 60_000,
     runImmediately = true,
     respectSchedule = false,
+    enableRealtime = false,
     tickMs = null,
     fallbackIntervalMs = intervalMs,
   } = {}) {
@@ -864,19 +948,25 @@ export function createCollectorRunner({
       1_000,
       Number(tickMs ?? (respectSchedule ? Math.min(15_000, intervalMs) : intervalMs)),
     );
-    const runTick = () =>
-      syncAll(
+    const runTick = () => {
+      if (enableRealtime) {
+        void reconcileRealtimeStreams({ backfillOnStart: false }).catch(() => {});
+      }
+      return syncAll(
         respectSchedule
           ? { respectSchedule: true, fallbackIntervalMs }
           : {},
       ).catch(() => {});
+    };
 
     if (runImmediately) {
       runTick();
+    } else if (enableRealtime) {
+      void reconcileRealtimeStreams({ backfillOnStart: false }).catch(() => {});
     }
     timer = setInterval(runTick, effectiveTickMs);
     timer.unref?.();
-    return { running: true, intervalMs, tickMs: effectiveTickMs, respectSchedule };
+    return { running: true, intervalMs, tickMs: effectiveTickMs, respectSchedule, enableRealtime };
   }
 
   function stop() {
@@ -884,6 +974,7 @@ export function createCollectorRunner({
       clearInterval(timer);
       timer = null;
     }
+    void stopRealtimeStreams().catch(() => {});
     return { running: false };
   }
 
@@ -893,9 +984,14 @@ export function createCollectorRunner({
     removeConnection,
     syncConnection,
     syncAll,
+    reconcileRealtimeStreams,
+    stopRealtimeStreams,
+    getRealtimeStatus,
+    getRealtimeStatuses,
+    diagnoseChannels,
     start,
     stop,
-    whenIdle: () => syncAllPromise || Promise.resolve(),
+    whenIdle: () => Promise.allSettled([syncAllPromise, realtimeReconcilePromise, realtimeStopPromise]).then(() => undefined),
     isRunning: () => Boolean(timer),
     listConfiguredConnections: () => [...configuredConnections.values()],
   };

@@ -1,9 +1,12 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import '../collectors/builtin-channels.mjs';
+import { defaultChannelRegistry } from '../collectors/channel-registry.mjs';
 import { createCollectorRunner } from '../collectors/runner.mjs';
 import { createStore } from '../db/store.mjs';
+import { pruneExpiredMedia } from '../db/vault.mjs';
 import { createProvider } from '../model/provider.mjs';
-import { createFeishuNotifier } from '../notify/feishu-notifier.mjs';
+import { createConfiguredNotifiers } from '../notify/notifier-router.mjs';
 import { runNotificationSchedule } from '../notify/scheduler.mjs';
 import { processNextJob } from './worker.mjs';
 
@@ -13,21 +16,23 @@ const EXPLICIT_ENABLE_VALUES = new Set(['true', '1', 'on', 'yes']);
 /**
  * Determine scheduler activation from environment variables.
  * Explicit BRIEFDESK_SCHEDULER_ENABLED=false/0 ALWAYS disables the scheduler even when
- * Feishu notifier credentials are configured.
+ * notifier credentials (Feishu / DingTalk / registered channels) are configured.
  */
-export function resolveSchedulerActivation(env = process.env) {
+export function resolveSchedulerActivation(env = process.env, registry = defaultChannelRegistry) {
   const raw = typeof env.BRIEFDESK_SCHEDULER_ENABLED === 'string'
     ? env.BRIEFDESK_SCHEDULER_ENABLED.trim().toLowerCase()
     : '';
-  const hasNotifierCreds = Boolean(
-    env.BRIEFDESK_NOTIFY_FEISHU_APP_ID && env.BRIEFDESK_NOTIFY_FEISHU_APP_SECRET,
-  );
+  const notifyDiagnostics = registry.diagnoseNotifyEnv(env);
+  const activeNotifyChannels = notifyDiagnostics.filter((d) => d.enabled).map((d) => d.channel);
+  const hasNotifierCreds = activeNotifyChannels.length > 0;
   const schedulerExplicitlyDisabled = EXPLICIT_DISABLE_VALUES.has(raw);
   const schedulerRequested = EXPLICIT_ENABLE_VALUES.has(raw);
   const schedulerActive = !schedulerExplicitlyDisabled && (schedulerRequested || hasNotifierCreds);
 
   return {
     hasNotifierCreds,
+    activeNotifyChannels,
+    notifyDiagnostics,
     schedulerRequested,
     schedulerExplicitlyDisabled,
     schedulerActive,
@@ -68,28 +73,23 @@ export function startWorkerDaemon() {
 
   const store = createStore({ dbPath, vaultDir, keyFilePath });
   const schedConfig = resolveSchedulerActivation(process.env);
-  const { hasNotifierCreds, schedulerRequested, schedulerActive } = schedConfig;
+  const { schedulerRequested, schedulerActive } = schedConfig;
+  const realtimeEnabled = !EXPLICIT_DISABLE_VALUES.has(
+    String(process.env.BRIEFDESK_REALTIME_ENABLED || '').trim().toLowerCase(),
+  );
 
-  const notifier = hasNotifierCreds && !schedConfig.schedulerExplicitlyDisabled
-    ? createFeishuNotifier({
+  const notifierSetup = !schedConfig.schedulerExplicitlyDisabled
+    ? createConfiguredNotifiers({
         store,
-        appId: process.env.BRIEFDESK_NOTIFY_FEISHU_APP_ID,
-        appSecret: process.env.BRIEFDESK_NOTIFY_FEISHU_APP_SECRET,
-        approvedOpenIds: process.env.BRIEFDESK_NOTIFY_APPROVED_OPEN_IDS || null,
-        defaultRecipientOpenId: process.env.BRIEFDESK_NOTIFY_DEFAULT_OPEN_ID || null,
-        allowedScopes: process.env.BRIEFDESK_NOTIFY_ALLOWED_SCOPES || null,
-        allowedConnectionIds: process.env.BRIEFDESK_NOTIFY_ALLOWED_CONNECTIONS || null,
-        ...(process.env.BRIEFDESK_NOTIFY_FEISHU_API_ORIGIN && {
-          apiOrigin: process.env.BRIEFDESK_NOTIFY_FEISHU_API_ORIGIN,
-        }),
-        instanceBaseUrl:
-          process.env.BRIEFDESK_INSTANCE_URL ||
-          `http://${process.env.BRIEFDESK_HOST === '0.0.0.0' ? '127.0.0.1' : process.env.BRIEFDESK_HOST || '127.0.0.1'}:${process.env.BRIEFDESK_PORT || 3456}`,
+        env: process.env,
+        logger: { info: (msg) => console.log(msg) },
       })
-    : null;
+    : { notifier: null, activeChannels: [], diagnostics: schedConfig.notifyDiagnostics };
+  const notifier = notifierSetup.notifier;
 
   const runner = createCollectorRunner({
     store,
+    logger: { info: (msg) => console.log(msg), warn: (msg) => console.warn(msg) },
     onSyncAll(summary) {
       if (summary.succeeded > 0 || summary.failed > 0 || summary.createdCount > 0) {
         console.log(
@@ -104,7 +104,25 @@ export function startWorkerDaemon() {
   let activeTickPromise = null;
   let schedulerTimer = null;
   let activeSchedulerPromise = null;
+  let mediaPruneTimer = null;
   let lastHeartbeatWriteMs = 0;
+
+  const rawRetentionDays = process.env.BRIEFDESK_MEDIA_RETENTION_DAYS ?? process.env.MEDIA_RETENTION_DAYS ?? '30';
+  const mediaRetentionDays = Number.isFinite(Number(rawRetentionDays)) ? Math.max(0, Math.trunc(Number(rawRetentionDays))) : 30;
+
+  async function runMediaCleanup() {
+    if (stopping || mediaRetentionDays <= 0) return;
+    try {
+      const res = await pruneExpiredMedia(vaultDir, { retentionDays: mediaRetentionDays });
+      if (res.deletedFiles > 0) {
+        console.log(
+          `[vault] 已清理过期本地附件 files=${res.deletedFiles} bytes=${res.deletedBytes} removedDirs=${res.removedDirs} retentionDays=${mediaRetentionDays}`,
+        );
+      }
+    } catch (error) {
+      console.warn('[vault] 本地附件定期清理失败:', error instanceof Error ? error.message : String(error));
+    }
+  }
 
   function maybeRecordHeartbeat(force = false) {
     const nowMs = Date.now();
@@ -133,6 +151,7 @@ export function startWorkerDaemon() {
             store,
             provider: activeProviders.provider,
             reviewProvider: activeProviders.reviewProvider,
+            utilityProvider: activeProviders.utilityProvider || activeProviders.provider,
             workerId,
           });
           consecutiveErrors = 0;
@@ -192,6 +211,10 @@ export function startWorkerDaemon() {
       clearTimeout(schedulerTimer);
       schedulerTimer = null;
     }
+    if (mediaPruneTimer) {
+      clearInterval(mediaPruneTimer);
+      mediaPruneTimer = null;
+    }
     runner.stop();
     const graceTimer = new Promise((resolveGrace) => {
       const t = setTimeout(resolveGrace, 5_000);
@@ -222,18 +245,26 @@ export function startWorkerDaemon() {
     intervalMs: syncIntervalMs,
     fallbackIntervalMs: syncIntervalMs,
     respectSchedule: true,
+    enableRealtime: realtimeEnabled,
     tickMs: Math.min(15_000, syncIntervalMs),
     runImmediately: true,
   });
   console.log(
-    `BriefDesk Worker/Collector 已启动 (workerId=${workerId}, provider=${provider.name}, syncIntervalMs=${syncIntervalMs}, scheduler=${schedulerActive ? `on(${schedulerIntervalMs}ms)` : 'off'})`,
+    `BriefDesk Worker/Collector 已启动 (workerId=${workerId}, provider=${provider.name}, syncIntervalMs=${syncIntervalMs}, realtime=${realtimeEnabled ? 'on' : 'off'}, notify=[${notifierSetup.activeChannels.join(',') || 'none'}], scheduler=${schedulerActive ? `on(${schedulerIntervalMs}ms)` : 'off'})`,
   );
   if (schedulerRequested && !notifier) {
-    console.warn('[scheduler] BRIEFDESK_SCHEDULER_ENABLED 已开启，但未配置飞书通知凭证，本地生成简报记录，飞书投递暂不可用。');
+    console.warn('[scheduler] BRIEFDESK_SCHEDULER_ENABLED 已开启，但未配置可用的通知渠道凭证（飞书/钉钉），本地生成简报记录，外部投递暂不可用。');
   }
   activeTickPromise = tickWorker();
   if (schedulerActive) {
     activeSchedulerPromise = tickScheduler();
+  }
+  if (mediaRetentionDays > 0) {
+    void runMediaCleanup();
+    mediaPruneTimer = setInterval(() => {
+      void runMediaCleanup();
+    }, 24 * 60 * 60 * 1000);
+    mediaPruneTimer.unref?.();
   }
 }
 

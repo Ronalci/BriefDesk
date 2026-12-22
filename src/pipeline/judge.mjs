@@ -57,6 +57,8 @@ async function callStageWithSchemaRetry({
       endpoint: response.endpoint,
       model: response.model,
       thinking: response.thinking,
+      ...(response.failover ? { failover: response.failover } : {}),
+      ...(response.routedRole ? { routedRole: response.routedRole } : {}),
       promptVersion: PROMPT_VERSION,
       evidenceVersions: (evidence || []).map((e) => ({
         id: e.id || e.sourceId,
@@ -126,6 +128,7 @@ export async function runPipeline({
   testCase,
   provider,
   reviewProvider = provider,
+  utilityProvider = provider,
 }) {
   const traces = [];
   const started = performance.now();
@@ -192,13 +195,14 @@ export async function runPipeline({
     };
   }
 
+  const extractProvider = utilityProvider || provider;
   const extractResults = await mapWithConcurrency(
     authorizedOriginals,
     4,
     async (source) => {
       const localTraces = [];
       const ext = await callStageWithSchemaRetry({
-        provider,
+        provider: extractProvider,
         stage: 'extract',
         schema: EXTRACT_SCHEMA,
         evidence: [source],

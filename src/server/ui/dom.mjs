@@ -22,6 +22,10 @@ export function el(tag, props = {}, ...children) {
     if (v === undefined || v === null || v === false) continue;
     if (k === 'class') node.className = v;
     else if (k === 'text') node.textContent = v;
+    else if (k === 'value' && 'value' in node) {
+      node.value = String(v);
+      if (tag !== 'textarea' && tag !== 'select') node.setAttribute('value', String(v));
+    }
     else if (k === 'dataset' && typeof v === 'object') {
       for (const [dk, dv] of Object.entries(v)) {
         if (dv !== undefined && dv !== null) node.dataset[dk] = String(dv);

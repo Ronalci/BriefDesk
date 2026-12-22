@@ -2390,7 +2390,7 @@ button:disabled {
   gap: 16px;
 }
 
-.source-section-head > div {
+.source-section-head > div:not(.source-section-actions) {
   display: grid;
   gap: 2px;
 }
@@ -5437,9 +5437,11 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.source-section-head .source-section-actions,
 .source-section-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
 }

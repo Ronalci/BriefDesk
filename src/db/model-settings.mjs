@@ -6,20 +6,58 @@ import {
 } from './credentials.mjs';
 import { prepareCached, withImmediateTransaction } from './schema.mjs';
 import { ensureAppSettingsTable } from './sync-settings.mjs';
+import { createFailoverProvider } from '../model/failover.mjs';
 import { createProvider } from '../model/provider.mjs';
 
 const MODEL_SETTINGS_KEY = 'model_settings';
 const ALLOWED_PROVIDERS = new Set(['mock', 'openai', 'anthropic', 'ollama']);
+const MAX_FAILOVER_PROVIDERS = 3;
 
 export const MODEL_PRESETS = Object.freeze([
   {
     id: 'deepseek',
-    label: 'DeepSeek（OpenAI 兼容）',
+    label: 'DeepSeek',
     provider: 'openai',
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
     requiresApiKey: true,
-    hint: '填入 DeepSeek API Key 即可用于真实简报与草稿生成（支持 deepseek-chat / deepseek-reasoner）。',
+    hint: '填入 DeepSeek API Key 即可使用。',
+  },
+  {
+    id: 'aliyun',
+    label: '通义千问（阿里云）',
+    provider: 'openai',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+    requiresApiKey: true,
+    hint: '推荐 qwen-plus 主用，qwen-turbo 辅助提取。',
+  },
+  {
+    id: 'volcengine',
+    label: '豆包（火山引擎）',
+    provider: 'openai',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    defaultModel: 'doubao-1-5-pro-32k-250115',
+    requiresApiKey: true,
+    hint: '填入火山方舟 API Key 与模型或接入点 ID。',
+  },
+  {
+    id: 'zhipu',
+    label: '智谱 GLM',
+    provider: 'openai',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4-plus',
+    requiresApiKey: true,
+    hint: '填入智谱 API Key 即可使用。',
+  },
+  {
+    id: 'moonshot',
+    label: 'Kimi（Moonshot）',
+    provider: 'openai',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    defaultModel: 'moonshot-v1-8k',
+    requiresApiKey: true,
+    hint: '填入 Moonshot API Key 即可使用。',
   },
   {
     id: 'openai',
@@ -28,16 +66,16 @@ export const MODEL_PRESETS = Object.freeze([
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
     requiresApiKey: true,
-    hint: '填入 OpenAI API Key，或修改端点地址接入企业兼容代理。',
+    hint: '填入 OpenAI API Key，或改成企业代理地址。',
   },
   {
     id: 'anthropic',
-    label: 'Anthropic Claude',
+    label: 'Claude（Anthropic）',
     provider: 'anthropic',
     baseUrl: 'https://api.anthropic.com',
     defaultModel: 'claude-sonnet-4-5',
     requiresApiKey: true,
-    hint: '使用 Anthropic Messages 接口（支持 Claude 与 DeepSeek Anthropic 端点）。',
+    hint: '支持 Claude 与 DeepSeek Anthropic 接口。',
   },
   {
     id: 'ollama',
@@ -46,25 +84,25 @@ export const MODEL_PRESETS = Object.freeze([
     baseUrl: 'http://127.0.0.1:11434',
     defaultModel: 'qwen3:14b',
     requiresApiKey: false,
-    hint: '推理完全留在本机或内网，无需云端 API Key；请确保已运行 ollama serve 并拉取对应模型。',
+    hint: '全本地运行，免 Key；需先启动 ollama serve。',
   },
   {
     id: 'custom_openai',
-    label: '自定义 OpenAI 兼容端点',
+    label: '自定义接口（OpenAI 兼容）',
     provider: 'openai',
     baseUrl: '',
     defaultModel: '',
     requiresApiKey: true,
-    hint: '适用于 vLLM、OneAPI、SiliconFlow、通义千问、Moonshot 等 OpenAI 协议兼容端点。',
+    hint: '适用于 vLLM、OneAPI、SiliconFlow 等兼容服务。',
   },
   {
     id: 'mock',
-    label: '离线 Mock（仅演示/测试）',
+    label: '离线模拟（仅演示）',
     provider: 'mock',
     baseUrl: '',
     defaultModel: 'mock-deterministic-v1',
     requiresApiKey: false,
-    hint: '离线确定性模拟模型，不发起网络请求，仅用于无密钥快速验证流程。',
+    hint: '仅离线模拟，不发请求。',
   },
 ]);
 
@@ -93,13 +131,13 @@ export function normalizeModelBaseUrl(rawUrl, provider) {
   try {
     parsed = new URL(value);
   } catch {
-    throw makeError('invalid_model_base_url', '模型端点 URL 格式无效，请以 http:// 或 https:// 开头。');
+    throw makeError('invalid_model_base_url', '接口地址格式无效，请以 http:// 或 https:// 开头。');
   }
   if (!['http:', 'https:'].includes(parsed.protocol)) {
-    throw makeError('invalid_model_base_url', '模型端点仅支持 http:// 或 https:// 协议。');
+    throw makeError('invalid_model_base_url', '接口地址仅支持 http:// 或 https://。');
   }
   if (parsed.username || parsed.password) {
-    throw makeError('invalid_model_base_url', '模型端点 URL 中不允许内嵌用户名或密码。');
+    throw makeError('invalid_model_base_url', '接口地址不能包含用户名或密码。');
   }
   return value.replace(/\/+$/, '');
 }
@@ -133,6 +171,10 @@ function normalizePresetId(rawPreset, provider, baseUrl) {
   if (provider === 'ollama') return 'ollama';
   if (provider === 'anthropic') return 'anthropic';
   if (/api\.deepseek\.com/i.test(baseUrl)) return 'deepseek';
+  if (/dashscope\.aliyuncs\.com/i.test(baseUrl)) return 'aliyun';
+  if (/ark\.cn-beijing\.volces\.com/i.test(baseUrl)) return 'volcengine';
+  if (/open\.bigmodel\.cn/i.test(baseUrl)) return 'zhipu';
+  if (/api\.moonshot\.cn/i.test(baseUrl)) return 'moonshot';
   if (/api\.openai\.com/i.test(baseUrl)) return 'openai';
   return 'custom_openai';
 }
@@ -247,11 +289,29 @@ export function getModelSettings(db, { fallbackProvider = null, fallbackReviewPr
     const review = hasDistinctReviewEnv
       ? { enabled: true, ...inferEnvRoleConfig('review', fallbackReviewProvider) }
       : { enabled: false, ...primary };
+    const hasUtilityEnv = Boolean(process.env.BRIEFDESK_UTILITY_PROVIDER || process.env.BRIEFDESK_UTILITY_MODEL);
+    const utility = hasUtilityEnv
+      ? {
+          enabled: true,
+          preset: normalizePresetId(
+            '',
+            process.env.BRIEFDESK_UTILITY_PROVIDER || primary.provider,
+            process.env.BRIEFDESK_UTILITY_BASE_URL || primary.baseUrl,
+          ),
+          provider: process.env.BRIEFDESK_UTILITY_PROVIDER || primary.provider,
+          baseUrl: process.env.BRIEFDESK_UTILITY_BASE_URL || primary.baseUrl,
+          model: process.env.BRIEFDESK_UTILITY_MODEL || primary.model,
+          hasApiKey: Boolean(process.env.BRIEFDESK_UTILITY_API_KEY || primary.hasApiKey),
+          apiKeyHint: maskApiKeyHint(process.env.BRIEFDESK_UTILITY_API_KEY || '') || primary.apiKeyHint,
+        }
+      : { enabled: false, ...primary };
     return {
       source: 'env',
       updatedAt: null,
       primary,
       review,
+      utility,
+      failover: { enabled: false, providers: [] },
       presets: MODEL_PRESETS,
     };
   }
@@ -276,11 +336,39 @@ export function getModelSettings(db, { fallbackProvider = null, fallbackReviewPr
     apiKeyHint: reviewRaw.encryptedApiKey?.hint || null,
   };
 
+  const utilityRaw = parsed.utility || {};
+  const utility = {
+    enabled: Boolean(utilityRaw.enabled),
+    preset: utilityRaw.preset || primary.preset,
+    provider: utilityRaw.provider || primary.provider,
+    baseUrl: utilityRaw.baseUrl ?? primary.baseUrl,
+    model: utilityRaw.model || primary.model,
+    hasApiKey: Boolean(utilityRaw.encryptedApiKey?.ciphertextB64),
+    apiKeyHint: utilityRaw.encryptedApiKey?.hint || null,
+  };
+
+  const failoverRaw = parsed.failover || {};
+  const failoverProviders = Array.isArray(failoverRaw.providers)
+    ? failoverRaw.providers.slice(0, MAX_FAILOVER_PROVIDERS).map((item) => ({
+        preset: item.preset || normalizePresetId('', item.provider, item.baseUrl),
+        provider: item.provider || 'openai',
+        baseUrl: item.baseUrl || '',
+        model: item.model || '',
+        hasApiKey: Boolean(item.encryptedApiKey?.ciphertextB64),
+        apiKeyHint: item.encryptedApiKey?.hint || null,
+      }))
+    : [];
+
   return {
     source: 'saved',
     updatedAt: row?.updated_at || null,
     primary,
     review,
+    utility,
+    failover: {
+      enabled: Boolean(failoverRaw.enabled) && failoverProviders.length > 0,
+      providers: failoverProviders,
+    },
     presets: MODEL_PRESETS,
   };
 }
@@ -290,6 +378,8 @@ export function saveModelSettings(
   {
     primary: primaryInput = {},
     review: reviewInput = null,
+    utility: utilityInput = null,
+    failover: failoverInput = null,
     getMasterKey,
     keyVersion = DEFAULT_KEY_VERSION,
     nowMs = Date.now(),
@@ -361,6 +451,83 @@ export function saveModelSettings(
     };
   }
 
+  const utilityEnabled = utilityInput !== null && utilityInput !== undefined
+    ? Boolean(utilityInput.enabled)
+    : Boolean(existing?.utility?.enabled);
+
+  let utilityStored = {
+    enabled: false,
+    preset: primaryPreset,
+    provider: primaryProvider,
+    baseUrl: primaryBaseUrl,
+    model: primaryModel,
+    encryptedApiKey: null,
+  };
+
+  if (utilityEnabled) {
+    const utilInput = utilityInput || {};
+    const utilProvider = normalizeProviderType(utilInput.provider ?? existing?.utility?.provider ?? primaryProvider);
+    const utilBaseUrl = normalizeModelBaseUrl(
+      utilInput.baseUrl ?? existing?.utility?.baseUrl ?? primaryBaseUrl,
+      utilProvider,
+    );
+    const utilModel = normalizeModelName(utilInput.model ?? existing?.utility?.model ?? primaryModel, utilProvider);
+    const utilPreset = normalizePresetId(utilInput.preset, utilProvider, utilBaseUrl);
+
+    let utilEncryptedKey = existing?.utility?.encryptedApiKey || null;
+    if (utilInput.clearApiKey === true || utilProvider === 'mock' || utilProvider === 'ollama') {
+      utilEncryptedKey = null;
+    } else if (typeof utilInput.apiKey === 'string' && utilInput.apiKey.trim()) {
+      utilEncryptedKey = encryptApiKeyBlob(utilInput.apiKey, getMasterKey(), 'utility', keyVersion);
+    }
+
+    utilityStored = {
+      enabled: true,
+      preset: utilPreset,
+      provider: utilProvider,
+      baseUrl: utilBaseUrl,
+      model: utilModel,
+      encryptedApiKey: utilEncryptedKey,
+    };
+  }
+
+  let failoverStored = existing?.failover && typeof existing.failover === 'object'
+    ? existing.failover
+    : { enabled: false, providers: [] };
+
+  if (failoverInput !== null && failoverInput !== undefined) {
+    const foEnabled = Boolean(failoverInput.enabled);
+    const rawList = Array.isArray(failoverInput.providers) ? failoverInput.providers.slice(0, MAX_FAILOVER_PROVIDERS) : [];
+    const existingList = Array.isArray(existing?.failover?.providers) ? existing.failover.providers : [];
+    const normalizedList = [];
+    for (let idx = 0; idx < rawList.length; idx += 1) {
+      const item = rawList[idx];
+      if (!item || typeof item !== 'object') continue;
+      const foProvider = normalizeProviderType(item.provider || 'openai');
+      const foBaseUrl = normalizeModelBaseUrl(item.baseUrl || '', foProvider);
+      const foModel = normalizeModelName(item.model || '', foProvider);
+      const foPreset = normalizePresetId(item.preset, foProvider, foBaseUrl);
+      const prevItem = existingList[idx] || null;
+      let foEncryptedKey = prevItem?.encryptedApiKey || null;
+      if (item.clearApiKey === true || foProvider === 'mock' || foProvider === 'ollama') {
+        foEncryptedKey = null;
+      } else if (typeof item.apiKey === 'string' && item.apiKey.trim()) {
+        foEncryptedKey = encryptApiKeyBlob(item.apiKey, getMasterKey(), `failover_${idx}`, keyVersion);
+      }
+      normalizedList.push({
+        preset: foPreset,
+        provider: foProvider,
+        baseUrl: foBaseUrl,
+        model: foModel,
+        encryptedApiKey: foEncryptedKey,
+      });
+    }
+    failoverStored = {
+      enabled: foEnabled && normalizedList.length > 0,
+      providers: normalizedList,
+    };
+  }
+
   const updatedAt = new Date(nowMs).toISOString();
   const payload = JSON.stringify({
     primary: {
@@ -371,6 +538,8 @@ export function saveModelSettings(
       encryptedApiKey: primaryEncryptedKey,
     },
     review: reviewStored,
+    utility: utilityStored,
+    failover: failoverStored,
   });
 
   withImmediateTransaction(db, () => {
@@ -433,12 +602,44 @@ export function resolveConfiguredProviders(
 
   const masterKey = getMasterKey();
   const primaryApiKey = decryptApiKeyBlob(parsed.primary.encryptedApiKey, masterKey, 'primary');
-  const primary = createProvider(parsed.primary.provider, {
+  const rawPrimary = createProvider(parsed.primary.provider, {
     ...(parsed.primary.baseUrl ? { baseUrl: parsed.primary.baseUrl } : {}),
     ...(parsed.primary.model ? { model: parsed.primary.model } : {}),
     ...(primaryApiKey ? { apiKey: primaryApiKey } : {}),
     fetchImpl,
   });
+
+  // Build ordered failover backup chain when enabled
+  const failoverList = Array.isArray(parsed.failover?.providers) ? parsed.failover.providers : [];
+  const backupProviders = [];
+  if (parsed.failover?.enabled && failoverList.length > 0) {
+    for (let idx = 0; idx < failoverList.length; idx += 1) {
+      const item = failoverList[idx];
+      if (!item?.provider) continue;
+      const foKey =
+        decryptApiKeyBlob(item.encryptedApiKey, masterKey, `failover_${idx}`) ||
+        (item.provider === parsed.primary.provider && item.baseUrl === parsed.primary.baseUrl
+          ? primaryApiKey
+          : '');
+      backupProviders.push(
+        createProvider(item.provider, {
+          ...(item.baseUrl ? { baseUrl: item.baseUrl } : {}),
+          ...(item.model ? { model: item.model } : {}),
+          ...(foKey ? { apiKey: foKey } : {}),
+          fetchImpl,
+        }),
+      );
+    }
+  }
+
+  const primary =
+    backupProviders.length > 0
+      ? createFailoverProvider({
+          primary: rawPrimary,
+          backups: backupProviders,
+          enabled: true,
+        })
+      : rawPrimary;
 
   let review = primary;
   if (parsed.review?.enabled && parsed.review?.provider) {
@@ -455,11 +656,29 @@ export function resolveConfiguredProviders(
     });
   }
 
+  let utility = primary;
+  if (parsed.utility?.enabled && parsed.utility?.provider) {
+    const utilApiKey =
+      decryptApiKeyBlob(parsed.utility.encryptedApiKey, masterKey, 'utility') ||
+      (parsed.utility.provider === parsed.primary.provider && parsed.utility.baseUrl === parsed.primary.baseUrl
+        ? primaryApiKey
+        : '');
+    utility = createProvider(parsed.utility.provider, {
+      ...(parsed.utility.baseUrl ? { baseUrl: parsed.utility.baseUrl } : {}),
+      ...(parsed.utility.model ? { model: parsed.utility.model } : {}),
+      ...(utilApiKey ? { apiKey: utilApiKey } : {}),
+      fetchImpl,
+    });
+  }
+
   return {
     source: 'saved',
     updatedAt: row.updated_at || null,
     provider: primary,
     reviewProvider: review,
+    utilityProvider: utility,
+    failoverEnabled: backupProviders.length > 0 && rawPrimary.name !== 'ollama' && rawPrimary.name !== 'mock',
+    failoverBackups: backupProviders.length,
   };
 }
 

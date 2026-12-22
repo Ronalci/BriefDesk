@@ -1,5 +1,8 @@
 import { AuthenticationFailure, ImapFlow } from 'imapflow';
+import '../collectors/builtin-channels.mjs';
+import { defaultChannelRegistry } from '../collectors/channel-registry.mjs';
 import { redactSecrets } from '../db/credentials.mjs';
+import { dingtalkClient } from '../dingtalk.mjs';
 import { feishuClient } from '../feishu.mjs';
 import { estimateCostUsd, extractJsonText } from '../model/provider.mjs';
 import { EXTRACT_SCHEMA, validateSchema } from '../pipeline/schemas.mjs';
@@ -194,65 +197,9 @@ export function validateCredentialShape(channel, data) {
     };
   }
 
-  if (channel === 'feishu') {
-    const hasApp = Boolean(data.appId && data.appSecret);
-    const hasToken = Boolean(data.accessToken || data.tenantAccessToken || data.token);
-    if (!hasApp && !hasToken) {
-      return {
-        ok: false,
-        error: 'credential_incomplete',
-        message: '飞书连接缺少 appId/appSecret 或访问令牌。',
-        credentialStatus: 'invalid',
-      };
-    }
-  } else if (channel === 'gmail') {
-    const oauth = data.oauth || data.gmail || data.auth || data;
-    const hasAccessToken = Boolean(oauth?.accessToken || oauth?.access_token);
-    const hasRefreshToken = Boolean(oauth?.refreshToken || oauth?.refresh_token);
-    const hasClientId = Boolean(oauth?.clientId || oauth?.client_id);
-    const hasClientSecret = Boolean(oauth?.clientSecret || oauth?.client_secret);
-    const hasRefreshBundle = hasRefreshToken && hasClientId && hasClientSecret;
-    if (!hasAccessToken && !hasRefreshBundle) {
-      return {
-        ok: false,
-        error: 'credential_incomplete',
-        message: 'Gmail 连接缺少 OAuth accessToken 或 refreshToken + clientId/clientSecret。',
-        credentialStatus: 'invalid',
-      };
-    }
-    return {
-      ok: true,
-      details: {
-        mode: 'gmail_oauth_validation',
-        channel: 'gmail',
-        accessConfigured: hasAccessToken,
-        refreshConfigured: hasRefreshToken,
-        clientConfigured: hasClientId && hasClientSecret,
-      },
-    };
-  } else if (channel === 'email' || channel === 'msgraph') {
-    const imapAuth = data.imap?.auth || data.auth || data;
-    const hasUserPass = Boolean(imapAuth?.user && (imapAuth?.pass || imapAuth?.password));
-    const hasToken = Boolean(data.accessToken || data.refreshToken || data.token);
-    if (!hasUserPass && !hasToken) {
-      return {
-        ok: false,
-        error: 'credential_incomplete',
-        message: '邮箱连接缺少认证用户名/授权码或 OAuth 令牌。',
-        credentialStatus: 'invalid',
-      };
-    }
-  } else if (channel === 'wecom') {
-    const hasCorp = Boolean(data.corpId && (data.corpSecret || data.archiveSecret || data.secret));
-    const hasToken = Boolean(data.accessToken || data.token || data.sidecarToken);
-    if (!hasCorp && !hasToken) {
-      return {
-        ok: false,
-        error: 'credential_incomplete',
-        message: '企业微信连接缺少 corpId/密钥或访问令牌。',
-        credentialStatus: 'invalid',
-      };
-    }
+  const descriptor = defaultChannelRegistry.get(channel);
+  if (descriptor && typeof descriptor.validateCredentialShape === 'function') {
+    return descriptor.validateCredentialShape(data);
   }
 
   return {
@@ -321,6 +268,26 @@ async function defaultChannelProbe({ connection, credential, request = null }) {
       details: {
         mode: 'feishu_token_probe',
         tokenObtained: Boolean(token),
+      },
+    };
+  }
+
+  if (connection.channel === 'dingtalk' && (data.clientId || data.appKey) && (data.clientSecret || data.appSecret) && (data.apiOrigin || liveRequested)) {
+    const client = dingtalkClient({
+      clientId: data.clientId || data.appKey,
+      clientSecret: data.clientSecret || data.appSecret,
+      ...(data.apiOrigin ? { apiOrigin: data.apiOrigin } : {}),
+      requestTimeoutMs: 5_000,
+      maxRetries: 0,
+    });
+    const token = await client.authorize(true);
+    const stream = await client.openStreamConnection();
+    return {
+      ok: Boolean(token && stream?.endpoint),
+      details: {
+        mode: 'dingtalk_stream_probe',
+        tokenObtained: Boolean(token),
+        streamReady: Boolean(stream?.endpoint),
       },
     };
   }
@@ -576,6 +543,9 @@ export function translateConnectionError(error) {
   if (code === '99991672' || lower.includes('no permission') || lower.includes('permission')) {
     return '飞书应用缺少只读权限：请在飞书开放平台开通 im:chat:readonly 与 im:message.group_msg 并发布应用版本。';
   }
+  if (lower.includes('invalidclient') || lower.includes('invalidapp') || lower.includes('invalid_client')) {
+    return '钉钉 Client ID (AppKey) 或 Client Secret 无效：请在钉钉开放平台「应用凭证」页面重新核对。';
+  }
   if (lower.includes('certificate') || lower.includes('self signed') || lower.includes('tls')) {
     return 'TLS 证书校验失败：请检查服务器域名与 TLS 端口（通常为 993）是否匹配。';
   }
@@ -696,6 +666,56 @@ export async function testDraftConnection({
         ok: false,
         statusCode: 400,
         error: 'feishu_test_failed',
+        message: translateConnectionError(err),
+      };
+    }
+  }
+
+  if (normalizedKind === 'dingtalk') {
+    const clientId = String(body.clientId || body.appKey || '').trim();
+    const clientSecret = String(body.clientSecret || body.appSecret || '').trim();
+    const apiOrigin = String(body.apiOrigin || body.baseUrl || '').trim();
+    if (!clientId || !clientSecret) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'invalid_dingtalk_credentials',
+        message: '请先填写钉钉 Client ID (AppKey) 和 Client Secret (AppSecret)。',
+      };
+    }
+    if (apiOrigin) {
+      try {
+        const parsed = new URL(apiOrigin);
+        if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('invalid_url');
+      } catch {
+        return { ok: false, statusCode: 400, error: 'invalid_dingtalk_api_origin', message: '钉钉 API 地址格式无效。' };
+      }
+    }
+    try {
+      const client = dingtalkClient({
+        clientId,
+        clientSecret,
+        ...(apiOrigin ? { apiOrigin } : {}),
+        fetchRequest: fetchImpl,
+        requestTimeoutMs: 6_000,
+        maxRetries: 0,
+      });
+      const token = await client.authorize(true);
+      const stream = await client.openStreamConnection();
+      if (!token || !stream?.endpoint) {
+        return { ok: false, statusCode: 400, error: 'dingtalk_auth_failed', message: '未能换取钉钉令牌或 Stream 网关连接票据，请核对应用凭证并确认已开启 Stream 模式。' };
+      }
+      return {
+        ok: true,
+        statusCode: 200,
+        message: '钉钉应用凭证与 Stream 长连接网关校验通过（无需公网回调域名）。',
+        details: { mode: 'dingtalk_stream_probe', tokenObtained: true, streamReady: true },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'dingtalk_test_failed',
         message: translateConnectionError(err),
       };
     }

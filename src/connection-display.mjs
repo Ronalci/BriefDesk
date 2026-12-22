@@ -171,11 +171,13 @@ export function conversationNameFromEvidence({
   if (mode === 'group') {
     if (explicitName || scopedName) return explicitName || scopedName;
     if (normalizedChannel === 'feishu') return '飞书群聊';
+    if (normalizedChannel === 'dingtalk') return '钉钉群聊';
     if (normalizedChannel === 'wecom') return '企业微信群聊';
   }
   if (explicitName || scopedName) return explicitName || scopedName;
   if (safeSenderName) return safeSenderName;
   if (normalizedChannel === 'feishu') return chatId ? '飞书群聊' : '';
+  if (normalizedChannel === 'dingtalk') return chatId ? '钉钉会话' : '';
   if (normalizedChannel === 'wecom') return roomId ? '企业微信会话' : '';
   return '';
 }

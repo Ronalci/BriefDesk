@@ -34,6 +34,7 @@ async function fetchWithTransientRetry(
     retryBaseMs = 1000,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     overallTimeoutMs = Math.max(timeoutMs * 2, timeoutMs + 30_000),
+    fastFailOnRateLimit = false,
   } = {},
 ) {
   const callerSignal = init?.signal || null;
@@ -50,6 +51,9 @@ async function fetchWithTransientRetry(
         ...init,
         signal: attemptSignal,
       });
+      if (fastFailOnRateLimit && response.status === 429) {
+        return response;
+      }
       if (!response.ok && RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries && Date.now() < deadline) {
         const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), { maxMs: 15_000 });
         await response.body?.cancel?.().catch(() => {});
@@ -84,6 +88,13 @@ export const MODEL_PRICING_PER_1M = {
   'deepseek-reasoner': { input: 0.55, output: 2.19 },
   'claude-sonnet-4-5': { input: 3.0, output: 15.0 },
   'claude-opus-4-5': { input: 15.0, output: 75.0 },
+  'qwen-turbo': { input: 0.05, output: 0.2 },
+  'qwen-plus': { input: 0.4, output: 1.2 },
+  'doubao-1-5-lite': { input: 0.05, output: 0.15 },
+  'doubao-1-5-pro': { input: 0.25, output: 0.8 },
+  'glm-4-flash': { input: 0.02, output: 0.02 },
+  'glm-4-plus': { input: 0.7, output: 0.7 },
+  'moonshot-v1': { input: 0.35, output: 0.85 },
 };
 
 export function estimateCostUsd(model, usage = {}) {
@@ -247,7 +258,7 @@ export function createAnthropicProvider({
     name: 'anthropic',
     endpoint,
     model,
-    async generate({ stage, schema, evidence, context, retryError, thinking }) {
+    async generate({ stage, schema, evidence, context, retryError, thinking, signal, fastFailOnRateLimit = false }) {
       if (!apiKey) throw new Error('缺少 ANTHROPIC_API_KEY 或 DEEPSEEK_API_KEY');
       const enableThinking = typeof thinking === 'boolean' ? thinking : stage === 'review';
       const isDeepSeekEndpoint = /deepseek\.com/i.test(endpoint);
@@ -278,13 +289,16 @@ export function createAnthropicProvider({
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify(body),
+          ...(signal ? { signal } : {}),
         },
-        { timeoutMs },
+        { timeoutMs, fastFailOnRateLimit },
       );
       const latencyMs = Math.round(performance.now() - started);
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
-        throw new Error(`Anthropic API HTTP ${response.status}: ${errText.slice(0, 200)}`);
+        const err = new Error(`Anthropic API HTTP ${response.status}: ${errText.slice(0, 200)}`);
+        err.status = response.status;
+        throw err;
       }
       const data = await response.json();
       const rawText = (data.content || [])
@@ -321,7 +335,7 @@ export function createOpenAIProvider({
     name: 'openai',
     endpoint,
     model,
-    async generate({ stage, schema, evidence, context, retryError, thinking }) {
+    async generate({ stage, schema, evidence, context, retryError, thinking, signal, fastFailOnRateLimit = false }) {
       if (!apiKey) throw new Error('缺少 OPENAI_API_KEY 或 DEEPSEEK_API_KEY');
       const enableThinking = typeof thinking === 'boolean' ? thinking : stage === 'review';
       const body = {
@@ -345,13 +359,16 @@ export function createOpenAIProvider({
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(body),
+          ...(signal ? { signal } : {}),
         },
-        { timeoutMs },
+        { timeoutMs, fastFailOnRateLimit },
       );
       const latencyMs = Math.round(performance.now() - started);
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
-        throw new Error(`OpenAI-compatible API HTTP ${response.status}: ${errText.slice(0, 200)}`);
+        const err = new Error(`OpenAI-compatible API HTTP ${response.status}: ${errText.slice(0, 200)}`);
+        err.status = response.status;
+        throw err;
       }
       const data = await response.json();
       const rawText = data.choices?.[0]?.message?.content ?? '';

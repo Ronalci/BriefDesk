@@ -836,12 +836,16 @@ export function createConnectionsModule({
     });
 
     if (credential && typeof credential === 'object') {
-      const existingCred = loadConnectionCredential(connId, { kind: credential.kind || null, allowNonActive: true });
+      const existingCred =
+        (credential.kind
+          ? loadConnectionCredential(connId, { kind: credential.kind, allowNonActive: true })
+          : null) ||
+        loadConnectionCredential(connId, { kind: null, allowNonActive: true });
       const mergedSecret =
         existingCred?.data && typeof existingCred.data === 'object'
           ? { ...existingCred.data, ...credential }
           : { ...credential };
-      const kind = credential.kind || existingCred?.kind || row.channel || 'default';
+      const kind = existingCred?.kind || credential.kind || row.channel || 'default';
       delete mergedSecret.kind;
       delete mergedSecret.expiresAt;
       delete mergedSecret.status;

@@ -10,6 +10,7 @@ export async function processNextJob({
   store,
   provider,
   reviewProvider = provider,
+  utilityProvider = provider,
   workerId = 'judge-worker-1',
   leaseMs = 30_000,
   nowMs = Date.now(),
@@ -148,6 +149,7 @@ export async function processNextJob({
       testCase,
       provider,
       reviewProvider,
+      utilityProvider,
     });
 
     // Atomically validate lease + complete job + upsert work_item + record judgment_run

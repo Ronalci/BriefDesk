@@ -333,6 +333,32 @@ export function feishuClient({
       }
     },
 
+    async downloadMessageResource(messageId, fileKey, type = 'file') {
+      if (!messageId || !fileKey) return null;
+      const accessToken = await getAccessToken(false);
+      const url = new URL(
+        `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}`,
+        resolvedOrigin,
+      );
+      url.searchParams.set('type', String(type || 'file'));
+      const response = await fetchRequest(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(Math.max(requestTimeoutMs, 15_000)),
+      });
+      if (!response.ok) {
+        throw new FeishuApiError(`飞书资源下载失败 HTTP ${response.status}`, {
+          status: response.status,
+          retryable: response.status === 429 || response.status >= 500,
+        });
+      }
+      const arrayBuf = await response.arrayBuffer();
+      return {
+        buffer: Buffer.from(arrayBuf),
+        contentType: response.headers?.get?.('content-type') || '',
+      };
+    },
+
     async reply(messageId, text, kind) {
       const uuid = createHash('sha256').update(`${messageId}:${kind}`).digest('hex').slice(0, 32);
       return onBehalfOfApp(`/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reply`, {
