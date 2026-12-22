@@ -27,13 +27,9 @@
 
 ## Why BriefDesk?
 
-Most AI inbox tools generate another smooth summary you still cannot trust. When decisions span emails, group chats, attachments, and today's calendar, you actually need three things:
+Work requests end up split across email, Feishu, DingTalk, and your calendar, so things slip through the cracks. Most AI summaries aren't reliable enough to trust either — they claim you haven't replied without checking Sent mail, mix up suggested times with actual deadlines, or count reprinted articles twice. And work emails and project chats shouldn't have to live on a third-party cloud service.
 
-1. **Priority across channels.** A request starts in email, gets nudged in Feishu or DingTalk, and shows up on today's calendar. Missing one message changes the answer.
-2. **Verifiable facts.** Models confuse suggested follow-up times with customer deadlines, double-count reprinted news, or claim you never replied without reading Sent mail.
-3. **Full data custody.** Anything reading work email and project groups should run on hardware you control, with source-level revocation and strict local encryption.
-
-BriefDesk pulls read-only data from approved sources and produces concise briefs showing **who needs follow-up, why now, and what to do next** — with verbatim citations, source versions, and explicit coverage gaps you can verify before acting.
+BriefDesk runs on your own machine or server. It reads the accounts you connect, pulls out what needs follow-up today, and links every item back to the original message so you can check it yourself. Disconnect any source whenever you want.
 
 <p align="center">
   <img src="docs/assets/readme/briefdesk-overview.png" alt="Approved email, chat, calendar and public feeds become a decision brief with citations and source gaps, followed by human review and action." width="960" />
