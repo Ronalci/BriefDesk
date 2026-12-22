@@ -1,4 +1,4 @@
-const REPLYABLE_CHANNELS = new Set(['email', 'msgraph', 'feishu', 'wecom']);
+const REPLYABLE_CHANNELS = new Set(['email', 'msgraph', 'feishu', 'dingtalk', 'wecom']);
 const AWAITING_REPLY_STATUS = /^(?:awaiting_reply|pending_reply|needs_reply|waiting_for_reply|待回复|待我回复)$/iu;
 const REPLY_STATUS_CHECK = /(?:确认|核对|核实|检查|查明)[^，。；;]{0,16}(?:是否|有没有)[^，。；;]{0,8}(?:回复|答复|回信)/gu;
 const REPLY_STATUS_UNKNOWN = /回复状态(?:待确认|不明|未知)?/gu;

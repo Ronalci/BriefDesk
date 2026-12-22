@@ -60,12 +60,12 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
 
   const presetSelect = el(
     'select',
-    { id: 'model-preset-select', name: 'preset' },
+    { id: 'model-preset-select', name: 'preset', disabled: isDemo },
     ...presets.map((p) => el('option', { value: p.id, text: p.label, selected: p.id === primary.preset })),
   );
   const providerSelect = el(
     'select',
-    { id: 'model-provider-select', name: 'provider' },
+    { id: 'model-provider-select', name: 'provider', disabled: isDemo },
     el('option', { value: 'openai', text: 'OpenAI 兼容', selected: primary.provider === 'openai' }),
     el('option', { value: 'anthropic', text: 'Anthropic', selected: primary.provider === 'anthropic' }),
     el('option', { value: 'ollama', text: 'Ollama 本地', selected: primary.provider === 'ollama' }),
@@ -77,6 +77,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'url',
     value: primary.baseUrl || '',
     placeholder: 'https://api.deepseek.com/v1',
+    disabled: isDemo,
   });
   const modelNameInput = el('input', {
     id: 'model-name-input',
@@ -84,18 +85,22 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'text',
     value: primary.model || '',
     placeholder: '例如 deepseek-chat 或 qwen3:14b',
+    disabled: isDemo,
   });
   const apiKeyInput = el('input', {
     id: 'model-api-key-input',
     name: 'apiKey',
     type: 'password',
     autocomplete: 'new-password',
+    disabled: isDemo,
     placeholder: primary.hasApiKey
       ? `已保存（${primary.apiKeyHint || '••••'}），留空不变`
       : '填入 API Key（仅存本机）',
   });
   const presetHint = el('p', { class: 'gov-meta mail-form-wide', id: 'model-preset-hint', text: '' });
 
+  const presetLabel = el('label', {}, '服务商', presetSelect);
+  const providerLabel = el('label', {}, '接口协议（高级）', providerSelect);
   const baseUrlLabel = el('label', {}, '接口地址', baseUrlInput);
   const apiKeyLabel = el('label', { class: 'mail-form-wide' }, 'API Key', apiKeyInput);
 
@@ -108,8 +113,11 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     }
     const prov = providerSelect.value;
     const isMock = prov === 'mock';
+    const isCustom = presetSelect.value === 'custom_openai';
     const needsKey = prov === 'openai' || prov === 'anthropic';
+    providerLabel.hidden = !isCustom;
     baseUrlLabel.hidden = isMock;
+    baseUrlLabel.classList.toggle('mail-form-wide', !isCustom);
     apiKeyLabel.hidden = !needsKey;
     presetHint.textContent = selectedPreset?.hint || '保存后立即生效，无需重启。';
   }
@@ -123,10 +131,23 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'checkbox',
     id: 'review-model-enabled',
     checked: Boolean(review.enabled),
+    disabled: isDemo,
   });
+  const selectablePresets = presets.filter((p) => p.provider !== 'mock');
+  const guessPresetId = (cfg) => {
+    if (cfg?.preset && selectablePresets.some((p) => p.id === cfg.preset)) return cfg.preset;
+    const byUrl = cfg?.baseUrl ? selectablePresets.find((p) => p.baseUrl && cfg.baseUrl.startsWith(p.baseUrl)) : null;
+    if (byUrl) return byUrl.id;
+    return selectablePresets.find((p) => p.provider === cfg?.provider)?.id || selectablePresets[0]?.id || 'deepseek';
+  };
+  const reviewPresetSelect = el(
+    'select',
+    { id: 'review-preset-select', name: 'reviewPreset', disabled: isDemo },
+    ...selectablePresets.map((p) => el('option', { value: p.id, text: p.label, selected: p.id === guessPresetId(review) })),
+  );
   const reviewProviderSelect = el(
     'select',
-    { id: 'review-provider-select', name: 'reviewProvider' },
+    { id: 'review-provider-select', name: 'reviewProvider', disabled: isDemo },
     el('option', { value: 'openai', text: 'OpenAI 兼容', selected: review.provider === 'openai' }),
     el('option', { value: 'anthropic', text: 'Anthropic', selected: review.provider === 'anthropic' }),
     el('option', { value: 'ollama', text: 'Ollama 本地', selected: review.provider === 'ollama' }),
@@ -137,25 +158,36 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'url',
     value: review.baseUrl || '',
     placeholder: '留空同主模型',
+    disabled: isDemo,
   });
   const reviewModelInput = el('input', {
     id: 'review-model-name-input',
     type: 'text',
     value: review.model || '',
     placeholder: '例如 deepseek-reasoner / claude-sonnet-4-5',
+    disabled: isDemo,
   });
   const reviewApiKeyInput = el('input', {
     id: 'review-api-key-input',
     type: 'password',
     autocomplete: 'new-password',
+    disabled: isDemo,
     placeholder: review.hasApiKey
       ? `已保存（${review.apiKeyHint || '••••'}），留空不变`
       : '可选，同地址留空复用主 Key',
   });
+  reviewPresetSelect.addEventListener('change', () => {
+    const picked = selectablePresets.find((p) => p.id === reviewPresetSelect.value);
+    if (picked) {
+      reviewProviderSelect.value = picked.provider;
+      if (picked.baseUrl !== undefined) reviewBaseUrlInput.value = picked.baseUrl;
+      if (picked.defaultModel !== undefined) reviewModelInput.value = picked.defaultModel;
+    }
+  });
   const reviewGrid = el(
     'div',
     { class: 'mail-form-grid', hidden: !review.enabled },
-    el('label', {}, '协议', reviewProviderSelect),
+    el('label', {}, '复核服务商', reviewPresetSelect),
     el('label', {}, '复核模型', reviewModelInput),
     el('label', {}, '接口地址', reviewBaseUrlInput),
     el('label', {}, 'API Key（可选）', reviewApiKeyInput),
@@ -163,6 +195,9 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
   reviewToggle.addEventListener('change', () => {
     if (reviewToggle.checked && reviewProviderSelect.value === 'mock' && providerSelect.value !== 'mock') {
       reviewProviderSelect.value = providerSelect.value;
+      if (selectablePresets.some((p) => p.id === presetSelect.value)) {
+        reviewPresetSelect.value = presetSelect.value;
+      }
       if (!reviewBaseUrlInput.value.trim() && baseUrlInput.value.trim()) {
         reviewBaseUrlInput.value = baseUrlInput.value.trim();
       }
@@ -178,10 +213,16 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'checkbox',
     id: 'utility-model-enabled',
     checked: Boolean(utility.enabled),
+    disabled: isDemo,
   });
+  const utilityPresetSelect = el(
+    'select',
+    { id: 'utility-preset-select', name: 'utilityPreset', disabled: isDemo },
+    ...selectablePresets.map((p) => el('option', { value: p.id, text: p.label, selected: p.id === guessPresetId(utility) })),
+  );
   const utilityProviderSelect = el(
     'select',
-    { id: 'utility-provider-select', name: 'utilityProvider' },
+    { id: 'utility-provider-select', name: 'utilityProvider', disabled: isDemo },
     el('option', { value: 'openai', text: 'OpenAI 兼容', selected: utility.provider === 'openai' }),
     el('option', { value: 'anthropic', text: 'Anthropic', selected: utility.provider === 'anthropic' }),
     el('option', { value: 'ollama', text: 'Ollama 本地', selected: utility.provider === 'ollama' }),
@@ -193,6 +234,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'url',
     value: utility.baseUrl || '',
     placeholder: '留空同主模型',
+    disabled: isDemo,
   });
   const utilityModelInput = el('input', {
     id: 'utility-model-name-input',
@@ -200,20 +242,30 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'text',
     value: utility.model || '',
     placeholder: '例如 qwen-turbo / glm-4-flash',
+    disabled: isDemo,
   });
   const utilityApiKeyInput = el('input', {
     id: 'utility-api-key-input',
     name: 'utilityApiKey',
     type: 'password',
     autocomplete: 'new-password',
+    disabled: isDemo,
     placeholder: utility.hasApiKey
       ? `已保存（${utility.apiKeyHint || '••••'}），留空不变`
       : '可选，同地址留空复用主 Key',
   });
+  utilityPresetSelect.addEventListener('change', () => {
+    const picked = selectablePresets.find((p) => p.id === utilityPresetSelect.value);
+    if (picked) {
+      utilityProviderSelect.value = picked.provider;
+      if (picked.baseUrl !== undefined) utilityBaseUrlInput.value = picked.baseUrl;
+      if (picked.defaultModel !== undefined) utilityModelInput.value = picked.defaultModel;
+    }
+  });
   const utilityGrid = el(
     'div',
     { class: 'mail-form-grid', hidden: !utility.enabled },
-    el('label', {}, '协议', utilityProviderSelect),
+    el('label', {}, '分流服务商', utilityPresetSelect),
     el('label', {}, '快模型', utilityModelInput),
     el('label', {}, '接口地址', utilityBaseUrlInput),
     el('label', {}, 'API Key（可选）', utilityApiKeyInput),
@@ -221,6 +273,9 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
   utilityToggle.addEventListener('change', () => {
     if (utilityToggle.checked && utilityProviderSelect.value === 'mock' && providerSelect.value !== 'mock') {
       utilityProviderSelect.value = providerSelect.value;
+      if (selectablePresets.some((p) => p.id === presetSelect.value)) {
+        utilityPresetSelect.value = presetSelect.value;
+      }
       if (!utilityBaseUrlInput.value.trim() && baseUrlInput.value.trim()) {
         utilityBaseUrlInput.value = baseUrlInput.value.trim();
       }
@@ -236,10 +291,11 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'checkbox',
     id: 'failover-model-enabled',
     checked: Boolean(failover.enabled),
+    disabled: isDemo,
   });
   const failoverPresetSelect = el(
     'select',
-    { id: 'failover-preset-select', name: 'failoverPreset' },
+    { id: 'failover-preset-select', name: 'failoverPreset', disabled: isDemo },
     ...presets
       .filter((p) => p.provider !== 'mock' && p.provider !== 'ollama')
       .map((p) => el('option', { value: p.id, text: p.label, selected: p.id === primaryFailover.preset })),
@@ -250,6 +306,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'url',
     value: primaryFailover.baseUrl || '',
     placeholder: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    disabled: isDemo,
   });
   const failoverModelInput = el('input', {
     id: 'failover-model-name-input',
@@ -257,23 +314,36 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     type: 'text',
     value: primaryFailover.model || '',
     placeholder: '例如 qwen-plus / glm-4-plus',
+    disabled: isDemo,
   });
   const failoverApiKeyInput = el('input', {
     id: 'failover-api-key-input',
     name: 'failoverApiKey',
     type: 'password',
     autocomplete: 'new-password',
+    disabled: isDemo,
     placeholder: primaryFailover.hasApiKey
       ? `已保存（${primaryFailover.apiKeyHint || '••••'}），留空不变`
       : '填入备用 API Key',
   });
+  const failoverKeyWarn = el('p', {
+    class: 'model-key-warn mail-form-wide',
+    hidden: true,
+    text: '已切换备用服务商，留空会继续使用旧服务商的密钥，请填入新服务商的 API Key。',
+  });
+  const updateFailoverKeyWarn = () => {
+    const changed = Boolean(primaryFailover.hasApiKey) && failoverPresetSelect.value !== primaryFailover.preset;
+    failoverKeyWarn.hidden = !(changed && !failoverApiKeyInput.value.trim());
+  };
   failoverPresetSelect.addEventListener('change', () => {
     const picked = presets.find((p) => p.id === failoverPresetSelect.value);
     if (picked) {
       if (picked.baseUrl !== undefined) failoverBaseUrlInput.value = picked.baseUrl;
       if (picked.defaultModel !== undefined) failoverModelInput.value = picked.defaultModel;
     }
+    updateFailoverKeyWarn();
   });
+  failoverApiKeyInput.addEventListener('input', updateFailoverKeyWarn);
   const failoverGrid = el(
     'div',
     { class: 'mail-form-grid', hidden: !failover.enabled },
@@ -281,6 +351,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     el('label', {}, '备用模型', failoverModelInput),
     el('label', {}, '接口地址', failoverBaseUrlInput),
     el('label', {}, 'API Key', failoverApiKeyInput),
+    failoverKeyWarn,
   );
   failoverToggle.addEventListener('change', () => {
     failoverGrid.hidden = !failoverToggle.checked;
@@ -306,7 +377,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     const metaParts = [];
     if (pf?.checkedAt) metaParts.push(`检查于 ${formatLocalTime(pf.checkedAt)}`);
     if (schemaValid === true) metaParts.push('输出格式正常');
-    if (pf?.inputTokens || pf?.outputTokens) metaParts.push(`Tokens ${pf.inputTokens}/${pf.outputTokens}`);
+    if (pf?.inputTokens || pf?.outputTokens) metaParts.push(`用量 输入 ${pf.inputTokens} / 输出 ${pf.outputTokens}`);
     if (metaParts.length) {
       testResultBox.appendChild(el('span', { class: 'gov-meta', text: metaParts.join(' · ') }));
     }
@@ -318,6 +389,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     class: 'btn-secondary btn-sm',
     id: 'model-test-btn',
     text: '测试连接',
+    disabled: isDemo,
     onClick: async () => {
       testBtn.disabled = true;
       testBtn.textContent = '测试中…';
@@ -352,6 +424,7 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
     class: 'btn-primary btn-sm',
     id: 'model-save-btn',
     text: '保存配置',
+    disabled: isDemo,
   });
 
   const form = el(
@@ -435,10 +508,10 @@ export function renderModelSettingsView(body, { state, apiFetch, refreshModelSet
       }),
     ),
     el('div', { class: 'mail-form-grid' },
-      el('label', {}, '服务商', presetSelect),
-      el('label', {}, '协议', providerSelect),
-      baseUrlLabel,
+      presetLabel,
       el('label', {}, '模型', modelNameInput),
+      providerLabel,
+      baseUrlLabel,
       apiKeyLabel,
       presetHint,
     ),
@@ -494,7 +567,12 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
         el('span', { class: 'status-badge tone-green', text: '只读 · 可撤权' }),
       ),
       el('ul', { class: 'mcp-guardrails-list' },
-        ...(data.guardrails || []).map((item) => el('li', { text: item })),
+        ...(data.guardrails || []).map((item) => el('li', {
+          text: String(item)
+            .replace(/\s*（readOnly \+ PRAGMA query_only = ON）/g, '')
+            .replace(/\s*（BRIEFDESK_MCP_ALLOWED_SOURCE_IDS）/g, '')
+            .replace(/\s*（mcp-audit\.jsonl）/g, ''),
+        })),
       ),
     ),
   );
@@ -571,19 +649,32 @@ export function renderMcpSetupView(body, { state, apiFetch }) {
     );
   }
 
+  const mcpCopyLabel = el('span', { text: '复制配置' });
+  const mcpCopyBtn = el('button', {
+    type: 'button',
+    class: 'btn-primary btn-sm icon-label',
+    id: 'mcp-copy-config-btn',
+    onClick: async () => {
+      await copyText(currentConfigText, '已复制 MCP 配置');
+      mcpCopyLabel.textContent = '已复制';
+      setTimeout(() => {
+        if (mcpCopyLabel.isConnected) mcpCopyLabel.textContent = '复制配置';
+      }, 1800);
+    },
+  }, svgIcon('i-copy', 14, 14), mcpCopyLabel);
+
   body.appendChild(
     el('section', { class: 'mcp-setup-card' },
       el('div', { class: 'source-section-head' },
         el('div', {},
           el('h3', { text: '客户端配置' }),
-          el('p', { text: '复制到 Claude Desktop 或 Cursor 的 MCP 配置即可，全程只读。' }),
+          el('p', { text: '复制到 Claude Desktop 或 Cursor 的 MCP 配置文件即可，全程只读。' }),
         ),
-        el('button', {
-          type: 'button',
-          class: 'btn-primary btn-sm icon-label',
-          id: 'mcp-copy-config-btn',
-          onClick: () => copyText(currentConfigText, '已复制 MCP 配置'),
-        }, svgIcon('i-copy', 14, 14), el('span', { text: '复制配置' })),
+        mcpCopyBtn,
+      ),
+      el('ul', { class: 'mcp-path-hints' },
+        el('li', {}, 'Claude Desktop (macOS): ', el('code', { text: '~/Library/Application Support/Claude/claude_desktop_config.json' })),
+        el('li', {}, 'Cursor: ', el('code', { text: '~/.cursor/mcp.json' })),
       ),
       codeBlock,
     ),

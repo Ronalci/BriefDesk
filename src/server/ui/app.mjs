@@ -116,20 +116,35 @@ function showAuthGate(errorText = '') {
   if (backWrap) backWrap.hidden = !canDismiss;
   const titleEl = $('auth-gate-title');
   const subtitleEl = $('auth-gate-subtitle');
+  const advDetails = $('auth-advanced-details');
+  const advSummary = $('auth-advanced-summary');
+  const backBtn = $('auth-gate-back-btn');
+  const pairSubmitBtn = $('auth-pairing-submit-btn');
+  const tokenSubmitBtn = $('auth-token-submit-btn');
   if (!state.requireAuth) {
     $('topbar-title').textContent = '设备与配对';
     if (titleEl) titleEl.textContent = '当前为本机免登模式';
     if (subtitleEl) {
       subtitleEl.textContent =
-        '本机免登模式，无需配对即可访问。开启登录保护后，可在此输入配对码或 Token。';
+        '本机免登模式，无需配对即可访问。开启登录保护后，可在此输入配对码或会话令牌。';
     }
+    if (advDetails) advDetails.open = false;
+    if (advSummary) advSummary.textContent = '需要输入配对码或会话令牌？';
+    if (backBtn) backBtn.className = 'btn-primary';
+    if (pairSubmitBtn) pairSubmitBtn.className = 'btn-secondary';
+    if (tokenSubmitBtn) tokenSubmitBtn.className = 'btn-secondary';
   } else {
     $('topbar-title').textContent = '登录验证';
     if (titleEl) titleEl.textContent = '登录 BriefDesk';
     if (subtitleEl) {
       subtitleEl.textContent =
-        '输入一次性配对码或会话 Token 登录。';
+        '输入一次性配对码或会话令牌登录。';
     }
+    if (advDetails) advDetails.open = true;
+    if (advSummary) advSummary.textContent = '选择登录方式';
+    if (backBtn) backBtn.className = 'btn-ghost';
+    if (pairSubmitBtn) pairSubmitBtn.className = 'btn-primary';
+    if (tokenSubmitBtn) tokenSubmitBtn.className = 'btn-primary';
     $('menu-auth-state').textContent = '待配对';
   }
 
@@ -472,12 +487,18 @@ function updateSyncDisplay() {
     : (state.governance.pendingSuggestionCount ?? 0);
   const alertCount = sugCount + gapCount;
   const accountBadge = $('account-alert-count');
+  const breakdownParts = [];
+  if (gapCount > 0) breakdownParts.push(`${gapCount} 项来源需检查`);
+  if (sugCount > 0) breakdownParts.push(`${sugCount} 条身份待确认`);
+  const breakdownText = breakdownParts.length ? breakdownParts.join(' · ') : '';
   if (accountBadge) {
     accountBadge.textContent = String(alertCount);
     accountBadge.hidden = alertCount === 0;
+    accountBadge.title = breakdownText;
   }
-  const settingsLabel = alertCount ? `系统设置，${alertCount} 项待检查` : '系统设置';
+  const settingsLabel = alertCount ? `系统设置（${breakdownText}）` : '系统设置';
   $('account-trigger')?.setAttribute('aria-label', settingsLabel);
+  $('account-trigger')?.setAttribute('title', settingsLabel);
   $('mobile-auth-btn')?.setAttribute('aria-label', settingsLabel);
   if ($('menu-connections-badge')) {
     $('menu-connections-badge').textContent = String(gapCount);
@@ -759,11 +780,14 @@ function renderBrief({ restoreFocusId = null } = {}) {
   syncBriefControlsUi();
   renderTodayMeetings(state.brief.data.calendar);
   const counts = state.brief.data.counts || {};
+  const isSearching = Boolean(state.brief.q.trim());
   const pendingCount = counts.pending ?? 0;
   const completedCount = counts.completed ?? 0;
   $('count-pending').textContent = String(pendingCount);
   $('count-completed').textContent = String(completedCount);
-  $('nav-brief-count').textContent = String(pendingCount);
+  if (!isSearching) {
+    $('nav-brief-count').textContent = String(pendingCount);
+  }
   renderBriefRunEntry();
   const isFirstRun = !state.sampleData && state.connectionCount === 0;
   $('workspace-onboarding').hidden = !isFirstRun;
@@ -784,7 +808,7 @@ function renderBrief({ restoreFocusId = null } = {}) {
       el('section', { class: 'home-channel-catalog', 'aria-label': '接入信息来源' },
         el('div', { class: 'home-channel-head' },
           el('h3', { text: '选择要接入的来源' }),
-          el('p', { text: '接入后可展开菜单查看状态、同步与自动获取频率，凭证仅保存在本机。' }),
+          el('p', { text: '接入后可在「来源与同步」查看状态与同步频率，凭证仅存本机。' }),
         ),
         el('div', { class: 'source-catalog-grid' },
           el('button', {
@@ -815,12 +839,30 @@ function renderBrief({ restoreFocusId = null } = {}) {
             el('span', { class: 'source-catalog-badge tone-green', 'aria-hidden': 'true', text: '飞书' }),
             el('div', {},
               el('h4', { text: '飞书项目群' }),
-              el('span', { class: 'source-catalog-sub', text: '企业自建应用 · 只读同步' }),
+              el('span', { class: 'source-catalog-sub', text: '长连接免公网域名' }),
             ),
           ),
           el('p', { text: '填入飞书 App ID 与 App Secret，自动回溯项目群消息与云文档引用。' }),
           el('div', { class: 'source-catalog-foot' },
             el('span', { class: 'btn-secondary btn-sm', text: '连接飞书' }),
+          ),
+          ),
+          el('button', {
+            type: 'button',
+            class: 'source-catalog-card is-action',
+            id: 'home-connect-dingtalk-btn',
+            onClick: () => openFirstConnection('dingtalk'),
+          },
+          el('div', { class: 'source-catalog-head' },
+            el('span', { class: 'source-catalog-badge tone-blue', 'aria-hidden': 'true', text: '钉钉' }),
+            el('div', {},
+              el('h4', { text: '钉钉群聊' }),
+              el('span', { class: 'source-catalog-sub', text: 'Stream 长连接免公网域名' }),
+            ),
+          ),
+          el('p', { text: '钉钉应用机器人设为 Stream 模式，内网直连实时接收群聊消息。' }),
+          el('div', { class: 'source-catalog-foot' },
+            el('span', { class: 'btn-secondary btn-sm', text: '连接钉钉' }),
           ),
           ),
           el('button', {
@@ -841,6 +883,24 @@ function renderBrief({ restoreFocusId = null } = {}) {
             el('span', { class: 'btn-secondary btn-sm', text: '连接企业微信' }),
           ),
           ),
+          el('button', {
+            type: 'button',
+            class: 'source-catalog-card is-action',
+            id: 'home-connect-webhook-btn',
+            onClick: () => openFirstConnection('webhook'),
+          },
+          el('div', { class: 'source-catalog-head' },
+            el('span', { class: 'source-catalog-badge tone-neutral', 'aria-hidden': 'true', text: 'HOOK' }),
+            el('div', {},
+              el('h4', { text: 'Webhook 推送' }),
+              el('span', { class: 'source-catalog-sub', text: '脚本 · 告警 · 外部 Agent' }),
+            ),
+          ),
+          el('p', { text: '生成专属接收地址与密钥，随时推送外部进展或调研汇报。' }),
+          el('div', { class: 'source-catalog-foot' },
+            el('span', { class: 'btn-secondary btn-sm', text: '添加 Webhook' }),
+          ),
+          ),
         ),
       ),
     );
@@ -848,41 +908,61 @@ function renderBrief({ restoreFocusId = null } = {}) {
   }
 
   if (items.length === 0) {
-    const hasFilter = Boolean(state.brief.q.trim()) || state.brief.status !== 'pending';
+    const hasSearch = Boolean(state.brief.q.trim());
+    const isCompletedTab = state.brief.status === 'completed';
     list.appendChild(
       el(
         'div',
         { class: 'empty-state' },
         createJianIllustration(),
-        el('h3', { text: hasFilter ? '当前筛选下没有匹配的简报事项' : '尚无待处理的简报事项' }),
+        el('h3', {
+          text: hasSearch
+            ? '当前搜索下没有匹配的事项'
+            : isCompletedTab
+              ? '还没有已完成的事项'
+              : '尚无待处理的简报事项',
+        }),
         el('p', {
-          text: hasFilter
-            ? '可以清除搜索关键词或切换到其他状态查看已归档事项。'
-            : '已连接的来源还没有生成待处理事项。可以同步来源，或查看覆盖状态。',
+          text: hasSearch
+            ? '可以清除搜索关键词，或切换到「已完成」查看历史记录。'
+            : isCompletedTab
+              ? '处理完待办并标记完成后，事项会归档到这里。'
+              : '已连接的来源还没有生成待处理事项，可以同步来源或查看覆盖状态。',
         }),
         el(
           'div',
           { class: 'empty-actions' },
-          hasFilter
+          hasSearch
             ? el('button', {
                 type: 'button',
                 class: 'btn-secondary btn-sm',
-                text: '清除筛选与搜索',
+                text: '清除搜索',
                 onClick: () => {
                   state.brief.q = '';
-                  state.brief.status = 'pending';
                   $('brief-search-input').value = '';
                   $('brief-search-clear').hidden = true;
                   loadBrief();
                 },
               })
+            : isCompletedTab
+              ? el('button', {
+                  type: 'button',
+                  class: 'btn-secondary btn-sm',
+                  text: '返回待处理',
+                  onClick: () => {
+                    state.brief.status = 'pending';
+                    loadBrief();
+                  },
+                })
+              : null,
+          !isCompletedTab
+            ? el('button', {
+                type: 'button',
+                class: 'btn-primary btn-sm',
+                text: '查看来源连接与同步',
+                onClick: () => openGovernancePage('connections', $('account-trigger')),
+              })
             : null,
-          el('button', {
-            type: 'button',
-            class: 'btn-primary btn-sm',
-            text: '查看来源连接与同步',
-            onClick: () => openGovernancePage('connections', $('account-trigger')),
-          }),
         ),
       ),
     );
@@ -941,7 +1021,10 @@ async function loadPeople({ preserveSelected = true } = {}) {
     if (state.relationships.selectedPersonId) {
       await loadPersonDetail(state.relationships.selectedPersonId);
     } else {
-      renderEmptyPersonDetail();
+      renderEmptyPersonDetail({
+        onAddSource: () => openFirstConnection('mail'),
+        onSwitchDemo: () => void switchWorkspaceMode('demo'),
+      });
     }
   } catch (err) {
     if (err.status === 401) return;
@@ -1101,18 +1184,15 @@ function renderEvidenceView() {
 function buildSuggestedDraft(item) {
   const cand = item.candidate || {};
   const person = item.person_name || cand.person || '您好';
-  const subject = item.project_name || cand.project || item.title;
+  const subject = item.project_name || cand.project || displayWorkItemTitle(item.title);
   return [
     `Hi ${person}，`,
     '',
     `关于「${subject}」的跟进沟通已收到。`,
-    cand.nextStep ? `目前我们的初步安排是：${cand.nextStep}` : '',
-    cand.strategy ? `补充说明：${cand.strategy}` : '',
+    '相关细节我们正在整理确认，核对完成后会第一时间向您反馈具体进展与安排。',
     '',
     '如有需要补充或调整的地方，请随时告诉我。',
-  ]
-    .filter((line, i, arr) => line !== '' || (arr[i - 1] !== '' && i < arr.length - 1))
-    .join('\n');
+  ].join('\n');
 }
 
 function openDraftDrawer(triggerBtn) {
@@ -1234,8 +1314,11 @@ function renderBriefRunEntry() {
   const latest = state.governance.briefRuns[0];
   $('brief-run-link').hidden = (!state.sampleData && state.connectionCount === 0) || !latest;
   if (latest) {
+    const isSearching = Boolean(state.brief.q.trim());
     const pending = state.brief.data?.counts?.pending;
-    $('brief-run-title').textContent = Number.isFinite(pending) ? `${pending} 项待处理` : '今日决策简报';
+    if (!isSearching) {
+      $('brief-run-title').textContent = Number.isFinite(pending) ? `${pending} 项待处理` : '今日决策简报';
+    }
     $('brief-run-label').textContent = [
       latest.dateKey, briefGenerationLabel(latest),
       briefCoverageLabel(latest.coverage), BRIEF_DELIVERY_LABELS[latest.delivery.status],
@@ -1309,7 +1392,7 @@ function renderDailyBriefRuns(body) {
             }),
           ) : null,
         ),
-        el('li', {}, el('strong', { text: '飞书投递' }), el('span', {
+        el('li', {}, el('strong', { text: '消息投递' }), el('span', {
           text: [
             BRIEF_DELIVERY_LABELS[run.delivery.status], reason,
             run.delivery.attempts ? '尝试 ' + run.delivery.attempts + ' 次' : null,
@@ -1418,7 +1501,7 @@ async function refreshAuditEvents(category = state.governance.auditCategory || '
     }
   } catch (err) {
     if (err.status !== 401) {
-      showToast(`加载审计记录失败: ${err.message}`, { error: true });
+      showToast(`加载安全记录失败: ${err.message}`, { error: true });
     }
   }
 }
@@ -1463,7 +1546,7 @@ const SCOPE_STATUS = {
 const MAIL_ISSUES = {
   revoked: '授权已撤销', credential_invalid: '凭证无效', credential_expired: '凭证已过期',
   not_synced: '该范围尚未同步', scope_failed: '该范围同步失败', scope_partial: '该范围只完成部分同步',
-  history_gap: '历史游标失效，回补范围可能有限', messages_unavailable: '部分邮件无法读取',
+  history_gap: '同步记录已过期，历史消息可能不全', messages_unavailable: '部分邮件无法读取',
   unparsed_attachments: '部分附件未解析',
 };
 
@@ -1486,8 +1569,8 @@ async function syncSource(conn, button) {
   } catch (err) {
     if (err.status !== 401) showToast('同步未能启动，请稍后重试。', { error: true });
   } finally {
-    button.disabled = false;
-    button.textContent = conn.mail ? '同步邮箱' : '同步此来源';
+    button.disabled = Boolean(state.sampleData);
+    button.textContent = '立即同步';
     await Promise.all([refreshGovernanceData(), loadBrief(), loadPeople()]);
   }
 }
@@ -1527,6 +1610,7 @@ function renderMailConnection(conn) {
     }
   }
 
+  const isDemo = Boolean(state.sampleData);
   const manage = createConnectionManageControls(conn, { apiFetch, refreshGovernanceData });
   return el('article', { class: `source-card mail-source${health.tone === 'tone-green' ? '' : ' has-attention'}` },
     el('div', { class: 'source-card-head' },
@@ -1574,8 +1658,29 @@ function renderMailConnection(conn) {
       el('span', { class: 'source-timestamp', text: sourceTimestamp }),
       el('div', { class: 'source-actions' },
         ...manage.buttons,
-        el('button', { type: 'button', class: 'btn-secondary btn-sm', text: '同步邮箱',
-        disabled: ['syncing', 'revoked', 'paused', 'credential_missing'].includes(mail.syncStatus),
+        el('button', {
+          type: 'button',
+          class: 'btn-ghost btn-sm',
+          text: '检查连接',
+          disabled: isDemo || mail.syncStatus === 'revoked',
+          onClick: async () => {
+            if (isDemo) return;
+            try {
+              const res = await apiFetch(`/api/v1/connections/${encodeURIComponent(conn.id)}/probe`, {
+                method: 'POST',
+                body: JSON.stringify({}),
+              });
+              const probeLabels = { active: '连接正常', paused: '已暂停', revoked: '授权已失效', error: '连接异常' };
+              const statusText = probeLabels[res.connectionStatus] || res.connectionStatus || '已完成';
+              showToast(`检查完成（${conn.sourceLabel || conn.displayName}）：${statusText}`);
+            } catch (err) {
+              if (err.status !== 401) showToast(`检查失败：${err.message}`, { error: true });
+            }
+            await refreshGovernanceData();
+          },
+        }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', text: '立即同步',
+        disabled: isDemo || ['syncing', 'revoked', 'paused', 'credential_missing'].includes(mail.syncStatus),
         onClick: (event) => syncSource(conn, event.currentTarget),
         }),
       ),
@@ -1674,7 +1779,7 @@ function renderGovernanceBody() {
             }, svgIcon('i-refresh', 14, 14), el('span', { text: '刷新状态' })),
             conns.length > 0 ? el('button', {
               type: 'button', id: 'source-sync-all-btn', class: 'btn-secondary btn-sm',
-              disabled: state.syncStatus === 'syncing', onClick: syncAllSources,
+              disabled: Boolean(state.sampleData) || state.syncStatus === 'syncing', onClick: syncAllSources,
             }, el('span', { text: state.syncStatus === 'syncing' ? '同步中…' : '同步全部' })) : null,
           ),
         ),
@@ -1770,33 +1875,34 @@ function renderGovernanceBody() {
       return;
     }
 
+    const isDemo = Boolean(state.sampleData);
+    if (isDemo) {
+      body.appendChild(
+        el('p', {
+          class: 'source-demo-readonly-note',
+          text: '样例模式仅演示，切回真实工作区后可新增、编辑、同步、撤权或删除来源。',
+        }),
+      );
+    }
     body.appendChild(el('div', { class: 'source-section-head' },
       el('div', {},
         el('h3', { text: `已接入来源（${conns.length}）` }),
-        el('p', { text: '可单独调整同步频率、编辑或停用' }),
+        el('p', { text: isDemo ? '展示演示来源状态与覆盖缺口' : '可单独调整同步频率、编辑或停用' }),
       ),
       el('div', { class: 'source-section-actions' },
-        el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', onClick: () => setMailForm(true, 'mail') }),
-        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'feishu-add-btn', text: '连接飞书', onClick: () => setMailForm(true, 'feishu') }),
-        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'dingtalk-add-btn', text: '连接钉钉', onClick: () => setMailForm(true, 'dingtalk') }),
-        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企微', onClick: () => setMailForm(true, 'wecom') }),
-        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'webhook-add-btn', text: '添加 Webhook', onClick: () => setMailForm(true, 'webhook') }),
+        el('button', { type: 'button', class: 'btn-primary btn-sm', id: 'mail-add-btn', text: '添加邮箱', disabled: isDemo, onClick: () => setMailForm(true, 'mail') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'feishu-add-btn', text: '连接飞书', disabled: isDemo, onClick: () => setMailForm(true, 'feishu') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'dingtalk-add-btn', text: '连接钉钉', disabled: isDemo, onClick: () => setMailForm(true, 'dingtalk') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'wecom-add-btn', text: '连接企微', disabled: isDemo, onClick: () => setMailForm(true, 'wecom') }),
+        el('button', { type: 'button', class: 'btn-secondary btn-sm', id: 'webhook-add-btn', text: '添加 Webhook', disabled: isDemo, onClick: () => setMailForm(true, 'webhook') }),
       ),
     ));
 
-    if (mailConnections.length > 0) {
-      const mailGrid = el('div', { class: 'source-cards-grid' });
-      for (const conn of mailConnections) mailGrid.appendChild(renderMailConnection(conn));
-      body.appendChild(mailGrid);
-    }
-
-    if (otherConnections.length === 0) {
-      return;
-    }
-    const otherGrid = el('div', { class: 'source-cards-grid' });
+    const cardsGrid = el('div', { class: 'source-cards-grid' });
+    for (const conn of mailConnections) cardsGrid.appendChild(renderMailConnection(conn));
     for (const conn of otherConnections) {
       if (conn.channel === 'webhook') {
-        otherGrid.appendChild(
+        cardsGrid.appendChild(
           renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceData, formatLocalTime }),
         );
         continue;
@@ -1830,7 +1936,7 @@ function renderGovernanceBody() {
           ? `${channelLabel}${realtimeLabel ? ` · ${realtimeLabel}` : ''} · 已配置 ${configuredScopeCount} 个会话`
           : `${channelLabel}${realtimeLabel ? ` · ${realtimeLabel}` : ''} · 待首次同步`;
       const incompleteScopes = scopes.filter((scope) => scope.coverageStatus !== 'complete');
-      otherGrid.appendChild(
+      cardsGrid.appendChild(
         el('article', { class: `source-card source-card-compact${isRevoked || ['gap', 'partial'].includes(conn.coverageStatus) ? ' has-attention' : ''}` },
           el('div', { class: 'source-card-head' },
             el('div', { class: 'source-identity' },
@@ -1853,7 +1959,10 @@ function renderGovernanceBody() {
           incompleteScopes.length
             ? el('p', {
                 class: 'source-gap-note',
-                text: `需检查：${incompleteScopes.map((scope) => formatScopeKeyLabel(scope.scopeKey)).join('、')}`,
+                text: `需检查：${incompleteScopes.map((scope) => {
+                  const statusLabel = COVERAGE_META[scope.coverageStatus]?.label || scope.coverageStatus || '待同步';
+                  return `${formatScopeKeyLabel(scope.scopeKey)}（${statusLabel}）`;
+                }).join('、')}`,
                 title: incompleteScopes.map((scope) => scope.scopeKey).join(', '),
               })
             : null,
@@ -1867,8 +1976,9 @@ function renderGovernanceBody() {
                 type: 'button',
                 class: 'btn-ghost btn-sm',
                 text: '检查连接',
-                disabled: isRevoked,
+                disabled: isDemo || isRevoked,
                 onClick: async () => {
+                  if (isDemo) return;
                   try {
                     const res = await apiFetch(`/api/v1/connections/${encodeURIComponent(conn.id)}/probe`, {
                       method: 'POST',
@@ -1878,7 +1988,7 @@ function renderGovernanceBody() {
                     const statusText = probeLabels[res.connectionStatus] || res.connectionStatus || '已完成';
                     showToast(`检查完成（${conn.sourceLabel || conn.displayName}）：${statusText}`);
                   } catch (err) {
-                    showToast(`探测结果: ${err.message}`, { error: true });
+                    showToast(`检查失败: ${err.message}`, { error: true });
                   }
                   await refreshGovernanceData();
                 },
@@ -1887,7 +1997,7 @@ function renderGovernanceBody() {
                 type: 'button',
                 class: 'btn-secondary btn-sm',
                 text: '立即同步',
-                disabled: isRevoked,
+                disabled: isDemo || isRevoked,
                 onClick: (event) => syncSource(conn, event.currentTarget),
               }),
             ),
@@ -1895,7 +2005,7 @@ function renderGovernanceBody() {
         ),
       );
     }
-    body.appendChild(otherGrid);
+    body.appendChild(cardsGrid);
     return;
   }
 
@@ -1912,7 +2022,8 @@ function renderGovernanceBody() {
             try {
               await apiFetch('/api/v1/identity-suggestions/recompute', { method: 'POST', body: JSON.stringify({}) });
               await refreshGovernanceData();
-              showToast('已刷新联系人合并建议');
+              const count = (state.governance.suggestions || []).length;
+              showToast(count > 0 ? `已刷新，共有 ${count} 条待确认合并建议` : '已检查，暂无新的联系人合并建议');
             } catch (err) {
               showToast(`重算失败: ${err.message}`, { error: true });
             }
@@ -1923,7 +2034,7 @@ function renderGovernanceBody() {
 
     const suggestions = state.governance.suggestions;
     if (suggestions.length === 0) {
-      body.appendChild(el('p', { class: 'gov-meta', text: '暂无待确认的联系人合并。' }));
+      body.appendChild(el('p', { class: 'gov-meta', text: '暂无待确认的联系人合并。同一人同时出现在邮箱、飞书或企微时，这里会提醒你合并时间线。' }));
       return;
     }
 
@@ -1988,7 +2099,7 @@ function renderGovernanceBody() {
   const enabledInput = el('input', {
     type: 'checkbox',
     id: 'brief-rule-enabled',
-    checked: existingRule ? Boolean(existingRule.enabled) : true,
+    checked: Boolean(existingRule?.enabled),
     disabled: state.sampleData,
   });
   const timeInput = el('input', {
@@ -2021,7 +2132,7 @@ function renderGovernanceBody() {
     value: existingRule?.recipientOpenId && existingRule.recipientOpenId !== 'local-web-desk'
       ? existingRule.recipientOpenId
       : '',
-    placeholder: '可选：填写飞书接收人 Open ID（ou_...），留空仅在工作台生成',
+    placeholder: '可选：填写飞书 Open ID（ou_...）或钉钉 User ID，留空仅在工作台生成',
     disabled: state.sampleData,
   });
   const saveRuleBtn = el('button', {
@@ -2080,7 +2191,7 @@ function renderGovernanceBody() {
       class: 'gov-meta',
       text: state.sampleData
         ? '样例模式仅演示，切回真实工作区后可自定义时间。'
-        : '按设定时间自动生成简报；填飞书 Open ID 可同步私信推送。',
+        : '按设定时间自动生成简报；填写接收人 ID 可同步私信推送（飞书 / 钉钉）。',
     }),
     el('div', { class: 'brief-rule-grid' },
       el('label', { class: 'sync-toggle-label' }, enabledInput, el('span', { text: '开启每日定时简报' })),
@@ -2088,7 +2199,7 @@ function renderGovernanceBody() {
       el('label', {}, el('span', { text: '每日生成时间' }), timeInput),
       el('label', {}, el('span', { text: '免打扰开始' }), quietStartInput),
       el('label', {}, el('span', { text: '免打扰结束' }), quietEndInput),
-      el('label', { class: 'brief-rule-wide' }, el('span', { text: '飞书私信接收人 Open ID（可选）' }), recipientInput),
+      el('label', { class: 'brief-rule-wide' }, el('span', { text: '私信接收人 ID（飞书 Open ID / 钉钉 User ID，可选）' }), recipientInput),
     ),
     el('div', { class: 'gov-actions' }, saveRuleBtn),
     ),
@@ -2129,7 +2240,7 @@ function renderGovernanceBody() {
         el('div', { class: 'gov-meta', text: n.bodyPreview || '（仅标题提醒）' }),
         el('div', {
           class: 'gov-meta tabular-nums',
-          text: `飞书私信 · 尝试 ${n.attempts} 次 · ${formatLocalTime(n.updatedAt)}`,
+          text: `${n.channel ? `${CHANNEL_LABELS[n.channel] || n.channel}私信` : '消息投递'} · 尝试 ${n.attempts} 次 · ${formatLocalTime(n.updatedAt)}`,
           title: `接收人 ID: ${n.recipientOpenId} · uuid: ${n.platformUuid}`,
         }),
         n.lastError ? el('div', { class: 'gov-meta', style: 'color: var(--error);', text: `原因: ${n.lastError}` }) : null,
@@ -2154,7 +2265,8 @@ function renderGovernanceBody() {
                         bodyPreview: n.bodyPreview,
                       }),
                     });
-                    showToast(`重试结果: ${res.status}`);
+                    const retryLabel = statusMap[res.status]?.label || res.status;
+                    showToast(`重试结果：${retryLabel}`, { error: res.status === 'failed' });
                   } catch (err) {
                     showToast(`重试失败: ${err.message}`, { error: true });
                   }
@@ -2173,7 +2285,17 @@ let calendarTrigger = null;
 function openCalendarModal(workItem, person) {
   calendarTrigger = document.activeElement;
   const cand = workItem?.candidate || {};
-  $('calendar-title-input').value = `跟进 ${person?.display_name || ''} · ${workItem?.title || '重要事项'}`.trim();
+  const cleanTitle = displayWorkItemTitle(workItem?.title || '');
+  const personName = String(person?.display_name || '').trim();
+  let defaultTitle = '跟进重要事项';
+  if (cleanTitle && personName) {
+    defaultTitle = cleanTitle.includes(personName) ? cleanTitle : `跟进 ${personName} · ${cleanTitle}`;
+  } else if (cleanTitle) {
+    defaultTitle = cleanTitle;
+  } else if (personName) {
+    defaultTitle = `跟进 ${personName}`;
+  }
+  $('calendar-title-input').value = defaultTitle;
   const nextHour = new Date(Date.now() + 3600_000);
   nextHour.setMinutes(0, 0, 0);
   const localIso = new Date(nextHour.getTime() - nextHour.getTimezoneOffset() * 60_000)
@@ -2259,7 +2381,7 @@ async function switchWorkspaceMode(targetMode, { pushHistory = true } = {}) {
   const wantDemo = targetMode === 'demo';
   if (!state.demoPreviewAvailable) {
     if (!wantDemo) {
-      showToast('当前为独立样例进程。请在终端停止后运行 npm start（及 npm run start:worker）启动持久化真实工作区。', { duration: 5500 });
+      showToast('当前为独立样例进程。请在终端停止后运行 npm run start:all 启动持久化真实工作区。', { duration: 5500 });
     }
     return;
   }
@@ -2602,7 +2724,7 @@ function bindEvents() {
       if (state.governance.tab === 'model') void refreshModelSettings();
       else if (state.governance.tab === 'mcp') void refreshMcpSetup();
       else if (state.governance.tab === 'audit') void refreshAuditEvents();
-      else if (state.governance.tab === 'notifications') void refreshGovernanceData();
+      else void refreshGovernanceData();
     });
   });
 
@@ -2620,6 +2742,7 @@ function bindEvents() {
       );
     }
     $('draft-copy-label').textContent = '复制';
+    $('draft-status-text').textContent = '有未保存改动';
   });
   $('draft-generate-btn').addEventListener('click', async () => {
     const item = state.evidence.item;
@@ -2662,7 +2785,8 @@ function bindEvents() {
         const generated = buildSuggestedDraft(item);
         ta.value = generated;
         state.evidence.draftDirtyByItem.set(targetItemId, generated);
-        $('draft-status-text').textContent = '已用本地建议生成草稿（未保存）';
+        $('draft-status-text').textContent = 'AI 生成失败，已填入基础模板（请核对后修改）';
+        showToast('AI 生成草稿失败，已切换为基础模板', { error: true });
       }
     } finally {
       btn.disabled = false;

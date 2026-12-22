@@ -79,18 +79,37 @@ export function renderContactList({ onSelectPerson }) {
   container.appendChild(frag);
 }
 
-export function renderEmptyPersonDetail() {
+export function renderEmptyPersonDetail({ onAddSource, onSwitchDemo } = {}) {
+  $('contact-layout')?.classList.add('is-empty');
   const detailBody = $('contact-detail-body');
   const followup = $('contact-followup');
   clearNode(detailBody);
   clearNode(followup);
+  const actions = [];
+  if (typeof onAddSource === 'function') {
+    actions.push(el('button', {
+      type: 'button',
+      class: 'btn-primary btn-sm',
+      text: '添加来源',
+      onClick: onAddSource,
+    }));
+  }
+  if (!state.sampleData && state.demoPreviewAvailable && typeof onSwitchDemo === 'function') {
+    actions.push(el('button', {
+      type: 'button',
+      class: 'btn-secondary btn-sm',
+      text: '查看样例',
+      onClick: onSwitchDemo,
+    }));
+  }
   detailBody.appendChild(
     el(
       'div',
       { class: 'empty-state' },
       createJianIllustration(),
       el('h3', { text: '暂无已识别联系人' }),
-      el('p', { text: '同步邮件或群聊来源后，BriefDesk 会自动建立联系人档案并汇聚跨渠道时间线。' }),
+      el('p', { text: '接入邮箱或群聊并完成同步后，BriefDesk 会自动建立联系人档案并汇聚跨渠道时间线。' }),
+      actions.length ? el('div', { class: 'empty-actions' }, ...actions) : null,
     ),
   );
 }
@@ -124,10 +143,16 @@ export function renderContactRecord(data) {
   const birthMonth = formatBirthMonth(profile.birthMonth) || valuesFor(CONTACT_BIRTH_FIELDS, formatBirthMonth);
   const email = profile.email || valuesFor(['email']) ||
     [...new Set(identities.filter((identity) => identity.channel === 'email').map((identity) => identity.native_id).filter(Boolean))].join('、');
+  const jobTitle = profile.jobTitle || affiliations.find((entry) => entry.current)?.title || valuesFor(['title', 'job_title']);
+  const primaryAffiliation = affiliations.find((entry) => entry.company === company && (!entry.title || entry.title === jobTitle) && (entry.since || entry.until));
+  const tenureLabel = primaryAffiliation
+    ? `${primaryAffiliation.since || '起始未记录'} 至 ${primaryAffiliation.until || '今'}`
+    : null;
   const baseFields = [
     ['任职公司', company || '未记录'],
-    ['职位', profile.jobTitle || affiliations.find((entry) => entry.current)?.title || valuesFor(['title', 'job_title']) || '未记录'],
-    ['出生年月', birthMonth || '未记录'],
+    ['职位', jobTitle || '未记录'],
+    ['任职时间', tenureLabel],
+    ['出生年月', birthMonth || null],
     ['邮箱', email],
     ['电话', profile.phone || valuesFor(['phone', 'mobile'])],
     ['分类', profile.category],
@@ -135,6 +160,12 @@ export function renderContactRecord(data) {
     ['关联公司', person.company && person.company !== company ? person.company : null],
     ['备注', profile.notes],
   ].filter(([, value]) => value);
+
+  const visibleAffiliations = affiliations.filter((entry) => {
+    if (entry === primaryAffiliation) return false;
+    const sameAsPrimary = entry.company === company && (!entry.title || entry.title === jobTitle);
+    return !sameAsPrimary || Boolean(entry.since || entry.until);
+  });
 
   const frag = document.createDocumentFragment();
   frag.appendChild(el('header', { class: 'contact-record-header' },
@@ -147,8 +178,8 @@ export function renderContactRecord(data) {
   frag.appendChild(el('section', { class: 'contact-record-section', 'aria-label': '基本资料' },
     el('h3', { text: '基本资料' }),
     recordFields(baseFields),
-    affiliations.length ? el('ul', { class: 'contact-record-employment', 'aria-label': '任职记录' },
-      affiliations.map((entry) => el('li', {},
+    visibleAffiliations.length ? el('ul', { class: 'contact-record-employment', 'aria-label': '任职记录' },
+      visibleAffiliations.map((entry) => el('li', {},
         el('strong', { text: entry.company }),
         el('span', { text: [
           entry.title,
@@ -224,7 +255,10 @@ export function renderContactRecord(data) {
         if (attr.identity_id !== identity.id || !Object.hasOwn(CONTACT_RECORD_FIELDS, attr.type)) continue;
         const raw = attr.raw_value ?? attr.norm_value;
         const value = CONTACT_BIRTH_FIELDS.includes(attr.type) ? formatBirthMonth(raw) : raw;
-        if (value) remember(CONTACT_RECORD_FIELDS[attr.type], attr.authority === 'inferred' ? `${value}（推断）` : value);
+        const fieldLabel = CONTACT_RECORD_FIELDS[attr.type];
+        if (fieldLabel === '公司' && value === company && attr.authority !== 'inferred') continue;
+        if (fieldLabel === '职位' && value === jobTitle && attr.authority !== 'inferred') continue;
+        if (value) remember(fieldLabel, attr.authority === 'inferred' ? `${value}（推断）` : value);
       }
       const sourceNames = [...sources.values()].filter((source) => source.accounts.has(identity.id)).map((source) => source.label);
       if (sourceNames.length) remember('关联来源', [...new Set(sourceNames)].join('、'));
@@ -247,6 +281,7 @@ export function renderPersonDetail(data, {
   openWorkItemEvidence,
   openCalendarModal,
 }) {
+  $('contact-layout')?.classList.remove('is-empty');
   const detailBody = $('contact-detail-body');
   const followup = $('contact-followup');
   clearNode(detailBody);
@@ -477,16 +512,18 @@ export function renderPersonDetail(data, {
       'div',
       { class: 'followup-header' },
       el('span', { class: 'followup-label' }, el('i'), el('span', { text: '下一步建议' })),
-      el(
-        'button',
-        {
-          type: 'button',
-          class: 'btn-secondary btn-sm icon-label',
-          onClick: () => openCalendarModal(primaryWi, person),
-        },
-        svgIcon('i-calendar', 13, 13),
-        el('span', { text: '加入日历' }),
-      ),
+      primaryWi
+        ? el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn-secondary btn-sm icon-label',
+              onClick: () => openCalendarModal(primaryWi, person),
+            },
+            svgIcon('i-calendar', 13, 13),
+            el('span', { text: '加入日历' }),
+          )
+        : null,
     ),
   );
 

@@ -349,6 +349,7 @@ function buildDeterministicMockDraft({ evidencePayload, contextPayload, tone, sa
           : '以上供参考，如有进一步需要确认的细节请随时告知。';
 
   const bodyLines = [greeting, ''];
+  const caveatsInternal = [];
 
   if (safeGroundedOnly) {
     bodyLines.push('您此前同步的相关沟通内容已收到，我们正在基于已授权原文核对细节，确认后第一时间向您反馈。');
@@ -362,21 +363,22 @@ function buildDeterministicMockDraft({ evidencePayload, contextPayload, tone, sa
       bodyLines.push(`关于「${contextPayload.title}」的沟通内容已收到。`);
     }
 
-    const keyPoint = contextPayload.nextStep || contextPayload.recommendation || primary?.quote || '';
-    if (keyPoint) {
-      bodyLines.push(`我们正在按以下方向推进：${keyPoint}`);
-    }
-
-    if (contextPayload.strategy && tone !== 'concise') {
-      bodyLines.push(`推进要点：${contextPayload.strategy}`);
-    }
-
     if (contextPayload.instruction) {
       bodyLines.push(`补充说明：${contextPayload.instruction}`);
+    } else {
+      bodyLines.push('我们已收到您的消息，正在确认相关细节，核对完成后会第一时间向您反馈具体进展与安排。');
+    }
+
+    const internalNote = contextPayload.nextStep || contextPayload.recommendation || '';
+    if (internalNote) {
+      caveatsInternal.push(`建议处理方向（仅供您内部参考，未写入正文）：${internalNote}`);
+    }
+    if (contextPayload.strategy && tone !== 'concise') {
+      caveatsInternal.push(`内部策略备注：${contextPayload.strategy}`);
     }
   }
 
-  const caveats = [];
+  const caveats = [...caveatsInternal];
   if (contextPayload.status === 'pending_verification' || contextPayload.status === 'stale') {
     caveats.push('当前事项仍处于待核实或需重算状态，请先核对缺失信息后再对外作出明确承诺。');
     bodyLines.push('部分细节我们正在内部核实，确认后会第一时间同步明确安排。');

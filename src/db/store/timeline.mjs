@@ -232,13 +232,29 @@ export function createTimelineModule({ db, vaultDir, identity, drafts }) {
         const key = `gap:${gc.connection_id}:${gc.scope_key}`;
         if (!seenNotices.has(key)) {
           seenNotices.add(key);
+          const scopeLabels = {
+            external_chats: '外部群聊',
+            project_groups: '项目群聊',
+            public_feeds: '公开信源',
+            INBOX: '收件箱',
+            Inbox: '收件箱',
+            Sent: '已发送',
+            SentItems: '已发送',
+            SENT: '已发送',
+          };
+          const coverageLabels = {
+            partial: '部分覆盖',
+            gap: '存在缺口',
+          };
+          const scopeLabel = scopeLabels[gc.scope_key] || gc.scope_key;
+          const covLabel = coverageLabels[gc.coverage_status] || gc.coverage_status;
           sourceNotices.push({
             type: 'coverage_gap',
             connectionId: gc.connection_id,
             scopeKey: gc.scope_key,
             coverageStatus: gc.coverage_status,
             sourceName: sourceLabel,
-            message: `来源「${sourceLabel}」(${gc.scope_key}) 覆盖状态为 ${gc.coverage_status}，可能存在缺失记录。`,
+            message: `来源「${sourceLabel} · ${scopeLabel}」同步${covLabel}，可能存在缺失记录。`,
           });
         }
       }

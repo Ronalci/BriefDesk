@@ -122,7 +122,7 @@ export function updateEvidenceActiveCitation(idx, { scrollIntoView = true } = {}
 
   const activeEv = evidenceList[idx] || null;
   const rawQuote = activeEv?.quote || '';
-  const activeDisplayQuote = activeEv?.channel === 'feishu'
+  const activeDisplayQuote = (activeEv?.channel === 'feishu' || activeEv?.channel === 'dingtalk')
     ? normalizeSourceDisplayText(rawQuote)
     : rawQuote;
 
@@ -219,9 +219,39 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
     ['原因', attentionReason],
     ['下一步建议', candidate.nextStep || item.review?.verificationAction],
   ].filter(([, value]) => value);
+  const draftActionAllowed = shouldOfferReplyDraft(item) || hasReusableSavedDraft(item);
+  const draftSourceKey = draftActionAllowed
+    ? [...sources.entries()]
+        .filter(([, entries]) => isAuthorizedReplySource(entries[0]?.citation))
+        .sort((left, right) => (
+          Date.parse(right[1][0].citation.occurredAt || 0) -
+          Date.parse(left[1][0].citation.occurredAt || 0)
+        ))[0]?.[0]
+    : null;
+  let draftButtonAssigned = false;
+  const makeDraftButton = ({ asPrimary = false } = {}) => {
+    const primary = !draftButtonAssigned;
+    draftButtonAssigned = true;
+    return el(
+      'button',
+      {
+        type: 'button',
+        class: asPrimary ? 'btn-secondary btn-sm source-draft-action icon-label' : 'watch-source-draft source-draft-action icon-label',
+        ...(primary ? { id: 'open-draft-btn' } : {}),
+        'aria-expanded': String(state.evidence.draftOpen),
+        'aria-controls': 'draft-drawer',
+        onClick: (evt) => openDraftDrawer(evt.currentTarget),
+      },
+      svgIcon('i-spark', 12, 12),
+      el('span', { text: item.draft?.content ? '编辑回复草稿' : 'AI 生成回复' }),
+    );
+  };
   if (context.length) conclusionTop.appendChild(el('dl', { class: 'trace-meta-grid is-three-up' },
     ...context.map(([label, value]) => el('div', {}, el('dt', { text: label }), el('dd', { text: value }))),
   ));
+  if (draftSourceKey) {
+    conclusionTop.appendChild(el('div', { class: 'trace-quick-actions' }, makeDraftButton({ asPrimary: true })));
+  }
   leftFrag.appendChild(conclusionTop);
 
   const noteInput = el('input', {
@@ -280,7 +310,7 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
   );
   const decisionBox = el(
     'details',
-    { class: 'decision-panel' },
+    { class: 'decision-panel', open: true },
     el(
       'summary',
       { class: 'decision-panel-summary' },
@@ -328,13 +358,18 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         showToast(`已导出脱敏回归样本 ${res.filename}（已自动隐藏人名、邮箱与电话）`);
       } catch (err) {
-        if (err.status !== 401) showToast(`导出 Eval 用例失败: ${err.message}`, { error: true });
+        if (err.status !== 401) showToast(`导出评测样本失败: ${err.message}`, { error: true });
       } finally {
         exportEvalBtn.disabled = false;
       }
     },
   });
-  decisionBody.appendChild(el('div', { class: 'eval-export-row' }, exportEvalBtn));
+  decisionBody.appendChild(
+    el('details', { class: 'eval-export-details' },
+      el('summary', { text: '开发者工具' }),
+      el('div', { class: 'eval-export-row' }, exportEvalBtn),
+    ),
+  );
 
   // Citations list
   leftFrag.appendChild(
@@ -389,33 +424,6 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
 
   // Right Column: Original Sources & Draft Trigger
   const rightFrag = document.createDocumentFragment();
-  const draftActionAllowed = shouldOfferReplyDraft(item) || hasReusableSavedDraft(item);
-  const draftSourceKey = draftActionAllowed
-    ? [...sources.entries()]
-        .filter(([, entries]) => isAuthorizedReplySource(entries[0]?.citation))
-        .sort((left, right) => (
-          Date.parse(right[1][0].citation.occurredAt || 0) -
-          Date.parse(left[1][0].citation.occurredAt || 0)
-        ))[0]?.[0]
-    : null;
-  let draftButtonAssigned = false;
-  const makeDraftButton = () => {
-    const primary = !draftButtonAssigned;
-    draftButtonAssigned = true;
-    return el(
-      'button',
-      {
-        type: 'button',
-        class: 'watch-source-draft source-draft-action icon-label',
-        ...(primary ? { id: 'open-draft-btn' } : {}),
-        'aria-expanded': String(state.evidence.draftOpen),
-        'aria-controls': 'draft-drawer',
-        onClick: (evt) => openDraftDrawer(evt.currentTarget),
-      },
-      svgIcon('i-spark', 11, 11),
-      el('span', { text: item.draft?.content ? '编辑回复草稿' : 'AI 生成回复' }),
-    );
-  };
 
   const sourceList = [...sources.values()].map((entries) => entries[0].citation);
   const channels = [...new Set(sourceList.map((source) => source.channel).filter(Boolean))];
@@ -526,13 +534,13 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
 
       const quotes = entries.map(({ citation }) => citation.quote).filter(Boolean);
       const activeQuote = entries.find(({ index }) => index === state.evidence.activeCitationIdx)?.citation.quote || '';
-      const displayOriginalText = ev.channel === 'feishu'
+      const displayOriginalText = (ev.channel === 'feishu' || ev.channel === 'dingtalk')
         ? normalizeSourceDisplayText(ev.originalText || '')
         : (ev.originalText || '');
-      const displayQuotes = ev.channel === 'feishu'
+      const displayQuotes = (ev.channel === 'feishu' || ev.channel === 'dingtalk')
         ? quotes.map((quote) => normalizeSourceDisplayText(quote)).filter(Boolean)
         : quotes;
-      const displayActiveQuote = ev.channel === 'feishu'
+      const displayActiveQuote = (ev.channel === 'feishu' || ev.channel === 'dingtalk')
         ? normalizeSourceDisplayText(activeQuote)
         : activeQuote;
       const documentLinks = ev.channel === 'feishu'
@@ -546,7 +554,7 @@ export function renderEvidenceView({ apiFetch, openWorkItemEvidence, loadBrief, 
         && displayOriginalText.trim() === documentLinks[0].url;
       const attachmentLabels = evidenceAttachmentLabels(ev);
       const isOnlyAttachmentSummary = attachmentLabels.length > 0
-        && /^\[飞书(?:文件|图片|语音|视频|表情)(?:: [^\]]+)?\]$/u.test(displayOriginalText.trim());
+        && /^\[(?:飞书|钉钉)(?:文件|图片|语音|视频|表情)(?:: [^\]]+)?\]$/u.test(displayOriginalText.trim());
       const { node: bodyNode, matchedQuotes } = buildHighlightedSourceParagraph(
         displayOriginalText,
         displayQuotes,

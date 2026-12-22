@@ -79,7 +79,7 @@
         <button type="button" class="workspace-mode-pill" id="workspace-mode-pill" title="点击切换真实工作区与样例模式">
           <span class="mode-dot" aria-hidden="true"></span>
           <span class="workspace-mode-text" id="workspace-mode-label">真实工作区</span>
-          <span class="workspace-mode-hint" id="workspace-mode-hint">样例</span>
+          <span class="workspace-mode-hint" id="workspace-mode-hint">切换样例</span>
         </button>
 
         <button type="button" class="account-settings" id="account-trigger" aria-label="系统设置" aria-expanded="false" aria-haspopup="dialog" aria-controls="account-menu-panel">
@@ -189,28 +189,31 @@
             <p id="auth-gate-subtitle">输入一次性配对码或会话 Token 登录。</p>
             <p class="auth-deeplink-hint" id="auth-deeplink-hint" hidden></p>
 
-            <div class="auth-mode-tabs" role="tablist" aria-label="登录方式">
-              <button type="button" role="tab" id="auth-tab-pairing" aria-selected="true" class="active">配对码</button>
-              <button type="button" role="tab" id="auth-tab-token" aria-selected="false">会话 Token</button>
-            </div>
+            <details class="auth-advanced-details" id="auth-advanced-details" open>
+              <summary id="auth-advanced-summary">输入配对码或令牌</summary>
+              <div class="auth-mode-tabs" role="tablist" aria-label="登录方式">
+                <button type="button" role="tab" id="auth-tab-pairing" aria-selected="true" class="active">配对码</button>
+                <button type="button" role="tab" id="auth-tab-token" aria-selected="false">会话令牌</button>
+              </div>
 
-            <form id="pairing-exchange-form" class="auth-form">
-              <label for="pairing-code-input">配对码</label>
-              <input id="pairing-code-input" type="text" placeholder="例如 BD-XXXXXXXX-XXXXXXXX-..." required autocomplete="off">
-              <label for="pairing-device-input">设备名称</label>
-              <input id="pairing-device-input" type="text" value="BriefDesk Web Console" placeholder="例如 Andy MacBook" required>
-              <button type="submit" class="btn-primary">配对并登录</button>
-            </form>
+              <form id="pairing-exchange-form" class="auth-form">
+                <label for="pairing-code-input">配对码</label>
+                <input id="pairing-code-input" type="text" placeholder="例如 BD-XXXXXXXX-XXXXXXXX-..." required autocomplete="off">
+                <label for="pairing-device-input">设备名称</label>
+                <input id="pairing-device-input" type="text" value="BriefDesk Web Console" placeholder="例如 Andy MacBook" required>
+                <button type="submit" class="btn-primary" id="auth-pairing-submit-btn">配对并登录</button>
+              </form>
 
-            <form id="session-token-form" class="auth-form" hidden>
-              <label for="session-token-input">会话 Token</label>
-              <input id="session-token-input" type="password" placeholder="bds_..." required autocomplete="off">
-              <button type="submit" class="btn-primary">登录</button>
-            </form>
+              <form id="session-token-form" class="auth-form" hidden>
+                <label for="session-token-input">会话令牌</label>
+                <input id="session-token-input" type="password" placeholder="bds_..." required autocomplete="off">
+                <button type="submit" class="btn-primary" id="auth-token-submit-btn">登录</button>
+              </form>
+            </details>
 
             <p class="auth-error-msg" id="auth-error-msg" role="alert" hidden></p>
             <div class="auth-gate-footer" id="auth-gate-back-wrap" hidden>
-              <button type="button" class="btn-ghost" id="auth-gate-back-btn">返回工作台</button>
+              <button type="button" class="btn-primary" id="auth-gate-back-btn">返回工作台</button>
             </div>
           </div>
         </section>
@@ -225,7 +228,7 @@
             <p>接入邮箱、飞书或钉钉，数据仅存本机，自动生成可核对原文的每日简报。</p>
             <div class="onboarding-actions">
               <button type="button" class="btn-primary" id="onboarding-connect-btn">添加邮箱</button>
-              <button type="button" class="btn-secondary" id="onboarding-connect-im-btn">连接飞书 / 钉钉</button>
+              <button type="button" class="btn-secondary" id="onboarding-connect-im-btn">连接群聊</button>
               <button type="button" class="btn-ghost" id="sample-mode-option" hidden>查看样例</button>
             </div>
           </section>
@@ -322,7 +325,7 @@
               MCP
             </button>
             <button type="button" role="tab" data-gov-tab="audit" aria-selected="false">
-              审计
+              安全记录
             </button>
           </div>
 
@@ -379,7 +382,7 @@
                   <label>IMAP 服务器 <input name="host" placeholder="imap.exmail.qq.com" required></label>
                   <label>TLS 端口 <input name="port" type="number" value="993" min="1" max="65535" required></label>
                   <label>邮箱账号 <input name="user" placeholder="name@company.com" required></label>
-                  <label>客户端专用密码 / 授权码 <input name="pass" type="password" data-mail-secret autocomplete="new-password" required></label>
+                  <label>客户端专用密码 / 授权码 <input name="pass" type="password" data-mail-secret autocomplete="new-password" placeholder="填入专用密码或 16 位授权码" required></label>
                 </div>
               </fieldset>
               <p class="gov-meta" id="mail-form-error" role="alert" hidden></p>
@@ -392,12 +395,20 @@
 
             <form id="feishu-connection-form" autocomplete="off" hidden>
               <p class="gov-meta source-form-guide">飞书自建应用开通只读权限并开启「长连接」，将机器人拉入项目群即可（免公网域名）。</p>
+              <details class="source-guide-details">
+                <summary>怎么获取飞书凭证与权限？</summary>
+                <ol>
+                  <li>打开飞书开放平台 → 创建「企业自建应用」→ 在「凭证与基础信息」复制 App ID 和 App Secret。</li>
+                  <li>在「权限管理」开通：<code>im:message.group_msg</code>、<code>im:chat:readonly</code>、<code>contact:user.base:readonly</code>。</li>
+                  <li>在「事件与回调」选择「使用长连接接收事件」，发布版本后把机器人拉入项目群。</li>
+                </ol>
+              </details>
               <div class="mail-form-grid">
                 <label>连接名称 <input id="feishu-display-name" name="displayName" required maxlength="120" placeholder="例如 飞书项目群"></label>
                 <label>团队名称（可选） <input name="organizationName" maxlength="120" placeholder="例如 示例科技"></label>
                 <label>App ID <input name="appId" required maxlength="128" placeholder="cli_xxxxxxxxxxxxxxxx"></label>
-                <label>App Secret <input name="appSecret" type="password" required maxlength="256" autocomplete="new-password"></label>
-                <label>首次回溯天数 <input name="lookbackDays" type="number" value="7" min="1" max="90"></label>
+                <label>App Secret <input name="appSecret" type="password" required maxlength="256" autocomplete="new-password" placeholder="填入飞书 App Secret"></label>
+                <label>首次回溯天数 <span class="field-hint-inline">（首次拉取近几天的群消息）</span><input name="lookbackDays" type="number" value="7" min="1" max="90"></label>
                 <div class="mail-form-wide feishu-discover-row">
                   <button type="button" class="btn-secondary btn-sm" id="feishu-discover-chats-btn">拉取群列表</button>
                   <span class="gov-meta" id="feishu-discover-status" hidden></span>
@@ -411,17 +422,25 @@
               <p class="gov-meta test-conn-status" id="feishu-test-status" role="status" hidden></p>
               <div class="gov-actions">
                 <button type="button" class="btn-secondary btn-sm" id="feishu-test-btn">测试连接</button>
-                <button type="submit" class="btn-primary btn-sm" id="feishu-form-submit">保存飞书</button>
+                <button type="submit" class="btn-primary btn-sm" id="feishu-form-submit">保存连接</button>
               </div>
             </form>
 
             <form id="dingtalk-connection-form" autocomplete="off" hidden>
               <p class="gov-meta source-form-guide">钉钉应用机器人设为 <strong>Stream 模式</strong> 即可内网直连（免公网域名）。</p>
+              <details class="source-guide-details">
+                <summary>怎么获取钉钉凭证与开启 Stream 模式？</summary>
+                <ol>
+                  <li>打开钉钉开放平台 → 创建企业内部应用 → 在「凭证与基础信息」复制 Client ID (AppKey) 和 Client Secret。</li>
+                  <li>添加「机器人」能力，消息接收模式选择 <strong>Stream 模式</strong>。</li>
+                  <li>发布应用后将机器人拉入需要跟进的项目群，保存后后台会自动建立长连接。</li>
+                </ol>
+              </details>
               <div class="mail-form-grid">
                 <label>连接名称 <input id="dingtalk-display-name" name="displayName" required maxlength="120" placeholder="例如 钉钉项目群"></label>
                 <label>团队名称（可选） <input name="organizationName" maxlength="120" placeholder="例如 示例科技"></label>
                 <label>Client ID（AppKey） <input name="clientId" required maxlength="128" placeholder="dingxxxxxxxxxxxxxxxx"></label>
-                <label>Client Secret（AppSecret） <input name="clientSecret" type="password" required maxlength="256" autocomplete="new-password"></label>
+                <label>Client Secret（AppSecret） <input name="clientSecret" type="password" required maxlength="256" autocomplete="new-password" placeholder="填入钉钉 Client Secret"></label>
                 <label class="mail-form-wide">会话 ID（可选，逗号分隔，留空接收全部）
                   <input name="conversationIds" placeholder="cidxxxxxxxxxxxxxxxx, cidyyyyyyyyyyyyyyyy">
                 </label>
@@ -430,18 +449,26 @@
               <p class="gov-meta test-conn-status" id="dingtalk-test-status" role="status" hidden></p>
               <div class="gov-actions">
                 <button type="button" class="btn-secondary btn-sm" id="dingtalk-test-btn">测试连接</button>
-                <button type="submit" class="btn-primary btn-sm" id="dingtalk-form-submit">保存钉钉</button>
+                <button type="submit" class="btn-primary btn-sm" id="dingtalk-form-submit">保存连接</button>
               </div>
             </form>
 
             <form id="wecom-connection-form" autocomplete="off" hidden>
-              <p class="gov-meta source-form-guide">需开通企微「会话内容存档」并运行本地存档服务（<code>sidecars/wecom-msgaudit</code>）。</p>
+              <p class="gov-meta source-form-guide">需开通企业微信「会话内容存档」，并填写本地存档服务地址与令牌。</p>
+              <details class="source-guide-details">
+                <summary>怎么部署企微本地存档服务？</summary>
+                <ol>
+                  <li>在企业微信管理后台开通「会话内容存档」并配置公钥，复制 Corp ID。</li>
+                  <li>使用项目内置的存档服务（目录 <code>sidecars/wecom-msgaudit</code>）在本机或内网启动。</li>
+                  <li>填入该服务的访问地址与令牌；如需自动显示客户备注，可再填外部联系人 Secret。</li>
+                </ol>
+              </details>
               <div class="mail-form-grid">
                 <label>连接名称 <input id="wecom-display-name" name="displayName" required maxlength="120" placeholder="例如 企微外部群"></label>
                 <label>企业名称（可选） <input name="organizationName" maxlength="120" placeholder="例如 示例科技"></label>
                 <label>Corp ID <input name="corpId" required maxlength="128" placeholder="wwxxxxxxxxxxxxxxxx"></label>
                 <label>存档服务地址 <input name="sidecarUrl" required maxlength="512" placeholder="http://wecom-sidecar:3460"></label>
-                <label>存档服务令牌 <input name="sidecarToken" type="password" required maxlength="512" autocomplete="new-password"></label>
+                <label>存档服务令牌 <input name="sidecarToken" type="password" required maxlength="512" autocomplete="new-password" placeholder="填入存档服务访问令牌"></label>
                 <label>外部联系人 Secret（可选） <input name="corpSecret" type="password" maxlength="256" autocomplete="new-password" placeholder="用于读取客户备注"></label>
                 <label class="mail-form-wide">群 Room ID（可选，逗号分隔，留空同步全部）
                   <input name="approvedRooms" placeholder="wr_xxxxxxxxxxxxxxxx">
@@ -451,7 +478,7 @@
               <p class="gov-meta test-conn-status" id="wecom-test-status" role="status" hidden></p>
               <div class="gov-actions">
                 <button type="button" class="btn-secondary btn-sm" id="wecom-test-btn">测试连接</button>
-                <button type="submit" class="btn-primary btn-sm" id="wecom-form-submit">保存企微</button>
+                <button type="submit" class="btn-primary btn-sm" id="wecom-form-submit">保存连接</button>
               </div>
             </form>
 
@@ -505,12 +532,12 @@
                 <div class="draft-toolbar">
                   <button type="button" class="btn-secondary btn-sm icon-label" id="draft-generate-btn">
                     <svg aria-hidden="true"><use href="#i-spark"/></svg>
-                    <span>生成建议草稿</span>
+                    <span>AI 生成回复</span>
                   </button>
                   <span class="draft-sync-hint" id="draft-sync-hint"></span>
                 </div>
 
-                <textarea id="draft-textarea" class="draft-body" aria-label="回复草稿内容" placeholder="点击「生成建议草稿」或直接输入回复草稿..."></textarea>
+                <textarea id="draft-textarea" class="draft-body" aria-label="回复草稿内容" placeholder="点击「AI 生成回复」或直接输入回复草稿..."></textarea>
 
                 <div class="draft-footer">
                   <div class="draft-status-text" id="draft-status-text" role="status" aria-live="polite"></div>

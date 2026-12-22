@@ -64,6 +64,18 @@ export function registerDemoSandbox(app, { buildApp }) {
     const rawUrl = String(request.url || '');
     const suffix = rawUrl.replace(/^\/api\/v1\/demo/, '') || '/';
     const targetUrl = `/api/v1${suffix}`;
+    const targetPath = targetUrl.split('?')[0];
+
+    if (
+      (request.method === 'PUT' && targetPath === '/api/v1/model/settings') ||
+      (request.method === 'POST' && targetPath === '/api/v1/model/test')
+    ) {
+      return reply.code(403).send({
+        ok: false,
+        error: 'demo_readonly',
+        message: '样例模式仅演示，切回真实工作区后可保存或测试模型。',
+      });
+    }
 
     let current;
     try {

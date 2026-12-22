@@ -321,6 +321,12 @@ export async function discoverFeishuChats({ apiFetch }) {
   }
 
   if (errorBox) errorBox.hidden = true;
+  const feishuTestStatus = $('feishu-test-status');
+  if (feishuTestStatus) {
+    feishuTestStatus.hidden = true;
+    feishuTestStatus.textContent = '';
+    feishuTestStatus.classList.remove('is-ok', 'is-error');
+  }
   btn.disabled = true;
   btn.textContent = '拉取中…';
   if (statusEl) {
@@ -329,9 +335,10 @@ export async function discoverFeishuChats({ apiFetch }) {
   }
 
   try {
+    const baseUrl = String(form.elements.namedItem('baseUrl')?.value || '').trim();
     const res = await apiFetch('/api/v1/feishu/chats/discover', {
       method: 'POST',
-      body: JSON.stringify({ appId, appSecret }),
+      body: JSON.stringify({ appId, appSecret, ...(baseUrl ? { baseUrl } : {}) }),
     });
 
     const displayNameInput = form.elements.namedItem('displayName');
@@ -431,7 +438,7 @@ export async function discoverFeishuChats({ apiFetch }) {
     }
   } finally {
     btn.disabled = false;
-    btn.textContent = '拉取可同步群列表';
+    btn.textContent = '拉取群列表';
   }
 }
 
@@ -628,10 +635,12 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
       ? '已关闭（仅手动同步）'
       : '仅手动同步';
 
+  const isDemo = Boolean(state.sampleData);
   const toggleInput = el('input', {
     type: 'checkbox',
     id: 'global-sync-enabled',
     checked: settings.enabled !== false,
+    disabled: isDemo,
   });
 
   const intervalSelect = el(
@@ -640,7 +649,7 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
       id: 'global-sync-interval',
       class: 'source-schedule-select',
       'aria-label': '默认自动获取频率',
-      disabled: settings.enabled === false,
+      disabled: isDemo || settings.enabled === false,
     },
     ...presets.map((preset) =>
       el('option', {
@@ -671,7 +680,9 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
     id: 'global-sync-save-btn',
     class: 'btn-secondary btn-sm',
     text: '保存频率',
+    disabled: isDemo,
     onClick: async () => {
+      if (isDemo) return;
       saveBtn.disabled = true;
       try {
         const enabled = Boolean(toggleInput.checked);
@@ -684,7 +695,7 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
         if (Array.isArray(res.connections)) state.governance.connections = res.connections;
         showToast(
           enabled && defaultIntervalMs > 0
-            ? `已保存自动同步频率（${formatSyncIntervalLabel(defaultIntervalMs)}），后台 Worker 将自动生效`
+            ? `已保存自动同步频率（${formatSyncIntervalLabel(defaultIntervalMs)}），后台同步服务将自动生效`
             : '已切换为仅手动同步',
         );
         await refreshGovernanceData({ full: false });
@@ -723,6 +734,10 @@ export function renderGlobalSyncScheduleCard({ apiFetch, refreshGovernanceData }
 }
 
 export function renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceData }) {
+  const isDemo = Boolean(state.sampleData);
+  if (conn.channel === 'dingtalk') {
+    return el('div', { class: 'source-realtime-note' }, 'Stream 长连接实时接收，无需定时拉取。');
+  }
   const schedule = conn.syncSchedule || {};
   const globalSettings = state.governance.syncSettings || { enabled: true, defaultIntervalMs: 300_000 };
   const presets = Array.isArray(globalSettings.presets) && globalSettings.presets.length
@@ -741,7 +756,7 @@ export function renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceD
     {
       class: 'source-schedule-select',
       'aria-label': `${conn.sourceLabel || conn.displayName} 自动同步频率`,
-      disabled: conn.status === 'revoked',
+      disabled: isDemo || conn.status === 'revoked',
     },
     el('option', {
       value: 'inherit',
@@ -795,6 +810,7 @@ export function renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceD
         type: 'button',
         class: 'btn-ghost btn-sm',
         text: isPaused ? '恢复自动' : '暂停同步',
+        disabled: isDemo,
         onClick: async () => {
           pauseBtn.disabled = true;
           try {
@@ -814,7 +830,7 @@ export function renderConnectionScheduleBar(conn, { apiFetch, refreshGovernanceD
 
   return el('div', { class: 'source-schedule-bar' },
     el('div', { class: 'source-schedule-main' },
-      el('span', { class: 'source-schedule-label', text: '定时获取' }),
+      el('span', { class: 'source-schedule-label', text: conn.realtime?.enabled ? '补漏拉取' : '定时获取' }),
       select,
     ),
     pauseBtn,
@@ -1032,11 +1048,14 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
     editPanel.appendChild(form);
   }
 
+  const isDemo = Boolean(state.sampleData);
   const editBtn = el('button', {
     type: 'button',
     class: 'btn-ghost btn-sm',
     text: '编辑',
+    disabled: isDemo,
     onClick: () => {
+      if (isDemo) return;
       if (editPanel.hidden) {
         buildEditForm();
         editPanel.hidden = false;
@@ -1052,7 +1071,9 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
         type: 'button',
         class: 'btn-ghost btn-sm',
         text: '撤权',
+        disabled: isDemo,
         onClick: async () => {
+          if (isDemo) return;
           if (!window.confirm(`确认撤权停用「${displayName}」？撤权后将立即停止同步并隐藏受限原文，之后可通过「编辑」重新填入凭证恢复。`)) {
             return;
           }
@@ -1076,7 +1097,9 @@ export function createConnectionManageControls(conn, { apiFetch, refreshGovernan
     type: 'button',
     class: 'btn-ghost btn-sm is-danger',
     text: '删除',
+    disabled: isDemo,
     onClick: async () => {
+      if (isDemo) return;
       if (!window.confirm(`确认删除来源「${displayName}」？本地保存的加密凭证将被立即清除，无法撤销。`)) {
         return;
       }
@@ -1111,16 +1134,52 @@ export async function testDraftSourceConnection(kind, { apiFetch }) {
           ? 'wecom-connection-form'
           : 'mail-connection-form';
   const statusId = `${kind}-test-status`;
+  const errorId = `${kind}-form-error`;
   const btnId = `${kind}-test-btn`;
   const form = $(formId);
   const statusEl = $(statusId);
+  const errorBox = $(errorId);
   const btn = $(btnId);
   if (!form || !statusEl) return;
+
+  if (errorBox) {
+    errorBox.hidden = true;
+    errorBox.textContent = '';
+  }
 
   const data = new FormData(form);
   const payload = { kind };
   for (const [k, v] of data.entries()) {
     if (typeof v === 'string' && v.trim()) payload[k] = v.trim();
+  }
+
+  const missingMsg = (() => {
+    if (kind === 'feishu' && (!payload.appId || !payload.appSecret)) {
+      return '请先填写飞书 App ID 和 App Secret。';
+    }
+    if (kind === 'dingtalk' && (!payload.clientId || !payload.clientSecret)) {
+      return '请先填写钉钉 Client ID 和 Client Secret。';
+    }
+    if (kind === 'wecom' && (!payload.corpId || !payload.sidecarUrl || !payload.sidecarToken)) {
+      return '请先填写企业 Corp ID、存档服务地址和令牌。';
+    }
+    if (kind === 'mail') {
+      const preset = MAIL_PRESETS[payload.driver] || MAIL_PRESETS.imap;
+      if (preset.driver === 'imap' && (!payload.host || !payload.user || !payload.pass)) {
+        return '请先填写 IMAP 服务器、邮箱账号和授权码。';
+      }
+      if (preset.driver !== 'imap' && !payload.accessToken && !(payload.refreshToken && payload.clientId && payload.clientSecret)) {
+        return '请先填写访问令牌，或完整的刷新令牌与应用凭证。';
+      }
+    }
+    return '';
+  })();
+  if (missingMsg) {
+    statusEl.hidden = false;
+    statusEl.classList.remove('is-ok');
+    statusEl.classList.add('is-error');
+    statusEl.textContent = missingMsg;
+    return;
   }
 
   statusEl.hidden = false;
@@ -1136,7 +1195,11 @@ export async function testDraftSourceConnection(kind, { apiFetch }) {
     statusEl.classList.add('is-ok');
     statusEl.textContent = res.message || '连接测试通过，可以保存。';
   } catch (err) {
-    if (err.status === 401) return;
+    if (err.status === 401) {
+      statusEl.hidden = true;
+      statusEl.textContent = '';
+      return;
+    }
     statusEl.classList.add('is-error');
     statusEl.textContent = err?.payload?.message || err.message || '连接测试失败，请核对填写的配置。';
   } finally {
@@ -1164,11 +1227,12 @@ export function renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceD
     },
   });
 
+  const isDemo = Boolean(state.sampleData);
   const testBtn = el('button', {
     type: 'button',
     class: 'btn-secondary btn-sm',
     text: '发送测试推送',
-    disabled: isRevoked,
+    disabled: isDemo || isRevoked,
     onClick: async () => {
       testBtn.disabled = true;
       try {
@@ -1181,7 +1245,7 @@ export function renderWebhookConnectionCard(conn, { apiFetch, refreshGovernanceD
       } catch (err) {
         if (err.status !== 401) showToast(`测试推送失败：${err.message}`, { error: true });
       } finally {
-        testBtn.disabled = isRevoked;
+        testBtn.disabled = isDemo || isRevoked;
       }
     },
   });
