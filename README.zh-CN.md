@@ -63,7 +63,7 @@ npm ci
 npm run demo:web
 ```
 
-打开 **<http://127.0.0.1:3456>**，即可体验隔离的「样例模式」（内置 4 组虚构案例）：
+打开 **<http://127.0.0.1:3456>**，即可体验隔离的「样例模式」（内置 4 组虚构案例；若 3456 被占用，可改用 `npm run demo:web -- --port 3457`）：
 
 <p align="center">
   <img src="docs/assets/readme/web-demo.png" alt="BriefDesk Web 演示界面，顶部明确标注样例模式，下方展示四个虚构工作事项。" width="960" />

@@ -63,7 +63,7 @@ npm ci
 npm run demo:web
 ```
 
-Open **<http://127.0.0.1:3456>** to explore the isolated **Sample mode** with four fictional cases:
+Open **<http://127.0.0.1:3456>** to explore the isolated **Sample mode** with four fictional cases (if port 3456 is busy, run `npm run demo:web -- --port 3457`):
 
 <p align="center">
   <img src="docs/assets/readme/web-demo.png" alt="BriefDesk Web demo showing a sample-mode banner and four fictional work items." width="960" />
